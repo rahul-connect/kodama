@@ -43,3 +43,6 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) live in `.env` locally and in Colab Secrets. They
   never go into a job zip, a log or a commit.
 - Keep summaries short; put long outputs in files.
+- **Commit at the end of every milestone** (git, branch `main`): one commit per milestone, after
+  `uv run pytest` and `flutter test` pass and the §7 status line is updated. Message: `M<n>: <what>` + a
+  short body. Never commit user data or `.env` (check `git status` before committing).

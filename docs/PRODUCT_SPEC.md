@@ -150,4 +150,5 @@ Status rule: one status line per milestone here; no separate report files. Chat 
 - Read `CLAUDE.md` and the relevant section of this spec first; work on **one milestone per session**.
 - Don't change the API contract without updating `docs/API.md` and both sides.
 - Engine changes must keep the regression test and evaluator passing.
+- Commit at the end of every milestone (one commit, after the tests pass and the §7 status line is updated).
 - Keep summaries short; put long outputs in files.
