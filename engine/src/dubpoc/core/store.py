@@ -1,0 +1,255 @@
+"""Local SQLite job store (one file in the app-data folder; survives restarts).
+
+Tables: jobs (one row per job), history (every state change), events (what the event bus
+published, so another process, `job status` or later the API, can read it) and usage
+(the usage meter: LLM requests and GPU hours per provider).
+Every state change goes through `transition`, which allows only the moves in states.py.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+
+from .appdata import db_path
+from .events import BUS, ErrorInfo, Event, EventBus
+from .states import FINAL, LOCAL_WORK, InvalidTransition, State, can
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    file TEXT NOT NULL,
+    clip_id TEXT,
+    output_dir TEXT,
+    options TEXT NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL,
+    resume_state TEXT,
+    progress TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    output TEXT,
+    gpu_provider TEXT NOT NULL DEFAULT 'manual',
+    owner_pid INTEGER,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS history (
+    job_id TEXT NOT NULL, ts REAL NOT NULL, from_state TEXT, to_state TEXT NOT NULL, note TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, ts REAL NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+    provider TEXT NOT NULL, amount REAL NOT NULL, job_id TEXT, note TEXT
+);
+CREATE INDEX IF NOT EXISTS usage_by_day ON usage (kind, provider, day);
+CREATE INDEX IF NOT EXISTS events_by_job ON events (job_id, id);
+"""
+
+
+@dataclass
+class Job:
+    id: str
+    file: str
+    state: State
+    options: dict[str, Any] = field(default_factory=dict)
+    clip_id: str | None = None
+    output_dir: str | None = None
+    resume_state: State | None = None
+    progress: dict[str, Any] = field(default_factory=dict)
+    error: dict[str, Any] | None = None
+    output: str | None = None
+    gpu_provider: str = "manual"
+    owner_pid: int | None = None
+    created_at: float = 0.0
+    updated_at: float = 0.0
+
+    def to_dict(self) -> dict:
+        """The job object of docs/API.md."""
+        return {"id": self.id, "state": self.state.value, "file": self.file, "clip_id": self.clip_id,
+                "options": self.options, "progress": self.progress, "error": self.error, "output": self.output,
+                "output_dir": self.output_dir, "gpu_provider": self.gpu_provider,
+                "resume_state": self.resume_state.value if self.resume_state else None,
+                "created_at": _iso(self.created_at), "updated_at": _iso(self.updated_at)}
+
+
+def _iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class Store:
+    def __init__(self, path: Path | None = None, bus: EventBus | None = None, persist_events: bool = True):
+        self.path = Path(path or db_path())
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.bus = bus or BUS
+        self.db = sqlite3.connect(self.path, timeout=30, isolation_level=None)  # autocommit; explicit BEGINs
+        self._owner = threading.get_ident()
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        self._local = threading.local()  # events can be published from job threads: one connection each
+        self._unsub = self.bus.subscribe(self._save_event) if persist_events else None
+
+    def close(self) -> None:
+        if self._unsub:
+            self._unsub()
+        self.db.close()
+
+    @contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        self.db.execute("BEGIN IMMEDIATE")  # one writer at a time, also across processes
+        try:
+            yield self.db
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    # ------------------------------------------------------------------ jobs
+    def create(self, file: str, options: dict | None = None, output_dir: str | None = None,
+               gpu_provider: str = "manual", clip_id: str | None = None) -> Job:
+        now = time.time()
+        jid = "j_" + secrets.token_hex(3)
+        with self.tx() as db:
+            db.execute("INSERT INTO jobs (id, file, clip_id, output_dir, options, state, gpu_provider, created_at, updated_at)"
+                       " VALUES (?,?,?,?,?,?,?,?,?)",
+                       (jid, file, clip_id, output_dir, json.dumps(options or {}), State.QUEUED.value, gpu_provider, now, now))
+            db.execute("INSERT INTO history VALUES (?,?,?,?,?)", (jid, now, None, State.QUEUED.value, "created"))
+        self.bus.state(jid, State.QUEUED.value, None)
+        return self.get(jid)
+
+    def _row(self, r: sqlite3.Row) -> Job:
+        return Job(id=r["id"], file=r["file"], state=State(r["state"]), options=json.loads(r["options"]),
+                   clip_id=r["clip_id"], output_dir=r["output_dir"],
+                   resume_state=State(r["resume_state"]) if r["resume_state"] else None,
+                   progress=json.loads(r["progress"]), error=json.loads(r["error"]) if r["error"] else None,
+                   output=r["output"], gpu_provider=r["gpu_provider"], owner_pid=r["owner_pid"], created_at=r["created_at"], updated_at=r["updated_at"])
+
+    def get(self, job_id: str) -> Job:
+        r = self.db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if r is None:
+            raise KeyError(f"no job {job_id!r}")
+        return self._row(r)
+
+    def find(self, prefix: str) -> Job:
+        """A job by id or unambiguous id prefix (for the CLI)."""
+        rows = self.db.execute("SELECT * FROM jobs WHERE id LIKE ?", (prefix + "%",)).fetchall()
+        if len(rows) != 1:
+            raise KeyError(f"no job {prefix!r}" if not rows else f"{prefix!r} matches {len(rows)} jobs")
+        return self._row(rows[0])
+
+    def list(self, states: set[State] | None = None) -> list[Job]:
+        jobs = [self._row(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created_at").fetchall()]
+        return [j for j in jobs if not states or j.state in states]
+
+    _FIELDS = {"clip_id", "output_dir", "options", "progress", "error", "output", "gpu_provider", "owner_pid"}
+
+    def update(self, job_id: str, **fields) -> Job:
+        """Change fields other than the state."""
+        bad = set(fields) - self._FIELDS
+        if bad:
+            raise ValueError(f"not updatable here: {sorted(bad)}")
+        sets = {k: json.dumps(v) if k in ("options", "progress", "error") and v is not None else v for k, v in fields.items()}
+        with self.tx() as db:
+            db.execute(f"UPDATE jobs SET {', '.join(f'{k} = ?' for k in sets)}, updated_at = ? WHERE id = ?",
+                       (*sets.values(), time.time(), job_id))
+        return self.get(job_id)
+
+    def transition(self, job_id: str, to: State, note: str | None = None, error: ErrorInfo | None = None,
+                   expect: State | None = None, **fields) -> Job:
+        """Move a job to another state, if that move is allowed. Raises InvalidTransition.
+        `expect`: only if the job is still in that state (someone may have paused or cancelled it)."""
+        with self.tx() as db:
+            r = db.execute("SELECT state, resume_state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if r is None:
+                raise KeyError(f"no job {job_id!r}")
+            src = State(r["state"])
+            if not can(src, to) or (expect is not None and src != expect):
+                raise InvalidTransition(job_id, src, to)
+            sets: dict[str, Any] = {"state": to.value, "updated_at": time.time()}
+            sets["resume_state"] = src.value if to == State.PAUSED else None
+            if error is not None:
+                sets["error"] = json.dumps(error.to_dict())
+            elif to not in (State.FAILED, State.PAUSED):
+                sets["error"] = None
+            for k, v in fields.items():
+                if k not in self._FIELDS:
+                    raise ValueError(f"not updatable here: {k}")
+                sets[k] = json.dumps(v) if k in ("options", "progress", "error") and v is not None else v
+            db.execute(f"UPDATE jobs SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?", (*sets.values(), job_id))
+            db.execute("INSERT INTO history VALUES (?,?,?,?,?)", (job_id, time.time(), src.value, to.value, note))
+        self.bus.state(job_id, to.value, src.value, **({"note": note} if note else {}))
+        if error is not None:
+            self.bus.error(job_id, error)
+        return self.get(job_id)
+
+    def pause(self, job_id: str) -> Job:
+        return self.transition(job_id, State.PAUSED, "paused")
+
+    def resume(self, job_id: str) -> Job:
+        j = self.get(job_id)
+        if j.state != State.PAUSED or j.resume_state is None:
+            raise InvalidTransition(job_id, j.state, j.resume_state or State.QUEUED)
+        return self.transition(job_id, j.resume_state, "resumed")
+
+    def cancel(self, job_id: str) -> Job:
+        return self.transition(job_id, State.FAILED, "cancelled",
+                               error=ErrorInfo("cancelled", "You cancelled this job.",
+                                               "Start it again with `uv run job start <id>`; finished steps are reused."))
+
+    def history(self, job_id: str) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM history WHERE job_id = ? ORDER BY ts, rowid", (job_id,))]
+
+    def recover_stale(self) -> list[Job]:
+        """Jobs this machine was working on when the engine stopped (crash, sleep, quit):
+        paused, so `resume` continues them from the step they were in."""
+        out = []
+        for j in self.list(LOCAL_WORK):
+            if not _alive(j.owner_pid):
+                j = self.transition(j.id, State.PAUSED, "interrupted (engine stopped)", owner_pid=None)
+                self.bus.warning(j.id, "interrupted", f"The engine stopped while this job was {j.resume_state.value}. "
+                                 "Resume it to continue from that step.")
+                out.append(j)
+        return out
+
+    def unfinished(self) -> list[Job]:
+        return [j for j in self.list() if j.state not in FINAL]
+
+    # ------------------------------------------------------------------ events
+    def _event_db(self) -> sqlite3.Connection:
+        if threading.get_ident() == self._owner:
+            return self.db
+        c = getattr(self._local, "db", None)
+        if c is None:
+            c = self._local.db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        return c
+
+    def _save_event(self, ev: Event) -> None:
+        d = ev.to_dict()
+        self._event_db().execute("INSERT INTO events (job_id, ts, type, data) VALUES (?,?,?,?)",
+                        (ev.job, ev.ts, ev.type, json.dumps({k: v for k, v in d.items() if k not in ("type", "job", "ts")})))
+
+    def events(self, job_id: str | None = None, limit: int = 50) -> list[dict]:
+        q = "SELECT * FROM events" + (" WHERE job_id = ?" if job_id else "") + " ORDER BY id DESC LIMIT ?"
+        rows = self.db.execute(q, ((job_id,) if job_id else ()) + (limit,)).fetchall()
+        return [{"type": r["type"], "job": r["job_id"], "ts": r["ts"], **json.loads(r["data"])} for r in reversed(rows)]

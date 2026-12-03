@@ -1,0 +1,213 @@
+# Engine ↔ App API — v1
+
+**Status:** implemented in milestone M3 (`engine/src/dubpoc/server.py`, tests in
+`engine/tests/test_api.py`). This file is the **only** interface between `engine/` and `app/`:
+the app uses nothing that is not written here, and the engine never assumes anything about
+the UI. To change the contract, update this file first, then both sides (PRODUCT_SPEC §1.6, §6).
+The examples below are real responses (some long fields shortened with `…`).
+
+## Start, find, stop
+
+```bash
+uv run engine serve            # 127.0.0.1 only, a random free port (--port N to pick one)
+```
+- The engine prints one JSON line on stdout and writes the same object to
+  `<app-data>/engine.json` (mode 600; macOS: `~/Library/Application Support/AIDubStudio/`):
+  `{"api": "v1", "port": 51367, "token": "<random, new every start>", "pid": 67291, "url": "http://127.0.0.1:51367/v1"}`
+- Stop it with `POST /v1/shutdown`, SIGTERM or Ctrl-C. It prints `{"event": "stopping"}` then
+  `{"event": "stopped"}` and removes `engine.json`.
+- Shutdown stops local steps (prepare, assemble, evaluate); their jobs become `paused`, and resume
+  redoes that step. A remote GPU run (Colab/Kaggle) goes on. On the next start the engine
+  re-attaches to it by itself. Jobs and their state are in the job store and survive restarts.
+
+## Transport and auth
+
+- HTTP + one WebSocket, on `127.0.0.1` only. All paths start with `/v1`. Bodies are JSON (UTF-8).
+- Every HTTP request sends `Authorization: Bearer <token>`. A missing or wrong token gets 401.
+- The WebSocket takes the same header, or `{"token": "..."}` as its first message.
+- Times in lines are seconds from the start of the clip. Timestamps are ISO 8601 UTC
+  (`created_at`) or Unix seconds (`ts` in events).
+
+```bash
+E=~/Library/Application\ Support/AIDubStudio/engine.json
+B=$(jq -r .url "$E"); A="Authorization: Bearer $(jq -r .token "$E")"
+curl -H "$A" $B/jobs
+websocat -n ws://127.0.0.1:$(jq -r .port "$E")/v1/events -H "$A"     # URL before -H
+```
+
+## Errors
+
+Every error, in a response or an event, has the same shape. The `action` is a plain sentence
+telling the user what to do. The app shows it as-is.
+
+```json
+{"error": {"code": "invalid_transition", "message": "job j_88abe4: cannot go from queued to queued",
+           "action": "Check the job's state first (GET /v1/jobs/{id})."}}
+```
+
+| HTTP | Codes |
+|---|---|
+| 400 | `bad_json`, `bad_request`, `bad_key`, `bad_option`, `bad_field`, `video_missing`, `unknown_provider`, `line_not_found`, `not_prepared`, GPU provider errors |
+| 401 | `unauthorized` |
+| 404 | `job_not_found`, `not_found` |
+| 409 | `invalid_transition`, `job_busy` |
+| 501 | `not_implemented` (series editing, M6) |
+| 500 | `internal_error` (details in `<app-data>/logs/engine.log`) |
+
+Job errors (in `job.error` and in `error` events) also use these codes:
+- `cancelled`, `llm_key_missing`, `llm_unavailable`, `ffmpeg_missing`, `no_subtitles`, `<step>_failed`
+- GPU: `gpu_auth_expired`, `gpu_auth_missing`, `gpu_quota_exhausted`, `gpu_unavailable` (no GPU of that
+  type, or another Colab runtime is still running), `gpu_terms`, `gpu_account`
+- Remote run: `gpu_run_lost` (starting again resumes from the saved cache), `gpu_run_failed`,
+  `gpu_remote_failed`, `results_missing`
+- Setup: `<tool>_cli_missing`, `provider_not_implemented`
+
+## Job states
+
+`queued → preparing → waiting_gpu → dubbing → assembling → evaluating → done`, plus `paused`,
+`failed` and `partial`. `partial` means a watchable file exists that is dubbed up to `dub_end`.
+The allowed moves are in `engine/src/dubpoc/core/states.py`. In short:
+- Pause from any unfinished state; resume returns to the state the job was paused in.
+- Cancel goes to `failed` with error code `cancelled`. `failed → queued` restarts a job.
+- `done` and `partial` go back to `queued` only for a re-dub.
+- With a remote GPU, `waiting_gpu` covers allocation and setup, and `dubbing` covers the worker.
+
+## Endpoints
+
+### `GET /v1/system`
+Hardware scan, installed components and provider status.
+```json
+{"os": "macOS 15.6.1", "chip": "Apple M1", "ram_gb": 8, "disk_free_gb": 13,
+ "gpu": {"kind": "apple", "name": "Apple M1", "vram_gb": null},
+ "components": {"ffmpeg": "7.0", "engine": "0.1.0", "local_tts": false, "python": "3.12.13"},
+ "providers": {
+   "gpu": [{"id": "colab", "status": "ready", "label": "Colab (automatic, your Colab account)",
+            "message": "Colab CLI installed (login: `colab sessions` once).",
+            "quota": "0.4 of 100 compute units used this month"}, …],
+   "llm": [{"id": "gemini-3.8-flash", "status": "ready", "requests_today": 0, "limit_per_day": 250}, …]},
+ "data_root": "/Users/me/anime-dub-poc", "pid": 67291}
+```
+GPU provider `status`: `ready`, `unavailable` (tool or token missing: see `message`), `not_implemented`.
+
+### `GET /v1/keys` · `PUT /v1/keys`
+The app hands its API keys (from the OS keychain) to the engine after every start. The engine keeps
+them **in memory only**: never on disk, in a log, a job zip, a command line or a response. Steps it
+runs get them through their environment; an app key wins over the same key in `.env` (dev only).
+Names: `gemini` (`GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `kaggle` (`KAGGLE_API_TOKEN`).
+A string sets a key; `null` or `""` removes the app's value. Keys not in the body stay as they are.
+```json
+{"gemini": "AIza…", "groq": "gsk_…", "kaggle": null}
+```
+→ `200` (both methods) — where each key comes from now: `"app"`, `"env"` (`.env` or the engine's
+environment) or `null` (missing). Never the values.
+```json
+{"keys": {"gemini": "app", "groq": "app", "kaggle": null}}
+```
+Errors: `400 bad_key` (unknown name, not a string, not key-like).
+
+### `POST /v1/jobs`
+Create one job per file. `options` are all optional:
+- `start` + `duration`: a clip; without them the whole video.
+- `gpu`: `manual | colab | kaggle`, default `manual`.
+- `gpu_type`: for the estimate and the Colab GPU, `Tesla T4 | NVIDIA L4`.
+- `quality`: `fast | high`.
+- `keep_original`: e.g. `["21:30-23:00"]`.
+- `evaluate`: default `true`.
+- `sub_track`, `subs`.
+
+`"start": true` at the top level starts the jobs at once.
+```json
+{"files": ["/Users/me/anime-dub-poc/input/Hajime_no_Ippo_sample.mkv"],
+ "output_dir": "/Users/me/Videos/Dubbed",
+ "options": {"start": "13:30", "duration": 80, "gpu": "colab"}}
+```
+→ `201` `{"jobs": [<job>]}`
+
+### `GET /v1/jobs` · `GET /v1/jobs/{id}`
+→ `{"jobs": [<job>, …]}` · `<job>`:
+```json
+{"id": "j_6ada80", "state": "dubbing", "file": "/Users/me/…/Hajime_no_Ippo_sample.mkv",
+ "clip_id": "Hajime_no_Ippo_sample_1330", "gpu_provider": "colab", "running": true,
+ "options": {"full": false, "start": "13:30", "duration": 80.0, "gpu_type": "Tesla T4", "evaluate": true,
+             "keep_original": [], "tts_quality": "fast"},
+ "progress": {"remote": {"provider": "colab", "session": "aidub-j-6ada80", "remote_state": "dubbing",
+                         "chunk": 0, "chunks": 1, …}},
+ "error": null, "output": null, "output_dir": null, "resume_state": null,
+ "created_at": "2026-12-03T15:16:03Z", "updated_at": "2026-12-03T15:23:41Z"}
+```
+- `running`: the engine is working on the job now (a step or watching its GPU run).
+- After results: `progress` has `chunk`, `chunks`, `dub_end`, `results_zip`.
+- When done: `output` is the MKV.
+
+### `GET /v1/jobs/{id}/events?limit=50`
+Catch-up after a reconnect: the job's last events (the same objects as the WebSocket) and its state history.
+`{"events": [<event>, …], "history": [{"from_state": "queued", "to_state": "preparing", "ts": …, "note": null}, …]}`
+
+### `POST /v1/jobs/{id}/start|pause|resume|cancel`
+- `start` (`202`, body optional: `{"gpu": "colab"}`):
+  - queued / waiting_gpu: starts the job.
+  - failed: starts it again.
+  - paused: resumes it.
+  - partial, or dubbing on a remote GPU: continues or re-attaches.
+  - Anything else gets `409`.
+- `pause`: the job stops at once. A remote GPU run goes on; resume re-attaches to it.
+- `resume`: back to the paused state, and the engine continues.
+- `cancel`: `failed` with `cancelled`; a Colab GPU is released.
+- All return `200` with the job. Invalid moves (e.g. resuming a job that is not paused) get `409`.
+
+### `GET /v1/jobs/{id}/preflight`
+```json
+{"job": "j_6ada80", "prepared": true, "video_s": 80.0, "speech_s": 44.2, "lines": 22, "dubbed_lines": 20,
+ "gpu": "Tesla T4", "gpu_minutes": 12.9, "gpu_minutes_cached": 10.4, "gpu_hours_left": 55.33,
+ "speed_source": "2 complete earlier run(s) on Tesla T4; 1 from older reports (scaled)",
+ "llm_requests": 1, "llm_requests_done": 0, "llm_requests_left": 2500, "can_dub_minutes": 1.3,
+ "summary": "Can dub all 1 min now (~13 GPU min on Tesla T4; 0.4 of 100 compute units used this month, ~55.3 GPU h left)",
+ "notes": ["If the GPU cache of the last run of this clip still exists: ~10 GPU min (0 line(s) regenerate)."]}
+```
+
+### `GET /v1/jobs/{id}/lines` · `PATCH /v1/jobs/{id}/lines`
+After a GPU run these are the dubbed lines with flags; before it, the prepared script.
+`flags`: `too_long`, `too_short`, `wrong_voice?`, `weak_voice_match`. `warnings` are the worker's own words.
+```json
+{"job": "j_6ada80", "dubbed": true, "lines": [
+  {"id": 22, "start": 74.654, "end": 75.759, "sub_text": "Ryuhei Sawamura?", "dub_text": "Sawamura…?",
+   "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long", "weak_voice_match"],
+   "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"]}]}
+```
+- PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`.
+  `{"lines": [{"id": 22, "dub_text": "Sawamura?", "emotion": "surprised"}]}`
+- The response is the lines as they are now. Changed lines carry `"pending": true` until the next re-dub.
+- Fixes are saved in the clip's `work/clips/<clip>/overrides.json` (rules with `"by": "app"`; they win
+  over hand-written rules), so the CLI and the app share them.
+
+### `POST /v1/jobs/{id}/redub`
+Body (optional): `{"line_ids": [22]}`. For a job that is `done`, `partial` or `failed`: → `queued` → the
+full pipeline with the saved fixes. Prepare applies them, and the GPU regenerates only lines whose
+text or voice changed; the rest come from the cache (Colab keeps a copy of each job's cache).
+→ `202` with the job. While the job is running → `409 job_busy`.
+(M3 re-dubs changed lines; a new take of an unchanged line comes with M5.)
+
+### `GET /v1/series` · `PATCH|DELETE /v1/series/{id}`
+Read-only until M6:
+`{"series": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo", "names": 15, "keep": null, "last_used": "2026-12-03T15:16:07Z"}], "note": "read-only until milestone M6"}`
+PATCH and DELETE → `501 not_implemented`.
+
+### `POST /v1/shutdown`
+→ `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).
+
+### `WS /v1/events`
+Auth: the header, or `{"token": "...", "since": <unix ts, optional: replay stored events after it>}` as
+the first message. A wrong token gets an `error` event and close code 4401. After that, one JSON
+object per event, for every job the engine runs:
+```json
+{"type": "hello", "job": null, "ts": 1796310821.1, "api": "v1"}
+{"type": "state", "job": "j_6ada80", "ts": 1796310968.679, "state": "waiting_gpu", "previous": "preparing", "note": "prepared"}
+{"type": "progress", "job": "j_6ada80", "ts": …, "stage": "dubbing", "chunk": 0, "chunks": 1, "eta_s": null, "message": "Colab (automatic, your Colab account): dubbing"}
+{"type": "warning", "job": "j_6ada80", "ts": …, "code": "llm_fallback", "message": "Gemini is busy; Groq answered."}
+{"type": "error", "job": "j_88abe4", "ts": 1796310780.578, "error": {"code": "cancelled", "message": "You cancelled this job.", "action": "…"}}
+{"type": "finished", "job": "j_6ada80", "ts": …, "output": "/Users/me/…/Hajime_no_Ippo_sample_1330_dubbed.mkv", "partial": false}
+{"type": "shutdown", "job": null, "ts": 1796310822.331}
+```
+Every event carries `type`, `job` and `ts`. A `progress` event may carry a `message`.
+Events of jobs driven by a separate `uv run job` process are not on this stream (they are in
+the job store: `GET /v1/jobs/{id}/events`).

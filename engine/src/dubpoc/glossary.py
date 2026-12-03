@@ -1,0 +1,284 @@
+"""Per-series name glossary (glossary/<series-slug>.json), built automatically.
+
+1. prepare: Gemini lists the Japanese proper names in the episode's subtitles
+   (characters, places...). New names start as status "unverified", tts = name.
+2. Colab worker: Whisper transcribes generated lines containing unverified names.
+   Heard correctly -> "ok". Misheard -> rule-based romaji->English respellings (no
+   hyphens/spaces) are tried until Whisper hears the name -> "respelled", else "unfixed".
+3. assemble merges the worker's findings back here; later clips/episodes reuse them.
+The respelling only ever changes the TTS text, never subtitles or dub_text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from .paths import COLAB_DIR, DATA_ROOT
+
+
+sys.path.insert(0, str(COLAB_DIR))
+import tts_text  # noqa: E402  (shared with the Colab worker)
+
+GLOSSARY_DIR = DATA_ROOT / "glossary"
+
+
+class Name(BaseModel):
+    name: str = Field(description="Exact spelling as written in the subtitles, e.g. 'Makunouchi'.")
+    kind: str = Field(description="person | place | group | other")
+
+
+class NameList(BaseModel):
+    names: list[Name]
+
+
+PROMPT = """\
+Below are the English subtitles of one anime episode. List every Japanese proper \
+name that a voice actor would have to pronounce: character names (given and family \
+names separately, e.g. "Ryuhei" and "Sawamura"), nicknames, places, gyms/teams/schools \
+written in romaji. Use the exact spelling from the subtitles, without honorifics \
+(-kun, -san...). Do NOT include English words, titles (Champion), or names that are \
+ordinary English words. Return each name once.
+"""
+
+
+def series_name(stem: str) -> str:
+    """'[Group] Hajime_no_Ippo - 03 (1080p)' / 'Hajime_no_Ippo_sample' -> 'Hajime no Ippo'."""
+    s = re.sub(r"[\[(].*?[\])]", " ", stem)
+    s = re.sub(r"[._]+", " ", s)
+    s = re.split(r"(?i)\s(?:-\s|s\d+e\d+|e\d{1,3}\b|ep\s?\d+|episode\s?\d+|\d{1,3}(?:v\d)?\b|\d{3,4}p\b|sample\b|"
+                 r"bd\b|web\b|bluray\b)", " " + s)[0]
+    return " ".join(s.split()) or stem
+
+
+def slug(series: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", series.lower()).strip("-")
+
+
+def path_for(stem: str) -> Path:
+    return GLOSSARY_DIR / f"{slug(series_name(stem))}.json"
+
+
+def load(stem: str) -> dict:
+    p = path_for(stem)
+    if p.exists():
+        return json.loads(p.read_text())
+    return {"series": series_name(stem), "names": {}, "extracted": []}
+
+
+def save(stem: str, g: dict) -> Path:
+    p = path_for(stem)
+    p.parent.mkdir(exist_ok=True)
+    g["names"] = dict(sorted(g["names"].items()))
+    p.write_text(json.dumps(g, ensure_ascii=False, indent=2) + "\n")
+    return p
+
+
+def _sub_text(sub_path: Path) -> tuple[str, str]:
+    text = "\n".join(re.sub(r"<[^>]+>|\{[^}]*\}", "", l) for l in sub_path.read_text(errors="ignore").splitlines()
+                     if l.strip() and not re.match(r"^\d+$|^\d\d:\d\d:\d\d[,.]\d+ -->", l.strip()))
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    return text, digest
+
+
+def needs_extraction(stem: str, sub_path: Path) -> bool:
+    return _sub_text(sub_path)[1] not in load(stem).get("extracted", [])
+
+
+def extract_names(stem: str, sub_path: Path) -> dict:
+    """Ask Gemini once per subtitle file for proper names; add new ones to the glossary."""
+    g = load(stem)
+    text, digest = _sub_text(sub_path)
+    if digest in g.get("extracted", []):
+        return g
+    print(f"Extracting character/place names for '{g['series']}' with Gemini ...")
+    from . import llm  # noqa: PLC0415
+
+    found: NameList | None = None
+    try:
+        found, _ = llm.ask("name list", text.splitlines(), lambda part: PROMPT + "\n\n" + "\n".join(part), NameList,
+                           list_field="names", rounds=3, out_per_item=2)
+    except RuntimeError as e:
+        print(f"  {e}")
+    if not found:
+        print("  name extraction failed; continuing without new names")
+        return g
+    added = []
+    for n in found.names:
+        name = n.name.strip()
+        if not re.fullmatch(r"[A-Z][A-Za-z']+", name) or name in g["names"]:
+            continue
+        if not re.search(rf"\b{re.escape(name)}\b", text):  # must really occur in the subtitles
+            continue
+        g["names"][name] = {"tts": name, "status": "unverified", "kind": n.kind}
+        added.append(name)
+    g.setdefault("extracted", []).append(digest)
+    p = save(stem, g)
+    print(f"  {len(added)} new names -> {p.relative_to(DATA_ROOT)}: {', '.join(added) or '-'}")
+    return g
+
+
+def tts_spelling(g: dict) -> dict[str, str]:
+    return {n: e["tts"] for n, e in g["names"].items() if e.get("tts") and e["tts"] != n}
+
+
+def apply(lines: list[dict], g: dict) -> None:
+    """Set tts_text (dub_text with verified respellings); names_in list for the worker."""
+    spell = {n: e.get("tts") or n for n, e in g["names"].items()}
+    for ln in lines:
+        ln.pop("tts_text", None)
+        if ln.get("skip") or not ln.get("dub_text"):
+            continue
+        ln["names"] = [n for n in g["names"] if re.search(rf"\b{re.escape(n)}\b", ln["dub_text"])]
+        if not ln["names"]:
+            ln.pop("names")
+        t = tts_text.build(ln["dub_text"], spell, {**(g.get("stammers") or {}), **(ln.get("stammer_forms") or {})})
+        if t != ln["dub_text"]:
+            ln["tts_text"] = t
+
+
+def pin_stammers(lines: list[dict], previous: dict, g: dict) -> int:
+    """Keep the stammer form each line was actually spoken with last time (the series-wide
+    table may now prefer another form, which would regenerate a line that was fine)."""
+    import itertools  # noqa: PLC0415
+
+    old = {(l["id"], l["sub_text"], l["dub_text"]): l.get("tts_text") or l["dub_text"]
+           for l in previous.get("lines", []) if not l.get("skip") and not l.get("pending")}
+    variants = {n: {n, e.get("tts") or n, *(e.get("tried") or {})} for n, e in g["names"].items()}
+
+    def plain(t: str) -> str:  # names written back the same way, whatever spelling was spoken
+        for n, vs in variants.items():
+            for v in sorted(vs, key=len, reverse=True):
+                t = re.sub(rf"\b{re.escape(v)}\b", n, t)
+        return t
+
+    n = 0
+    for ln in lines:
+        was = old.get((ln["id"], ln["sub_text"], ln.get("dub_text")))
+        toks = [t.lower() for t, _ in tts_text.stammers(ln.get("dub_text") or "")]
+        if not was or not toks:
+            continue
+        for combo in itertools.product(tts_text.FORMS, repeat=len(toks)):
+            f = dict(zip(toks, combo))
+            if plain(tts_text.build(ln["dub_text"], {}, f)) == plain(was):
+                ln["stammer_forms"] = f
+                n += 1
+                break
+    return n
+
+
+def merge_updates(stem: str, updates: dict) -> list[str]:
+    """Merge the worker's name checks into the glossary. Returns human-readable changes."""
+    if not updates:
+        return []
+    g = load(stem)
+    changes = []
+    for name, u in updates.items():
+        e = g["names"].setdefault(name, {"tts": name, "status": "unverified", "kind": "person"})
+        before = (e.get("status"), e.get("tts"))
+        e.update({k: u[k] for k in ("tts", "status", "heard", "tried") if k in u})
+        if u.get("new_tests"):  # respellings tested on Colab: [heard correctly, tried] per spelling
+            e.setdefault("heard_in_lines", {})[f"colab_test_{date.today().isoformat()}"] = u["new_tests"]
+            e["retry"] = False
+        e["checked"] = date.today().isoformat()
+        if (e["status"], e["tts"]) != before:
+            changes.append(f"{name}: {e['status']}" + (f" -> TTS spelling '{e['tts']}'" if e["tts"] != name else "")
+                           + (f" (Whisper heard '{u.get('heard')}')" if u.get("heard") else ""))
+    save(stem, g)
+    return changes
+
+
+def add_line_evidence(stem: str, run: str, lines: list[dict], heard: dict) -> int:
+    """Remember, per name and spelling, how often Whisper heard the name correctly in the
+    generated lines of one run (`heard`: {line id: transcript}). Stored per run, so
+    re-adding the same run never counts twice."""
+    import names_check as nc  # noqa: PLC0415
+
+    g = load(stem)
+    n = 0
+    for e in g["names"].values():
+        e.get("heard_in_lines", {}).pop(run, None)
+    for ln in lines:
+        t = heard.get(str(ln["id"]))
+        if t is None or ln.get("skip"):
+            continue
+        spoken = ln.get("tts_text") or ln.get("dub_text") or ""
+        for name, e in g["names"].items():
+            if not re.search(rf"\b{re.escape(name)}", ln.get("dub_text") or ""):
+                continue
+            used = next((s for s in sorted({name, e.get("tts") or name, *(e.get("tried") or {})}, key=len, reverse=True)
+                         if re.search(rf"\b{re.escape(s)}", spoken)), None)
+            if used is None:
+                continue
+            c = e.setdefault("heard_in_lines", {}).setdefault(run, {}).setdefault(used, [0, 0])
+            c[0] += int(nc.heard_ok(name, t)[0])
+            c[1] += 1
+            n += 1
+    save(stem, g)
+    return n
+
+
+def spelling_votes(name: str, e: dict) -> dict[str, list[int]]:
+    """{spelling: [times Whisper heard the name, times tried]} from the Colab name checks
+    and from the generated lines of every run."""
+    import names_check as nc  # noqa: PLC0415
+
+    votes: dict[str, list[int]] = {}
+
+    def add(s: str, ok: bool) -> None:
+        v = votes.setdefault(s, [0, 0])
+        v[0] += int(ok)
+        v[1] += 1
+
+    if e.get("heard"):  # the name check speaks the plain spelling first
+        add(name, nc.heard_ok(name, e["heard"])[0])
+    for s, t in (e.get("tried") or {}).items():
+        add(s, nc.heard_ok(name, t)[0])
+    for run in (e.get("heard_in_lines") or {}).values():
+        for s, (ok, n) in run.items():
+            v = votes.setdefault(s, [0, 0])
+            v[0] += ok
+            v[1] += n
+    return votes
+
+
+def choose_spellings(stem: str) -> list[str]:
+    """One TTS spelling per name for the whole series: the spelling Whisper heard correctly
+    at the highest rate (names_check.best_spelling). A name still under 70 % gets
+    "retry": the Colab worker then tests new respellings before generating any line.
+    Returns one printable line per name with evidence."""
+    import names_check as nc  # noqa: PLC0415
+
+    g = load(stem)
+    out = []
+    for name, e in sorted(g["names"].items()):
+        votes = spelling_votes(name, e)
+        if not votes:
+            continue
+        before = e.get("tts") or name
+        pick = nc.best_spelling(votes, before)
+        e["tts"] = pick
+        if votes.get(pick, [0])[0] > 0:
+            e["status"] = "ok" if pick == name else "respelled"
+        e["votes"] = votes
+        e["retry"] = nc.needs_retry(name, votes, pick)
+        ev = ", ".join(f"{s} {v[0]}/{v[1]}" for s, v in sorted(votes.items(), key=lambda kv: -nc.pass_rate(kv[1])))
+        out.append(f"{name:12} -> {pick:14} (heard correctly/tried: {ev})"
+                   + (f"  [was {before}]" if pick != before else "")
+                   + (f"  <- under {nc.RETRY_BELOW:.0%}: Colab tests {nc.variants(name, exclude=votes)}" if e["retry"] else ""))
+    save(stem, g)
+    return out
+
+
+def merge_stammers(stem: str, forms: dict) -> None:
+    """Remember which spoken form of a stammer worked ({"th-there": "repeat"})."""
+    if forms:
+        g = load(stem)
+        g.setdefault("stammers", {}).update(forms)
+        save(stem, g)

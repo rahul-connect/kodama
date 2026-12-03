@@ -1,0 +1,28 @@
+# AI Dub Studio monorepo. uv workspace: the Python engine lives in engine/ (package `dubpoc`);
+# app/ is the Flutter UI (not a Python project). Run everything from this folder:
+#   uv run prepare | assemble | remix | evaluate | speakers | gemini-check
+#   uv run pytest
+[project]
+name = "ai-dub-studio"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["dubpoc"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+# mlx-whisper lists torch only for its weight-conversion script; transcription runs on
+# MLX. Keep PyTorch off this 8 GB Mac by overriding it with a never-true marker.
+# (Overrides only work here, in the workspace root.)
+override-dependencies = ["torch; sys_platform == 'never'"]
+
+[tool.uv.sources]
+dubpoc = { workspace = true }
+
+[tool.uv.workspace]
+members = ["engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["engine/tests"]

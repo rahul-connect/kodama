@@ -1,0 +1,452 @@
+"""The engine's local API (milestone M3, docs/API.md): HTTP + one WebSocket on 127.0.0.1.
+
+    uv run engine serve [--port 0]
+
+Prints one JSON line {"api": "v1", "port", "token", "pid", "url"} and writes the same object to
+<app-data>/engine.json (owner-only), so the app can find the engine. Every request needs
+`Authorization: Bearer <token>`; the token is new for every start.
+
+Jobs run in background threads, each with its own job-store connection, through the same
+Runner as `uv run job`. Events of those jobs (the in-process BUS) go to every WebSocket client.
+On shutdown (Ctrl-C, SIGTERM or POST /v1/shutdown): local steps are stopped and their jobs
+paused (resume redoes the step); remote GPU runs go on and are re-attached on the next start.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import os
+import secrets
+import signal
+import threading
+import time
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from .core import keys as appkeys
+from .core import preflight, service
+from .core.appdata import app_dir, logs_dir
+from .core.events import BUS, ErrorInfo, Event
+from .core.runner import Runner
+from .core.states import InvalidTransition, State
+from .core.store import Store
+from .core.usage import Meter
+from .paths import DATA_ROOT
+from .providers import gpu as gpus
+
+API = "v1"
+ENGINE = web.AppKey("engine", object)
+S = State
+log = logging.getLogger("dubpoc.server")
+
+
+def err(status: int, code: str, message: str, action: str) -> web.Response:
+    return web.json_response({"error": {"code": code, "message": message, "action": action}}, status=status)
+
+
+class Engine:
+    def __init__(self, token: str):
+        self.token = token
+        self.store = Store()  # the loop thread's connection; it also saves every event
+        self.stop = threading.Event()
+        self.threads: dict[str, threading.Thread] = {}
+        self.clients: set[asyncio.Queue] = set()
+        self.sockets: set[web.WebSocketResponse] = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self._unsub = BUS.subscribe(self._fan_out)
+
+    # ------------------------------------------------------------------ events -> WebSocket clients
+    def _fan_out(self, ev: Event) -> None:
+        if self.loop is None or self.loop.is_closed():
+            return
+        d = ev.to_dict()
+        for q in list(self.clients):
+            self.loop.call_soon_threadsafe(q.put_nowait, d)
+
+    # ------------------------------------------------------------------ job threads
+    def running(self, jid: str) -> bool:
+        t = self.threads.get(jid)
+        return bool(t and t.is_alive())
+
+    def run_job(self, jid: str) -> None:
+        prev = self.threads.get(jid)
+
+        def work() -> None:
+            if prev and prev.is_alive():
+                prev.join()  # e.g. resume right after pause: the old thread is still stopping
+            st = Store(persist_events=False)
+            try:
+                Runner(st, echo=False, stop=self.stop).run(jid)
+            except Exception as e:  # noqa: BLE001 - a bug must fail the job visibly, not kill the engine
+                log.exception("job %s", jid)
+                try:
+                    st.transition(jid, S.FAILED, "internal error", error=ErrorInfo(
+                        "internal_error", f"The engine hit an unexpected error: {type(e).__name__}: {str(e)[:200]}",
+                        f"Start the job again; if it repeats, see {logs_dir() / 'engine.log'}."), owner_pid=None)
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                st.close()
+
+        t = threading.Thread(target=work, name=f"job-{jid}", daemon=True)
+        self.threads[jid] = t
+        t.start()
+
+    def reattach_remote(self) -> list[str]:
+        """After a restart: follow remote GPU runs that went on while the engine was down."""
+        from .providers.remote import REMOTE  # noqa: PLC0415
+
+        out = []
+        for j in self.store.list({S.WAITING_GPU, S.DUBBING}):
+            h = j.progress.get("remote")
+            if h and not h.get("closed") and j.gpu_provider in REMOTE:
+                self.run_job(j.id)
+                out.append(j.id)
+        return out
+
+    def shutdown(self, timeout: float = 45.0) -> None:
+        self.stop.set()
+        end = time.time() + timeout
+        for t in list(self.threads.values()):
+            t.join(max(0.1, end - time.time()))
+        self._unsub()
+
+
+# ---------------------------------------------------------------------- middleware
+@web.middleware
+async def auth_and_errors(request: web.Request, handler):
+    eng: Engine = request.app[ENGINE]
+    if request.path != f"/{API}/events":  # the WebSocket may send its token as the first message
+        got = request.headers.get("Authorization", "")
+        if not hmac.compare_digest(got.encode(), f"Bearer {eng.token}".encode()):
+            return err(401, "unauthorized", "Missing or wrong token.",
+                       "Send Authorization: Bearer <token> (from the engine's first output line or engine.json).")
+    try:
+        return await handler(request)
+    except web.HTTPException as e:
+        if e.status == 404:
+            return err(404, "not_found", f"No such endpoint: {request.method} {request.path}", "See docs/API.md.")
+        if e.status == 405:
+            return err(405, "method_not_allowed", f"{request.method} is not allowed on {request.path}", "See docs/API.md.")
+        raise
+    except KeyError as e:
+        if not str(e.args[0] if e.args else "").startswith("no job"):
+            log.exception("%s %s", request.method, request.path)
+            return err(500, "internal_error", f"Unexpected error: KeyError {e}", f"See {logs_dir() / 'engine.log'}.")
+        return err(404, "job_not_found", f"There is {e.args[0]}.", "List the jobs with GET /v1/jobs.")
+    except InvalidTransition as e:
+        return err(409, "invalid_transition", str(e), "Check the job's state first (GET /v1/jobs/{id}).")
+    except service.BadRequest as e:
+        return err(400, e.code, e.message, e.action)
+    except gpus.GPUProviderError as e:
+        return err(400, e.err.code, e.err.message, e.err.action)
+    except json.JSONDecodeError:
+        return err(400, "bad_json", "The body is not valid JSON.", "Send a JSON object (Content-Type: application/json).")
+    except Exception as e:  # noqa: BLE001
+        log.exception("%s %s", request.method, request.path)
+        return err(500, "internal_error", f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
+                   f"See {logs_dir() / 'engine.log'}.")
+
+
+async def body(request: web.Request) -> dict:
+    if not request.can_read_body:
+        return {}
+    d = await request.json()
+    if not isinstance(d, dict):
+        raise service.BadRequest("bad_request", "The body must be a JSON object.", "See docs/API.md for the fields.")
+    return d
+
+
+def job_out(eng: Engine, jid: str) -> dict:
+    j = eng.store.get(jid)
+    return {**j.to_dict(), "running": eng.running(jid)}
+
+
+async def in_thread(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+
+# ---------------------------------------------------------------------- handlers
+routes = web.RouteTableDef()
+
+
+@routes.get(f"/{API}/system")
+async def system(request: web.Request) -> web.Response:
+    return web.json_response(await in_thread(lambda: service.system(Meter())))
+
+
+@routes.get(f"/{API}/keys")
+async def get_keys(request: web.Request) -> web.Response:
+    return web.json_response({"keys": appkeys.status()})
+
+
+@routes.put(f"/{API}/keys")
+async def put_keys(request: web.Request) -> web.Response:
+    """The app's keys (from the keychain), in memory only (core/keys.py). Only sources come back."""
+    b = await body(request)
+    try:
+        return web.json_response({"keys": appkeys.put(b)})
+    except appkeys.BadKey as e:
+        raise service.BadRequest("bad_key", str(e), "Send {\"gemini\": \"...\", \"groq\": \"...\", \"kaggle\": \"...\"}.") from None
+
+
+@routes.post(f"/{API}/jobs")
+async def create_jobs(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    b = await body(request)
+    files, o = b.get("files"), b.get("options") or {}
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
+        raise service.BadRequest("bad_request", "\"files\" must be a list of video paths.",
+                                 "Example: {\"files\": [\"/Users/me/Videos/Episode 01.mkv\"]}.")
+    jobs = []
+    for f in files:
+        def create(f: str = f):  # ffprobe runs here: off the event loop, with its own store connection
+            st = Store(persist_events=False)
+            try:
+                return service.create_job(
+                    st, f, start=o.get("start"), duration_s=o.get("duration"), keep_original=o.get("keep_original"),
+                    sub_track=o.get("sub_track"), subs=o.get("subs"), gpu=o.get("gpu", "manual"),
+                    gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
+                    evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"))
+            finally:
+                st.close()
+
+        j = await in_thread(create)
+        jobs.append(job_out(eng, j.id))
+        if b.get("start"):
+            eng.run_job(j.id)
+    return web.json_response({"jobs": jobs}, status=201)
+
+
+@routes.get(f"/{API}/jobs")
+async def list_jobs(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    return web.json_response({"jobs": [job_out(eng, j.id) for j in eng.store.list()]})
+
+
+@routes.get(f"/{API}/jobs/{{id}}")
+async def get_job(request: web.Request) -> web.Response:
+    return web.json_response(job_out(request.app[ENGINE], request.match_info["id"]))
+
+
+@routes.get(f"/{API}/jobs/{{id}}/events")
+async def job_events(request: web.Request) -> web.Response:
+    """Catch-up after a reconnect: the job's last events (same objects as the WebSocket)."""
+    eng: Engine = request.app[ENGINE]
+    jid = eng.store.get(request.match_info["id"]).id
+    limit = min(500, int(request.query.get("limit", 50)))
+    return web.json_response({"events": eng.store.events(jid, limit), "history": eng.store.history(jid)})
+
+
+@routes.post(f"/{API}/jobs/{{id}}/{{action:start|pause|resume|cancel}}")
+async def job_action(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j, action = eng.store.get(request.match_info["id"]), request.match_info["action"]
+    b = await body(request)
+    if action == "start":
+        if eng.running(j.id) and j.state not in (S.PAUSED, S.FAILED):
+            return web.json_response(job_out(eng, j.id))  # already being worked on
+        j = service.ready_to_start(eng.store, j, b.get("gpu"))
+        eng.run_job(j.id)
+        return web.json_response(job_out(eng, j.id), status=202)
+    if action == "pause":
+        eng.store.pause(j.id)  # the job's thread notices and stops (a remote GPU run goes on)
+    elif action == "resume":
+        eng.store.resume(j.id)
+        eng.run_job(j.id)
+    else:
+        eng.store.cancel(j.id)  # the thread stops its step; a Colab GPU is released
+    return web.json_response(job_out(eng, j.id))
+
+
+@routes.get(f"/{API}/jobs/{{id}}/preflight")
+async def get_preflight(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    est = await in_thread(preflight.estimate, j)
+    return web.json_response(est.to_dict())
+
+
+@routes.get(f"/{API}/jobs/{{id}}/lines")
+async def get_lines(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    return web.json_response(await in_thread(service.lines, j))
+
+
+@routes.patch(f"/{API}/jobs/{{id}}/lines")
+async def patch_lines(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    if eng.running(j.id) and j.state in (S.PREPARING, S.ASSEMBLING):
+        return err(409, "job_busy", "The job is preparing or assembling right now.", "Try again when it has finished that step.")
+    return web.json_response(await in_thread(service.patch_lines, j, b.get("lines")))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/redub")
+async def redub(request: web.Request) -> web.Response:
+    """Re-run the job with the saved line fixes: prepare applies them, the GPU regenerates the lines
+    whose text/voice changed (the rest come from the cache), then assemble. 202 + the job."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    ids = b.get("line_ids") or []
+    if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
+        return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
+    eng.store.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
+                         progress={"redub_lines": ids}, output=None)
+    eng.run_job(j.id)
+    return web.json_response(job_out(eng, j.id), status=202)
+
+
+@routes.get(f"/{API}/series")
+async def list_series(request: web.Request) -> web.Response:
+    out = []
+    for p in sorted((DATA_ROOT / "glossary").glob("*.json")):
+        try:
+            g = json.loads(p.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        out.append({"id": f"s_{p.stem}", "name": g.get("series") or p.stem.replace("-", " ").title(),
+                    "names": len(g.get("names") or {}), "keep": None,
+                    "last_used": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.stat().st_mtime))})
+    return web.json_response({"series": out, "note": "read-only until milestone M6"})
+
+
+@routes.route("*", f"/{API}/series/{{id}}")
+async def series_item(request: web.Request) -> web.Response:
+    return err(501, "not_implemented", "Editing and deleting a series comes in milestone M6.",
+               "Edit glossary/<series>.json by hand for now.")
+
+
+@routes.post(f"/{API}/shutdown")
+async def shutdown(request: web.Request) -> web.Response:
+    asyncio.get_running_loop().call_later(0.2, os.kill, os.getpid(), signal.SIGINT)
+    return web.json_response({"ok": True, "message": "shutting down"})
+
+
+@routes.get(f"/{API}/events")
+async def events(request: web.Request) -> web.WebSocketResponse:
+    eng: Engine = request.app[ENGINE]
+    ws = web.WebSocketResponse(heartbeat=30)
+    await ws.prepare(request)
+    ok = hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {eng.token}".encode())
+    since = None
+    if not ok:  # the token as the first message: {"token": "...", "since": <unix ts, optional>}
+        try:
+            msg = await ws.receive(timeout=10)
+            first = json.loads(msg.data) if msg.type == WSMsgType.TEXT else {}
+        except (asyncio.TimeoutError, json.JSONDecodeError, TypeError):
+            first = {}
+        ok = isinstance(first, dict) and hmac.compare_digest(str(first.get("token", "")).encode(), eng.token.encode())
+        since = first.get("since") if isinstance(first, dict) else None
+        if not ok:
+            await ws.send_json({"type": "error", "job": None, "error": {
+                "code": "unauthorized", "message": "Missing or wrong token.",
+                "action": "Send {\"token\": \"...\"} as the first message."}})
+            await ws.close(code=4401)
+            return ws
+    q: asyncio.Queue = asyncio.Queue()
+    eng.clients.add(q)
+    eng.sockets.add(ws)
+    try:
+        await ws.send_json({"type": "hello", "job": None, "ts": round(time.time(), 3), "api": API})
+        if isinstance(since, (int, float)):
+            for e in [e for e in eng.store.events(None, 500) if e["ts"] > since]:
+                await ws.send_json(e)
+        reader = asyncio.ensure_future(ws.receive())
+        while not ws.closed:
+            getter = asyncio.ensure_future(q.get())
+            done, _ = await asyncio.wait({getter, reader}, return_when=asyncio.FIRST_COMPLETED)
+            if reader in done:  # the client closed (or sent something we ignore)
+                getter.cancel()
+                if reader.result().type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR, WSMsgType.CLOSING):
+                    break
+                reader = asyncio.ensure_future(ws.receive())
+                continue
+            ev = getter.result()
+            await ws.send_json(ev)
+            if ev.get("type") == "shutdown":
+                break
+    finally:
+        eng.clients.discard(q)
+        eng.sockets.discard(ws)
+        await ws.close()
+    return ws
+
+
+# ---------------------------------------------------------------------- app + serve
+def make_app(engine: Engine) -> web.Application:
+    app = web.Application(middlewares=[auth_and_errors], client_max_size=2 * 2**20)
+    app[ENGINE] = engine
+    app.add_routes(routes)
+
+    async def on_startup(app: web.Application) -> None:
+        engine.loop = asyncio.get_running_loop()
+
+    async def on_shutdown(app: web.Application) -> None:
+        for q in list(engine.clients):
+            q.put_nowait({"type": "shutdown", "job": None, "ts": round(time.time(), 3)})
+        await asyncio.sleep(0.2)  # let the handlers send it
+        for ws in list(engine.sockets):
+            try:
+                await asyncio.wait_for(ws.close(code=1001, message=b"engine stopping"), 2)
+            except (asyncio.TimeoutError, ConnectionError):
+                pass
+        await asyncio.get_running_loop().run_in_executor(None, engine.shutdown)
+
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+    return app
+
+
+def state_file() -> Path:
+    return app_dir() / "engine.json"
+
+
+def serve(host: str = "127.0.0.1", port: int = 0) -> None:
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise SystemExit("The engine API only listens on this computer (127.0.0.1).")
+    from dotenv import load_dotenv  # noqa: PLC0415
+
+    load_dotenv(DATA_ROOT / ".env")  # LLM keys for the provider status; never sent anywhere by the API
+    logging.basicConfig(filename=logs_dir() / "engine.log", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    token = secrets.token_urlsafe(32)
+    engine = Engine(token)
+    for j in engine.store.recover_stale():
+        log.info("job %s was interrupted while %s: paused", j.id, j.resume_state)
+    app = make_app(engine)
+
+    async def main() -> None:
+        runner = web.AppRunner(app, handle_signals=True)
+        await runner.setup()
+        site = web.TCPSite(runner, host, port)
+        await site.start()
+        real = site._server.sockets[0].getsockname()[1]  # noqa: SLF001 - the random port that was picked
+        info = {"api": API, "port": real, "token": token, "pid": os.getpid(), "url": f"http://127.0.0.1:{real}/{API}"}
+        sf = state_file()
+        fd = os.open(sf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(info, f)
+        print(json.dumps(info), flush=True)
+        if again := engine.reattach_remote():
+            log.info("re-attached to remote runs of %s", ", ".join(again))
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        await stop.wait()
+        print(json.dumps({"event": "stopping"}), flush=True)
+        await runner.cleanup()  # on_shutdown: pauses local steps, leaves remote runs going
+        try:
+            if json.loads(sf.read_text()).get("pid") == os.getpid():
+                sf.unlink()
+        except (OSError, json.JSONDecodeError):
+            pass
+        print(json.dumps({"event": "stopped"}), flush=True)
+
+    asyncio.run(main())

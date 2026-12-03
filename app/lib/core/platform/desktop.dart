@@ -1,0 +1,28 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+part 'desktop.g.dart';
+
+/// Finder actions and the open panels. Tests override it to record calls and return paths.
+class Desktop {
+  const Desktop();
+
+  static const videoTypes = XTypeGroup(
+    label: 'Videos',
+    extensions: ['mkv', 'mp4', 'mov', 'webm', 'avi', 'm4v', 'ts', 'm2ts', 'wmv', 'flv'],
+  );
+
+  Future<void> showInFinder(String path) => Process.run('open', ['-R', path]);
+  Future<void> open(String path) => Process.run('open', [path]);
+
+  Future<List<String>> pickVideos() async =>
+      (await openFiles(acceptedTypeGroups: const [videoTypes], confirmButtonText: 'Add')).map((f) => f.path).toList();
+
+  Future<String?> pickFolder({String? initial}) =>
+      getDirectoryPath(initialDirectory: initial, confirmButtonText: 'Choose');
+}
+
+@Riverpod(keepAlive: true)
+Desktop desktop(Ref ref) => const Desktop();

@@ -1,0 +1,14 @@
+.env
+input/
+output/
+work/
+.venv/
+__pycache__/
+.DS_Store
+.pytest_cache/
+app/build/
+app/.dart_tool/
+settings/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/

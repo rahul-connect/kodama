@@ -1,0 +1,34 @@
+[project]
+name = "dubpoc"
+version = "0.1.0"
+description = "AI Dub Studio engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=1.0",
+    "pysubs2>=1.7",
+    "python-dotenv>=1.0",
+    # evaluator (all CPU / Apple-GPU friendly, no PyTorch)
+    "numpy>=2.0",
+    "soundfile>=0.12",
+    "onnxruntime>=1.20",
+    "mlx-whisper>=0.4",
+    "aiohttp>=3.9",
+]
+
+[project.scripts]
+prepare = "dubpoc.prepare:main"
+assemble = "dubpoc.assemble:main"
+gemini-check = "dubpoc.adapt:check_main"
+evaluate = "dubpoc.evaluate:main"
+remix = "dubpoc.remix:main"
+speakers = "dubpoc.speakers:main"
+job = "dubpoc.jobcli:main"
+engine = "dubpoc.enginecli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dubpoc"]

@@ -1,0 +1,153 @@
+# PRODUCT_SPEC — AI Dub Studio (working name)
+
+A desktop app (macOS first, Windows next) that dubs a user's own video files into English with AI voices that keep each original character's **voice** and **emotion**, timed to the original speech. Everything runs on the user's machine or on GPU accounts the user owns. No hosted server, no database in the cloud.
+
+This spec turns the working proof of concept (`anime-dub-poc`) into a polished product. The PoC engine is proven on a full 23-minute episode: one voice per character, no cut-off words, resume after disconnect, all original tracks preserved.
+
+---
+
+## 1. Principles (non-negotiable)
+
+1. **Two clicks for the normal case:** drop video(s) → **Dub**. Sensible defaults, no jargon.
+2. **Never lose work:** jobs resume after disconnects, sleep or crashes; partial dubs are always watchable.
+3. **Plain errors with a fix:** every failure says what happened and what to do (or does it automatically).
+4. **Quality is measured, not guessed:** the evaluator runs silently after every job; the user only sees the few lines worth a look, with one-click fixes.
+5. **Local-first and private:** keys in the OS keychain, files stay local except what the user's own GPU/LLM providers need.
+6. **Engine and UI are separate:** the Flutter app never contains dubbing logic; the Python engine never contains UI. They talk through one documented API (§6). Either side can change without touching the other as long as the API holds.
+
+---
+
+## 2. Architecture
+
+```
+┌──────────────────────── User's computer ────────────────────────┐
+│  Flutter desktop app (UI)  ◄── local API (127.0.0.1 only) ──►    │
+│                                Python engine (sidecar process)   │
+│                                 ├─ prepare (subs, VAD, LLM script)│
+│                                 ├─ assemble / remix / evaluate    │
+│                                 ├─ job store (local SQLite)       │
+│                                 └─ providers ──────────────┐      │
+└────────────────────────────────────────────────────────────┼──────┘
+                                                             ▼
+                     GPU provider (local NVIDIA | Colab | Kaggle | manual)
+                     LLM provider (Gemini → Groq → self-hosted/Ollama)
+```
+
+- **Repo layout (monorepo):** `engine/` (Python package from the PoC), `app/` (Flutter), `docs/` (this spec, API contract, architecture), `CLAUDE.md` at root and in each part.
+- **Engine process:** started and stopped by the app; listens only on 127.0.0.1 with a random port and a per-session token. "Local API" ≠ hosted server.
+- **Packaging:** the app bundles a small Python runtime (via uv); heavy ML packages are installed only on machines that run models locally (decided by the setup wizard).
+
+---
+
+## 3. Providers (each with automatic fallback)
+
+| Role | Options (in fallback order) | Notes |
+|---|---|---|
+| Voice generation (TTS) | local NVIDIA GPU → Colab (user's account) → Kaggle (user's account) → **manual export/import** | IndexTTS2 today; IndexTTS-2.5 (duration control) when available |
+| Separation, Whisper checks | same GPU as TTS; Mac CPU fallback for checks | |
+| LLM (script, speaker judge, rewrites, names) | Gemini best → Gemini second → Groq → self-hosted (Colab) / Ollama (local) → Gemini lite last | log which provider answered every step |
+
+- **Manual mode is always available** (export job zip → run notebook → import results), so the app works even when automation breaks.
+- **Remote GPU automation:** spike first (M2): Colab CLI with the user's account vs Kaggle API (push notebook + dataset, poll status, download output). Pick the most reliable; keep the other as fallback.
+- **Quota awareness:** a local usage meter per provider (GPU hours, LLM requests) + handling of 429/503. Pre-flight estimate (§5.3).
+
+---
+
+## 4. Engine features (from the PoC, to keep)
+
+- Subtitle detection (embedded/external, picks dialogue track, drops signs/songs/credits), dual-speaker split, OP/ED detection (chapters + ♪) kept original.
+- Dub script by LLM: subtitle-faithful wording, length matched to Japanese voiced duration, stammers kept (TTS-friendly forms), overrides.
+- Separation (RoFormer fp16 overlap2), VAD placement at Japanese voice onset, no-cut placement (trim silence only, keep 100 ms tail, shift/stretch ≤1.10×).
+- **One voice per character:** Gemini attribution + audio embeddings, automatic disagreement resolution (audio rule / judge with text clues), decisions logged.
+- Name glossary per series: one TTS spelling per name, Whisper-verified, best pass rate wins.
+- Emotion from each original line (emo reference), timbre from the character's voice reference.
+- Chunked, resumable worker; partial results; queue of several jobs per GPU session; setup timing.
+- Output MKV: video copied, **English (AI dub)** audio + **English (AI dub)** subtitles as defaults, **all** original audio/subtitle tracks, chapters and fonts kept.
+- Evaluator: timing, WER, leftover Japanese, voice match, consistency per character, loudness, per-scene breakdown.
+
+---
+
+## 5. App features
+
+### 5.1 First-run setup wizard
+- Scan OS, chip, RAM, GPU (NVIDIA VRAM / Apple Silicon), disk.
+- Propose a plan (local / cloud GPU / manual); show download sizes; ask permission before downloading anything.
+- Collect keys (Gemini, Groq, GPU provider) → OS keychain. Everything changeable later in Settings.
+
+### 5.2 Library & queue
+- Drag in one or many videos (any format: MKV, MP4, MOV, WebM, AVI…; any orientation incl. vertical) or **Open with** from Finder/Explorer.
+- Output folder chosen by the user; clear file naming (`<name> [EN dub].mkv`).
+- Background processing, keep-awake while running, notifications when done, resume after restart.
+
+### 5.3 Pre-flight
+- Before starting: speech amount, line count, estimated GPU time and LLM requests vs remaining quota → "Can dub ~20 of 60 min now; the rest resumes when quota resets / with another provider".
+
+### 5.4 Player
+- media_kit (mpv): audio/subtitle track switching, chapters, partial-dub marker on the timeline.
+
+### 5.5 Review & fix (timeline)
+- Line list with play original / play dub, text, character, flags from the evaluator.
+- Click a moment or select a range → quick fixes: **wrong voice · wrong words · too fast · cut off · wrong emotion · wrong name pronunciation · keep original** → re-dub only those lines (seconds/minutes, not hours).
+- Edit text, change character, set a name's pronunciation for the series.
+
+### 5.6 Series voice library
+- Per series: characters, voice references, voice fingerprints, name spellings, overrides.
+- New episode: match voices to saved characters (only on clear matches), add new ones, improve references over time.
+- Auto-delete after 6 weeks unused (configurable); **Keep this series** pin.
+
+### 5.7 Settings
+- Providers and keys, quality presets, output defaults, storage used / cleanup, series library management.
+
+---
+
+## 6. Engine ↔ App API (contract)
+
+Local HTTP + WebSocket on 127.0.0.1, token-protected. Versioned (`/v1`). Documented in `docs/API.md` with JSON examples; the app only uses what is documented.
+
+- `GET /v1/system` — hardware scan, installed components, provider status.
+- `POST /v1/jobs` — create job(s) from file paths + options; `GET /v1/jobs`, `GET /v1/jobs/{id}`.
+- `POST /v1/jobs/{id}/start|pause|resume|cancel`.
+- `GET /v1/jobs/{id}/preflight` — estimate vs quota.
+- `GET /v1/jobs/{id}/lines` — script, timings, character, flags; `PATCH /v1/jobs/{id}/lines` — fixes; `POST /v1/jobs/{id}/redub` — re-dub selected lines.
+- `GET /v1/series`, `PATCH /v1/series/{id}`, `DELETE /v1/series/{id}`.
+- `WS /v1/events` — progress (stage, chunk, ETA), warnings, errors (code + message + suggested action), job finished.
+- Job states: `queued → preparing → waiting_gpu → dubbing → assembling → evaluating → done` (+ `paused`, `failed`, `partial`).
+
+---
+
+## 7. Milestones (one Claude Code session each, roughly)
+
+| # | Milestone | Done when | Status |
+|---|---|---|---|
+| M0 | Restructure into monorepo; CLAUDE.md files; engine CLI still works; regression test on a short clip with fake TTS | `uv run` commands and tests pass || Done 2026-12-02: `engine/` package, `app/` placeholder, CLAUDE.md files, regression test (prepare → fake worker → assemble). |
+| M1 | Engine core: job model + SQLite store + state machine, provider interfaces, pre-flight estimate | jobs survive restarts; estimate printed || Done 2026-12-03: SQLite job store + state machine, event bus, provider interfaces, usage meter (`limits.json`), pre-flight estimate from single complete runs (full episode ~68 GPU min), `uv run job`. |
+| M2 | Remote GPU automation spike → implement best of Colab CLI / Kaggle API + manual fallback | a job runs end-to-end without opening a notebook || Done 2026-12-03 for Colab: `--gpu colab` (official Colab CLI) ran the 1330 clip end to end without a browser (T4, setup 353 s, worker 7 min, auto-import, evaluator passed); keys go up as a separate file deleted on the GPU; `job start` re-attaches; cache copy per chunk for a lost VM; `job collect/attach`. Colab allows one GPU runtime at a time. `--gpu kaggle` built (private dataset + GPU kernel; Mac-side rewrite pass because Kaggle can't take secrets), tested with a fake GPU only; real run j_5fe4fd still queued by Kaggle. |
+| M3 | Local API (`docs/API.md`) + event stream | curl can drive a full job | Done 2026-12-03: `uv run engine serve` (aiohttp, 127.0.0.1, token in `engine.json`), all §6 endpoints + WS events, series read-only stub; 1330 clip driven by curl/websocat only on Colab T4 (j_6ada80, 0.17 units measured, WER 3.9%, voice 0.48); `test_api.py` with a fake GPU. Also: Colab CLI log deleted after every call; Colab units read from the real balance. |
+| M4 | Flutter shell (macOS): setup wizard, keychain, start engine, library/queue with live progress | drop video → Dub → finished file in folder | M4a done 2026-12-04: `app/` (Riverpod codegen, go_router, Dio, WS, macos_ui, sandbox off): starts/adopts/restarts/stops the engine, keys in the Keychain → new `PUT /v1/keys` (engine memory only), library/queue with live progress, pause/resume/cancel, errors + action, Finder/Open; 7 widget tests (fake API); 1330 clip dubbed from the app on Colab T4 (j_d19453, 17 min, 0.32 units, WER 3.9%, voice 0.51). Left for M4b: setup wizard. |
+| M5 | Player + review screen + timeline fixes + partial re-dub | fix a line in under a minute | |
+| M6 | Series voice library + cleanup | episode 2 reuses episode 1's voices | |
+| M7 | Polish: notifications, errors, keep-awake, naming, .dmg packaging; Windows build check | a non-developer can install and use it | |
+
+Status rule: one status line per milestone here; no separate report files. Chat summaries stay short.
+
+**Later (v2):** quality-check & feedback agents (Reflection/critic, ReAct tool use, supervisor-worker), watch-while-dubbing, subtitles-only mode (Whisper + LLM), other target languages (language → TTS engine map), self-hosted LLM on Colab, emotion-match score, auto-update, website/download page.
+
+**Not planned:** Kokoro "basic mode" (would undermine the core promise; revisit only with a clear quality disclaimer).
+
+---
+
+## 8. Known issues / backlog
+
+- Name pronunciation sometimes inconsistent (e.g. Aoki, Makunouchi); respellings can be worse than plain names → per-series pronunciation editor + stricter rule (keep plain spelling unless a respelling is clearly better).
+- Timing in noisy scenes (crowd/arena): VAD misses Japanese onset → better VAD on separated vocals, IndexTTS-2.5 duration control.
+- Colab installs IndexTTS2's own torch (Python 3.13) — ~6 min setup per session; amortised by queueing several jobs.
+- LLM free-tier overloads → provider fallback (done: Groq); self-hosted later.
+
+---
+
+## 9. Working rules for Claude Code
+
+- Read `CLAUDE.md` and the relevant section of this spec first; work on **one milestone per session**.
+- Don't change the API contract without updating `docs/API.md` and both sides.
+- Engine changes must keep the regression test and evaluator passing.
+- Keep summaries short; put long outputs in files.

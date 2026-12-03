@@ -1,0 +1,82 @@
+# app/ — AI Dub Studio, Flutter desktop app (macOS first)
+
+The UI only. It starts the Python engine as a child process and talks to it **only** through
+the API in `docs/API.md` (HTTP + one WebSocket on 127.0.0.1, Bearer token). No dubbing logic
+here, no imports of engine code, no reading of engine files (`work/`, job zips, reports, `jobs.db`).
+The one engine file the app reads is `engine.json` (port + token), as `docs/API.md` documents.
+Need something new from the engine? Change `docs/API.md` first, then the engine and the app together.
+
+## Run
+
+```bash
+cd app
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs   # after changing any @riverpod code
+flutter run -d macos                                       # starts `uv run engine serve` in the repo root
+flutter test                                               # widget tests with a fake API
+flutter analyze
+# real end to end (real engine + Colab GPU, ~0.2 units, ~15 min); the open panel is the only stub:
+flutter test integration_test/colab_e2e_test.dart -d macos
+```
+
+Dev mode finds the engine by walking up from the app to the folder with `engine/pyproject.toml`
+(or `$AIDUB_ENGINE_DIR`, or Settings → Engine) and `uv` in `~/.local/bin`, `~/.cargo/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin` (or Settings). The engine's PATH gets those folders too
+(ffmpeg, the Colab/Kaggle CLIs). Packaging a bundled engine is M7.
+
+## Structure (feature-first)
+
+| Path | What |
+|---|---|
+| `lib/main.dart` | ProviderContainer, starts the engine, hands keys over, stops the engine on quit (`AppLifecycleListener.onExitRequested`). |
+| `lib/app/` | `router.dart` (go_router: `/library`, `/settings` inside a ShellRoute), `shell.dart` (macos_ui window + sidebar + engine status). |
+| `lib/core/api/` | `models.dart` (Job, EngineEvent, ApiError, JobOptions: hand-written `fromJson`, only documented fields), `engine_api.dart` (`EngineApi` interface + Dio `HttpEngineApi`), `engine_events.dart` (`EngineEvents` + `WsEngineEvents`: token as first message, reconnects with `since`). |
+| `lib/core/engine/` | `engine_launch.dart` (where uv / the engine folder / `engine.json` are), `engine_supervisor.dart` (start or adopt, port+token, health check every 10 s via `GET /v1/keys`, restart after a crash (max 3 in 2 min, then a "Restart engine" status), stop: `POST /v1/shutdown` → SIGTERM → SIGKILL), `engine_providers.dart`. |
+| `lib/core/prefs/` | Non-secret settings in shared_preferences: output folder, GPU provider, engine paths, last engine pid. |
+| `lib/core/platform/desktop.dart` | Finder (`open -R`, `open`) and file/folder pickers (file_selector). |
+| `lib/features/queue/` | Library/queue: `application/queue_controller.dart` (all jobs, live progress from events, actions), `presentation/` (drop zone, staged files → Dub, job tiles). |
+| `lib/features/settings/` | Keys in the Keychain (`data/keys_store.dart`), `application/key_handover.dart` (`PUT /v1/keys` on every engine start and after Save), the Settings screen (keys, GPU provider, engine paths). |
+| `lib/features/shell/` | Engine banner (what happened + what to do + Restart) and the sidebar status line. |
+| `test/` | `fakes.dart` (FakeEngineApi, FakeEvents, FakeDesktop), `queue_screen_test.dart`. |
+| `integration_test/` | `colab_e2e_test.dart`: the real app dubs the 1330 clip on Colab. |
+
+## State management
+
+- Riverpod 3 with code generation (`@riverpod` / `@Riverpod(keepAlive: true)`); generated files are
+  `*.g.dart` next to their source (committed; regenerate with build_runner).
+- Chain: `engineSupervisorProvider` → `engineStatusProvider` (stream) → `engineConnectionProvider`
+  (port + token, null while down) → `engineApiProvider` / `engineEventsProvider` (null while down)
+  → `queueProvider`, `keyHandoverProvider`. A new engine (restart) gives a new connection and
+  everything below rebuilds by itself.
+- Tests override `engineApiProvider`, `engineEventsProvider`, `engineStatusProvider`,
+  `desktopProvider` and `sharedPrefsProvider`; nothing in a widget test starts a process.
+- UI widgets (`QueueView`, `SettingsView`) have no window chrome, so they can be pumped alone.
+
+## Keys
+
+Gemini / Groq / Kaggle keys live only in the macOS login Keychain (flutter_secure_storage with
+`usesDataProtectionKeychain: false`, so no keychain-access-groups entitlement or provisioning
+profile is needed). The app sends them to the engine with `PUT /v1/keys` after every engine
+start; the engine keeps them in memory. They are never in shared_preferences, a log, a command
+line or the process environment the app builds. The engine answers only where each key comes from.
+
+## Entitlements (macOS)
+
+App Sandbox is **off** in both `DebugProfile.entitlements` and `Release.entitlements`. Why:
+- the app must start `uv`/Python (and through them ffmpeg and the Colab/Kaggle CLIs) from the
+  user's own tool folders; a sandboxed app can only run helpers inside its own bundle;
+- the user drops videos from anywhere and picks any output folder; the engine (a separate process)
+  reads and writes those paths, which security-scoped bookmarks of the app would not cover;
+- the API is 127.0.0.1-only and token-protected, so no network entitlements are needed unsandboxed.
+The app is distributed outside the Mac App Store (Developer ID + notarization with the hardened
+runtime, M7). Debug keeps `com.apple.security.cs.allow-jit` for the Dart VM.
+
+## Rules
+
+- The app talks to the engine only through `docs/API.md`. Never parse engine output other than
+  the documented first stdout line / `engine.json`.
+- Show engine errors as they come (`message` + "What to do: `action`"); don't rewrite them.
+- Quitting the app stops an engine this app started (local steps pause; remote GPU runs go on and
+  are re-attached by the next engine). An engine started by someone else (e.g. a terminal) is
+  used but left running.
+- Never touch user data at the repo root (`input/ work/ output/ glossary/ settings/ .env`).

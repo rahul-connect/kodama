@@ -1,0 +1,106 @@
+import 'package:dio/dio.dart';
+
+import 'models.dart';
+
+/// Where a running engine listens (from `engine.json` or its first stdout line).
+class EngineConnection {
+  const EngineConnection({required this.port, required this.token, this.pid});
+
+  final int port;
+  final String token;
+  final int? pid;
+
+  String get baseUrl => 'http://127.0.0.1:$port/v1';
+  Uri get eventsUri => Uri.parse('ws://127.0.0.1:$port/v1/events');
+
+  factory EngineConnection.fromJson(Map<String, dynamic> j) => EngineConnection(
+        port: (j['port'] as num).toInt(),
+        token: j['token'] as String,
+        pid: (j['pid'] as num?)?.toInt(),
+      );
+
+  @override
+  bool operator ==(Object other) => other is EngineConnection && other.port == port && other.token == token;
+
+  @override
+  int get hashCode => Object.hash(port, token);
+}
+
+/// The HTTP part of docs/API.md that the app uses. The only way the app talks to the engine
+/// (with [EngineEvents] for the WebSocket). Tests replace it with a fake.
+abstract class EngineApi {
+  Future<List<Job>> listJobs();
+  Future<Job> getJob(String id);
+  Future<List<Job>> createJobs(List<String> files, {String? outputDir, JobOptions options, bool start});
+
+  /// `start | pause | resume | cancel`.
+  Future<Job> action(String id, String action, {String? gpu});
+  Future<KeySources> putKeys(Map<String, String?> keys);
+  Future<KeySources> getKeys();
+  Future<void> shutdown();
+}
+
+class HttpEngineApi implements EngineApi {
+  HttpEngineApi(this.connection, {Dio? dio})
+      : _dio = dio ??
+            Dio(BaseOptions(
+              baseUrl: connection.baseUrl,
+              connectTimeout: const Duration(seconds: 5),
+              receiveTimeout: const Duration(seconds: 120), // creating a job runs ffprobe
+              headers: {'Authorization': 'Bearer ${connection.token}'},
+              contentType: Headers.jsonContentType,
+            ));
+
+  final EngineConnection connection;
+  final Dio _dio;
+
+  Future<T> _call<T>(Future<Response<dynamic>> Function() send, T Function(dynamic data) parse) async {
+    try {
+      final r = await send();
+      return parse(r.data);
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      if (data is Map && data['error'] is Map) {
+        throw ApiError.fromJson((data['error'] as Map).cast<String, dynamic>());
+      }
+      throw const ApiError('engine_unreachable', 'The engine did not answer.',
+          'Wait a moment: the app restarts the engine by itself. If it keeps failing, see Settings → Engine.');
+    }
+  }
+
+  static Map<String, dynamic> _map(dynamic d) => (d as Map).cast<String, dynamic>();
+  static List<Job> _jobs(dynamic d) =>
+      ((_map(d)['jobs'] as List?) ?? const []).map((e) => Job.fromJson(_map(e))).toList();
+  static KeySources _keys(dynamic d) => (_map(d)['keys'] as Map).cast<String, String?>();
+
+  @override
+  Future<List<Job>> listJobs() => _call(() => _dio.get('/jobs'), _jobs);
+
+  @override
+  Future<Job> getJob(String id) => _call(() => _dio.get('/jobs/$id'), (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<List<Job>> createJobs(List<String> files,
+          {String? outputDir, JobOptions options = const JobOptions(), bool start = false}) =>
+      _call(
+          () => _dio.post('/jobs', data: {
+                'files': files,
+                'output_dir': ?outputDir,
+                'options': options.toJson(),
+                if (start) 'start': true,
+              }),
+          _jobs);
+
+  @override
+  Future<Job> action(String id, String action, {String? gpu}) =>
+      _call(() => _dio.post('/jobs/$id/$action', data: {'gpu': ?gpu}), (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<KeySources> putKeys(Map<String, String?> keys) => _call(() => _dio.put('/keys', data: keys), _keys);
+
+  @override
+  Future<KeySources> getKeys() => _call(() => _dio.get('/keys'), _keys);
+
+  @override
+  Future<void> shutdown() => _call(() => _dio.post('/shutdown'), (_) {});
+}

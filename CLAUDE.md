@@ -1,0 +1,45 @@
+# AI Dub Studio — monorepo
+
+Turns a user's video into an English AI dub (voice and emotion of each character kept).
+The product spec is `docs/PRODUCT_SPEC.md`. Work on **one milestone per session** (§7) and read
+the relevant spec section first.
+
+## Parts
+
+| Path | What it is |
+|---|---|
+| `engine/` | Python engine, package `dubpoc` (uv workspace member). The Mac-side CLI: `prepare`, `assemble`, `remix`, `evaluate`, `speakers`, `gemini-check`, `job`, and the API server `engine serve`. Also the GPU worker in `engine/colab/`. See `engine/CLAUDE.md`. |
+| `app/` | Flutter macOS app (M4): starts the engine, keys in the Keychain, library/queue with live progress. No dubbing logic. See `app/CLAUDE.md`. |
+| `docs/PRODUCT_SPEC.md` | What we build, principles, milestones. |
+| `docs/API.md` | The engine ↔ app contract (v1, implemented in M3). |
+| `docs/POC_SPEC.md` | The original proof-of-concept spec (history). |
+| `input/ work/ output/ glossary/ settings/ .env` | User data at the repo root (gitignored, except `glossary/`). **Never delete or rewrite these** as part of code changes. |
+
+## The one rule between engine and app
+
+The engine and the app talk **only** through the API documented in `docs/API.md`
+(local HTTP/WebSocket on 127.0.0.1 with a token). The app never imports engine code or reads
+engine files (`work/`, job zips, reports). The engine never contains UI. To change the
+contract, update `docs/API.md` first, then both sides in the same change.
+
+## Run and test (from the repo root)
+
+```bash
+uv sync                      # root pyproject.toml is the uv workspace; engine/ is a member
+uv run prepare --full        # or --start 00:13:30 --duration 80
+uv run assemble              # newest *_results.zip from output/, Drive or ~/Downloads
+uv run remix --cache <dir> | uv run evaluate <mkv> | uv run speakers
+uv run job create <video> && uv run job estimate <id> && uv run job start <id>   # M1 job store
+uv run job import-results <id> <results.zip>                                    # after the notebook
+uv run job start <id> --gpu colab     # or kaggle: runs remotely, imports by itself (M2); start again re-attaches
+uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <app-data>/engine.json
+cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
+uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
+```
+
+- Engine changes must keep `uv run pytest` and the evaluator passing.
+- No PyTorch on the Mac (8 GB M1). It is blocked by the `override-dependencies` setting in the
+  root `pyproject.toml`. mlx-whisper and ONNX are fine.
+- Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) live in `.env` locally and in Colab Secrets. They
+  never go into a job zip, a log or a commit.
+- Keep summaries short; put long outputs in files.

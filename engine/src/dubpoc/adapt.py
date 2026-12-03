@@ -1,0 +1,377 @@
+"""Gemini dub-script adaptation (one batched, structured-JSON call per chunk)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+from .paths import DATA_ROOT
+
+DEFAULT_MODEL = "gemini-3.8-flash"
+# Tried in order if the main model is overloaded (503) or rate-limited (429).
+FALLBACK_MODELS = ("gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite")
+CHUNK_SIZE = 90  # lines per request
+EXHAUSTED: set[str] = set()  # models that answered 429 in this run: not asked again
+
+
+class DubLine(BaseModel):
+    id: int
+    dub_text: str = Field(description="Natural spoken English for the dub ('' if skip).")
+    skip: bool = Field(description="True for non-verbal/untranslatable lines (grunts, screams, 'Ehh?!').")
+    emotion_hint: str = Field(description="Short delivery hint, e.g. 'angry shouting'.")
+
+
+class DubScript(BaseModel):
+    lines: list[DubLine]
+
+
+MAX_WPS = 3.2  # fastest comfortable dub rate (words per second of Japanese speech)
+MIN_WPS = 2.0  # slower than this and the English leaves the Japanese mouth flapping
+
+SYSTEM_PROMPT = """\
+You are an anime dub script adapter. You get English subtitle lines (translated \
+from Japanese) and, for each, target_s: how long the Japanese actor actually speaks \
+(measured from the audio, not the subtitle). Rewrite each one as a line an English \
+voice actor would say in a professional dub, timed to that speech.
+
+Rules:
+- STAY CLOSE TO THE SUBTITLE. When subtitle_fits is true, its wording already fits: use \
+it almost verbatim (you may only drop honorifics and fix something unspeakable). Do \
+not paraphrase, simplify or embellish it. When it is false, change as few words as \
+possible to reach the range, and never drop who or what the line is about.
+- Keep the meaning and tone, and sound spoken.
+- LENGTH IS THE TOP PRIORITY, IN BOTH DIRECTIONS. Each input has min_words and \
+max_words for its target_s: dub_text must have between min_words and max_words \
+words (a hyphenated stammer like "I-I" counts as one word).
+  * Too long: drop filler, use contractions, simpler words.
+  * Too short: the Japanese speech is longer than the subtitle suggests — expand \
+naturally with what the speaker would plausibly say (a name, "you know", a \
+repetition, a softener, an exclamation). Never invent new plot information.
+- Keep stammers and hesitations exactly as written ("I-I", "G-Good", "U-Um") — \
+they are acting. When a line has one, emotion_hint must say so (e.g. "flustered, \
+stammering", "nervous, hesitant").
+- Keep character names. Drop Japanese honorifics (-kun, -san, -senpai...) unless \
+they carry real meaning in context.
+- skip=true ONLY for lines that are purely non-verbal or untranslatable \
+interjections (grunts, screams, gasps, "Ehh?!", "Huh?!", "Whoa!" alone, "U-Um…" \
+alone). Those keep the original Japanese audio. For skip lines set dub_text to "".
+- Consecutive lines may be two speakers answering each other (see prev/next); \
+each output line is spoken by one person.
+- emotion_hint: 2-4 words describing delivery (e.g. "nervous, polite", "cocky \
+laughing", "cold, threatening").
+- Return exactly one output per input id, same ids, same order.
+"""
+
+REPAIR_PROMPT = """\
+These dub lines don't fit how long the Japanese actor speaks (target_s). Rewrite \
+each so it has between min_words and max_words words (hyphenated stammers count as \
+one word). "problem" says whether it is too long or too short. When too short, \
+expand naturally (name, softener, repetition, exclamation) without new plot \
+information. Stay as close to the subtitle wording as possible: if the subtitle itself \
+is inside the range, use it almost verbatim. Keep the meaning, any stammer and the \
+emotion. Same JSON format; keep \
+skip=false and keep or refine emotion_hint.
+"""
+
+
+def word_count(text: str) -> int:
+    return len(re.findall(r"[\w'’-]+", text))
+
+
+def target_s(ln: dict[str, Any]) -> float:
+    """Japanese voiced duration (from VAD in prepare), falling back to the subtitle slot."""
+    return float(ln.get("target") or ln["duration"])
+
+
+def word_budget(ln: dict[str, Any]) -> tuple[int, int]:
+    t = target_s(ln)
+    return max(1, int(t * MIN_WPS)), max(1, round(t * MAX_WPS))
+
+
+def budget_problem(ln: dict[str, Any], text: str) -> str | None:
+    lo, hi = word_budget(ln)
+    n = word_count(text)
+    return "too long" if n > hi else "too short" if n < lo else None
+
+
+def _client() -> genai.Client:
+    load_dotenv(DATA_ROOT / ".env")
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        sys.exit("GEMINI_API_KEY missing. Put GEMINI_API_KEY=... in .env")
+    return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=240_000))
+
+
+def model_name() -> str:
+    load_dotenv(DATA_ROOT / ".env")
+    return os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
+
+
+def _build_payload(lines: list[dict[str, Any]], chunk: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    index = {ln["id"]: i for i, ln in enumerate(lines)}
+    out = []
+    for ln in chunk:
+        i = index[ln["id"]]
+        out.append(
+            {
+                "id": ln["id"],
+                "target_s": round(target_s(ln), 2),
+                "min_words": word_budget(ln)[0],
+                "max_words": word_budget(ln)[1],
+                "subtitle_fits": budget_problem(ln, ln["sub_text"]) is None,
+                "text": ln["sub_text"],
+                "prev": lines[i - 1]["sub_text"] if i > 0 else None,
+                "next": lines[i + 1]["sub_text"] if i + 1 < len(lines) else None,
+            }
+        )
+    return out
+
+
+def _call(client: genai.Client | None, model: str, payload: list[dict[str, Any]],
+          system: str = SYSTEM_PROMPT) -> tuple[DubScript, str]:
+    """Dub-script (or word-range fix) request through the shared provider chain
+    (Gemini best -> Gemini second -> Groq -> flash-lite, see llm.py)."""
+    from . import llm  # noqa: PLC0415  (llm imports this module)
+
+    step = "word-range fixes" if system is REPAIR_PROMPT else "dub script"
+    try:
+        script, m = llm.ask(step, payload, lambda p: "Lines:\n" + json.dumps(p, ensure_ascii=False, indent=1),
+                            DubScript, system=system, temperature=0.4, rounds=3, out_per_item=50)
+    except RuntimeError as e:
+        raise RuntimeError(f"Gemini adaptation failed: {e}") from e
+    return script, m
+
+
+def _digest(lines: list[dict[str, Any]]) -> str:
+    key_src = json.dumps(
+        {"model": model_name(), "prompt": SYSTEM_PROMPT + REPAIR_PROMPT,
+         "lines": [(l["id"], l["sub_text"], round(target_s(l), 2)) for l in lines]}, ensure_ascii=False)
+    return hashlib.sha256(key_src.encode()).hexdigest()[:16]
+
+
+def _batches(lines: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    n = max(1, -(-len(lines) // CHUNK_SIZE))
+    size = -(-len(lines) // n) if lines else 1
+    return [lines[k : k + size] for k in range(0, len(lines), size)]
+
+
+def _cached(batch: list[dict[str, Any]], cache_dir: Path, redo: bool) -> dict | None:
+    p = cache_dir / f"adapt_{_digest(batch)}.json"
+    raw = json.loads(p.read_text()) if p.exists() else None
+    return None if raw and redo and any("lite" in m for m in raw.get("_models", [])) else raw
+
+
+def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False) -> int:
+    return sum(_cached(b, cache_dir, redo) is None for b in _batches(lines))
+
+
+def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
+    """Lines whose dub text belongs to a neighbouring subtitle (a model that slips by one
+    id), plus lines that share no content word with their own subtitle inside such a slip."""
+    def w(t: str) -> set[str]:
+        return set(re.findall(r"[a-z]+", t.lower().replace("'", "").replace("’", "")))
+
+    def sim(a: set, b: set) -> float:
+        return len(a & b) / max(1, len(a | b))
+
+    bad: set[int] = set()
+    for k, l in enumerate(lines):
+        t = w(dub.get(l["id"], ""))
+        if not t:
+            continue
+        near = [w(lines[j]["sub_text"]) for j in range(max(0, k - 2), min(len(lines), k + 3)) if j != k]
+        own = sim(t, w(l["sub_text"]))
+        best = max((sim(t, n) for n in near), default=0.0)
+        if best >= 0.5 and best > own + 0.25:
+            bad.add(l["id"])
+    pos = {l["id"]: k for k, l in enumerate(lines)}
+    for i in list(bad):  # right next to a slip: a lost meaning is a slip too
+        for j in range(pos[i] - 3, pos[i] + 4):
+            if 0 <= j < len(lines):
+                l = lines[j]
+                t = w(dub.get(l["id"], ""))
+                if t and sim(t, w(l["sub_text"])) < 0.4:
+                    bad.add(l["id"])
+    return bad
+
+
+def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False) -> list[dict[str, Any]]:
+    """Return lines with dub_text/skip/emotion_hint filled. Every batch is cached as soon
+    as it is answered, so an interrupted run never repeats a paid-for request."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    results: dict[int, dict[str, Any]] = {}
+    used: set[str] = set()
+    client = None
+    batches = _batches(lines)
+    for n, batch in enumerate(batches, 1):
+        cache_file = cache_dir / f"adapt_{_digest(batch)}.json"
+        raw = _cached(batch, cache_dir, redo)
+        if raw is not None:
+            used |= set(raw.pop("_models", []))
+            results |= {int(k): v for k, v in raw.items()}
+            continue
+        print(f"Gemini dub script, batch {n}/{len(batches)} ({len(batch)} lines)...")
+        script, m = _call(None, model_name(), _build_payload(lines, batch))
+        ids = {l["id"] for l in batch}
+        got = {dl.id: dl.model_dump() for dl in script.lines if dl.id in ids}
+        models = {m}
+        off = [l for l in batch if l["id"] in got and not got[l["id"]]["skip"]
+               and budget_problem(l, got[l["id"]]["dub_text"])]
+        lost = [l for l in batch if l["id"] not in got]
+        if off or lost:
+            print(f"  fixing {len(off)} lines outside their word range and {len(lost)} missing lines...")
+            payload = [{"id": l["id"], "target_s": round(target_s(l), 2), "min_words": word_budget(l)[0],
+                        "max_words": word_budget(l)[1],
+                        "problem": budget_problem(l, got[l["id"]]["dub_text"]) if l["id"] in got else "missing",
+                        "subtitle": l["sub_text"], "current_dub": got.get(l["id"], {}).get("dub_text", ""),
+                        "emotion_hint": got.get(l["id"], {}).get("emotion_hint", "")} for l in off + lost]
+            try:
+                script, m = _call(client, model_name(), payload, REPAIR_PROMPT)
+                models.add(m)
+                for dl in script.lines:
+                    if dl.id in ids and dl.dub_text.strip():
+                        got[dl.id] = {**dl.model_dump(), "skip": False}
+            except RuntimeError as e:
+                print(f"  {e}; keeping the first version of these lines")
+        if cache_file.exists() and "lite" in m:
+            print("  only the weak model answered; keeping the earlier text")
+            raw = json.loads(cache_file.read_text())
+            used |= set(raw.pop("_models", []))
+            results |= {int(k): v for k, v in raw.items()}
+            continue
+        if len(got) >= 0.9 * len(batch):  # never cache a truncated answer
+            cache_file.write_text(json.dumps({"_models": sorted(models), **got}, ensure_ascii=False, indent=2))
+        used |= models
+        results |= got
+    missing = [l["id"] for l in lines if l["id"] not in results]
+    if missing:
+        print(f"  WARNING: no Gemini text for ids {missing}; using the subtitle text.")
+    print(f"Dub script written by: {', '.join(sorted(used))}")
+    wrong = misaligned(lines, {i: r["dub_text"] for i, r in results.items() if not r["skip"]})
+    for l in lines:
+        if l["id"] in wrong:
+            print(f"  #{l['id']}: Gemini answered with another line's text ({results[l['id']]['dub_text']!r}); "
+                  f"using the subtitle {l['sub_text']!r}")
+            results[l["id"]] = {**results[l["id"]], "dub_text": re.sub(r"-(kun|san|chan|senpai|sama)\b", "", l["sub_text"])}
+    out = []
+    for ln in lines:
+        r = results.get(ln["id"], {"dub_text": ln["sub_text"], "skip": False, "emotion_hint": ""})
+        out.append({**ln, "dub_text": r["dub_text"].strip(), "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"]})
+    return out
+
+
+def apply_rewrites(lines: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:
+    """Reuse texts the Colab rewrite loop found to fit (saved by assemble, per clip).
+    Runs before the overrides, so manual fixes always win."""
+    if not path.exists():
+        return lines
+    saved = {(r["id"], r["sub_text"]): r for r in json.loads(path.read_text())}
+    n = 0
+    for ln in lines:
+        r = saved.get((ln["id"], ln["sub_text"]))
+        if r and not ln["skip"]:
+            ln["rewritten_from"], ln["dub_text"] = ln["dub_text"], r["to"]
+            n += 1
+    if n:
+        print(f"Reused {n} rewrite(s) from {path.relative_to(DATA_ROOT)}")
+    return lines
+
+
+HONORIFIC = re.compile(r"-(kun|san|chan|sama|senpai|sensei)\b", re.I)
+
+
+def mark_chants(lines: list[dict[str, Any]], names: list[str]) -> list[int]:
+    """Crowd chants of one name stay original: a line that is nothing but one name shouted
+    three or more times ("Sendo! Sendo! Sendo!"), or shouted again by another line within a
+    few seconds ("-Sendo! -Sendo!"). A single call, a question or a name with an honorific
+    ("Takamura-kun!") is somebody speaking and is dubbed."""
+    low = {n.lower() for n in names}
+
+    def shout(l: dict[str, Any]) -> tuple[str, int] | None:
+        t = l["sub_text"]
+        w = [x.lower() for x in re.findall(r"[A-Za-z']+", t)]
+        if not w or len(set(w)) != 1 or w[0] not in low or HONORIFIC.search(t) or re.search(r"[?…]|\.\.", t):
+            return None
+        return w[0], len(w)
+
+    hits = [(l, s) for l in lines if (s := shout(l)) and ("!" in l["sub_text"] or s[1] >= 3)]
+    found = []
+    for l, (name, n) in hits:
+        if n >= 3 or any(o is not l and x[0] == name and o["start"] - l["end"] < 5 and l["start"] - o["end"] < 5
+                         for o, x in hits):
+            l["skip"], l["chant"] = True, True
+            found.append(l["id"])
+    return found
+
+
+def apply_overrides(lines: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:
+    """Merge manual fixes from work/overrides.json.
+
+    Format: {"lines": [{"match": "<exact subtitle text>" | "id": 12, "occurrence": 2,
+                        "dub_text": "...", "emotion_hint": "...", "skip": false}, ...]}
+    "match" is preferred: ids shift when the window or splitting changes.
+    "speaker_like" (a line number): this line is spoken by the same character as that
+    line. "character" (a name): this line is spoken by that character. Both override both the audio grouping and Gemini's character guess.
+    "occurrence" (optional, 1-based) picks the Nth line with that text in the window,
+    for repeated lines; without it every matching line is changed.
+    """
+    if not path.exists():
+        return lines
+    rules = json.loads(path.read_text()).get("lines", [])
+    norm = lambda t: re.sub(r"\s+", " ", t).strip().lower()  # noqa: E731
+    used = [False] * len(rules)
+    seen = [0] * len(rules)
+    for ln in lines:
+        for i, r in enumerate(rules):
+            hit = ("match" in r and norm(r["match"]) == norm(ln["sub_text"])) or ("match" not in r and r.get("id") == ln["id"])
+            if not hit:
+                continue
+            seen[i] += 1
+            if "occurrence" in r and seen[i] != r["occurrence"]:
+                continue
+            used[i] = True
+            for k in ("dub_text", "emotion_hint", "skip", "speaker_like", "character"):
+                if k in r:
+                    ln["character_override" if k == "character" else k] = r[k]
+            if "dub_text" in r and "skip" not in r:
+                ln["skip"] = False
+                ln.pop("chant", None)
+            ln["override"] = True
+            if "dub_text" in r:
+                ln["text_override"] = True  # the Colab rewrite loop never touches a manual text
+    by_id = {l["id"]: l for l in lines}
+    for ln in lines:
+        if "speaker_like" in ln:
+            t = by_id.get(ln["speaker_like"])
+            if t is None or t is ln or t.get("skip"):
+                print(f"  WARNING: #{ln['id']} speaker_like {ln['speaker_like']} is not another dubbed line; ignored")
+                del ln["speaker_like"]
+    n = sum(used)
+    print(f"Applied {n} override rule(s) from {path.relative_to(DATA_ROOT)}")
+    for r, u in zip(rules, used):
+        if not u:
+            occ = f" (occurrence {r['occurrence']})" if "occurrence" in r else ""
+            print(f"  WARNING: override matched no line in this window: {r.get('match', r.get('id'))!r}{occ}")
+    return lines
+
+
+def check_main() -> None:
+    """`uv run gemini-check` — verify the key + model with a tiny structured call."""
+    model = model_name()
+    print(f"Model: {model}")
+    demo = [{"id": 1, "start": 0.0, "end": 2.0, "duration": 2.0, "target": 1.6, "sub_text": "G-Good evening, Makunouchi-kun."}]
+    script, used = _call(_client(), model, _build_payload(demo, demo))
+    print(f"OK ({used}):", script.model_dump())
+
+
+if __name__ == "__main__":
+    check_main()

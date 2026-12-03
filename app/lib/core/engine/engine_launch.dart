@@ -1,0 +1,64 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// How to start the engine. Dev mode: `uv run engine serve` in the repo root (the folder with
+/// `engine/pyproject.toml`). Both paths can be set in Settings; empty = found automatically.
+class EngineLaunch {
+  const EngineLaunch({required this.engineDir, required this.uv});
+
+  final String? engineDir; // the repo root (uv workspace)
+  final String? uv;
+
+  List<String> get args => const ['run', 'engine', 'serve'];
+
+  /// A GUI app gets a bare PATH; the engine needs ffmpeg and the Colab/Kaggle CLIs (uv tools).
+  static Map<String, String> environment() {
+    final home = Platform.environment['HOME'] ?? '';
+    final extra = ['$home/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '$home/.cargo/bin'];
+    final path = Platform.environment['PATH'] ?? '/usr/bin:/bin:/usr/sbin:/sbin';
+    return {'PATH': [...extra, path].join(':')};
+  }
+
+  static String? findUv([String? configured]) {
+    if (configured != null && configured.trim().isNotEmpty) {
+      return File(configured.trim()).existsSync() ? configured.trim() : null;
+    }
+    final home = Platform.environment['HOME'] ?? '';
+    for (final c in ['$home/.local/bin/uv', '$home/.cargo/bin/uv', '/opt/homebrew/bin/uv', '/usr/local/bin/uv']) {
+      if (File(c).existsSync()) return c;
+    }
+    return null;
+  }
+
+  static bool isEngineDir(String dir) =>
+      File(p.join(dir, 'engine', 'pyproject.toml')).existsSync() && File(p.join(dir, 'pyproject.toml')).existsSync();
+
+  /// Configured folder, else `$AIDUB_ENGINE_DIR`, else walk up from the app and the working dir.
+  static String? findEngineDir([String? configured]) {
+    if (configured != null && configured.trim().isNotEmpty) {
+      return isEngineDir(configured.trim()) ? configured.trim() : null;
+    }
+    final env = Platform.environment['AIDUB_ENGINE_DIR'];
+    if (env != null && isEngineDir(env)) return env;
+    for (final start in [p.dirname(Platform.resolvedExecutable), Directory.current.path]) {
+      var d = start;
+      for (var i = 0; i < 12; i++) {
+        if (isEngineDir(d)) return d;
+        final up = p.dirname(d);
+        if (up == d) break;
+        d = up;
+      }
+    }
+    return null;
+  }
+
+  /// `<app-data>/engine.json`, written by the engine (docs/API.md "Start, find, stop").
+  static File stateFile() {
+    final home = Platform.environment['AIDUB_HOME'];
+    final dir = home != null && home.isNotEmpty
+        ? home
+        : p.join(Platform.environment['HOME'] ?? '', 'Library', 'Application Support', 'AIDubStudio');
+    return File(p.join(dir, 'engine.json'));
+  }
+}

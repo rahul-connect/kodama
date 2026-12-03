@@ -1,0 +1,182 @@
+import 'dart:async';
+
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+import '../../../core/api/engine_api.dart';
+import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
+
+part 'queue_controller.g.dart';
+
+/// Live progress of a job from `progress` events (stage, chunk x/y, ETA, message).
+class LiveProgress {
+  const LiveProgress({this.stage, this.chunk, this.chunks, this.etaS, this.message});
+
+  final String? stage;
+  final int? chunk;
+  final int? chunks;
+  final double? etaS;
+  final String? message;
+}
+
+class JobView {
+  const JobView(this.job, {this.live, this.warning});
+
+  final Job job;
+  final LiveProgress? live;
+  final String? warning;
+
+  int? get chunk => live?.chunk ?? job.chunk;
+  int? get chunks => live?.chunks ?? job.chunks;
+
+  JobView copyWith({Job? job, LiveProgress? live, String? warning, bool clearLive = false}) =>
+      JobView(job ?? this.job, live: clearLive ? null : (live ?? this.live), warning: warning ?? this.warning);
+}
+
+class QueueState {
+  const QueueState({this.jobs = const [], this.connected = false, this.lastError});
+
+  /// Newest first.
+  final List<JobView> jobs;
+  final bool connected;
+
+  /// The last failed request (create, start, …), shown above the list.
+  final ApiError? lastError;
+
+  QueueState copyWith({List<JobView>? jobs, bool? connected, ApiError? lastError, bool clearError = false}) =>
+      QueueState(
+        jobs: jobs ?? this.jobs,
+        connected: connected ?? this.connected,
+        lastError: clearError ? null : (lastError ?? this.lastError),
+      );
+}
+
+/// The library / queue: every job of the engine, kept live by the event stream.
+@Riverpod(keepAlive: true)
+class Queue extends _$Queue {
+  StreamSubscription<EngineEvent>? _sub;
+
+  EngineApi? get _api => ref.read(engineApiProvider);
+
+  @override
+  QueueState build() {
+    final api = ref.watch(engineApiProvider);
+    final events = ref.watch(engineEventsProvider);
+    _sub?.cancel();
+    _sub = events?.stream.listen(_onEvent);
+    ref.onDispose(() => _sub?.cancel());
+    if (api == null) return QueueState(jobs: _previous?.jobs ?? const [], connected: false);
+    Future.microtask(refresh);
+    return QueueState(jobs: _previous?.jobs ?? const [], connected: true);
+  }
+
+  QueueState? get _previous {
+    try {
+      return state;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> refresh() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final jobs = await api.listJobs();
+      jobs.sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+      final old = {for (final v in state.jobs) v.job.id: v};
+      state = state.copyWith(jobs: [
+        for (final j in jobs) old[j.id]?.copyWith(job: j) ?? JobView(j),
+      ]);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
+
+  Future<void> _refreshJob(String id) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _put(await api.getJob(id));
+    } on ApiError catch (e) {
+      if (e.code == 'job_not_found') {
+        state = state.copyWith(jobs: state.jobs.where((v) => v.job.id != id).toList());
+      }
+    }
+  }
+
+  void _put(Job j, {bool clearLive = false}) {
+    final i = state.jobs.indexWhere((v) => v.job.id == j.id);
+    final list = [...state.jobs];
+    if (i < 0) {
+      list.insert(0, JobView(j));
+    } else {
+      list[i] = list[i].copyWith(job: j, clearLive: clearLive);
+    }
+    state = state.copyWith(jobs: list);
+  }
+
+  void _update(String id, JobView Function(JobView v) f) {
+    final i = state.jobs.indexWhere((v) => v.job.id == id);
+    if (i < 0) {
+      _refreshJob(id); // a job created elsewhere (CLI, another client)
+      return;
+    }
+    final list = [...state.jobs];
+    list[i] = f(list[i]);
+    state = state.copyWith(jobs: list);
+  }
+
+  void _onEvent(EngineEvent e) {
+    final id = e.job;
+    switch (e.type) {
+      case 'hello':
+        refresh(); // (re)connected: catch up on whatever happened meanwhile
+      case 'progress' when id != null:
+        _update(id, (v) => v.copyWith(
+            live: LiveProgress(
+                stage: e.stage,
+                chunk: e.chunk ?? v.live?.chunk,
+                chunks: e.chunks ?? v.live?.chunks,
+                etaS: e.etaS,
+                message: e.message ?? (e.stage == v.live?.stage ? v.live?.message : null))));
+      case 'warning' when id != null:
+        _update(id, (v) => v.copyWith(warning: e.message));
+      case 'state' || 'error' || 'finished' when id != null:
+        _refreshJob(id);
+      default:
+        break;
+    }
+  }
+
+  /// Create one job per file; `start` = dub at once (the normal two-click case).
+  Future<bool> addFiles(List<String> files, {String? outputDir, JobOptions options = const JobOptions(), bool start = true}) async {
+    final api = _api;
+    if (api == null || files.isEmpty) return false;
+    try {
+      final jobs = await api.createJobs(files, outputDir: outputDir, options: options, start: start);
+      for (final j in jobs.reversed) {
+        _put(j);
+      }
+      state = state.copyWith(clearError: true);
+      return true;
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+      return false;
+    }
+  }
+
+  Future<void> act(String id, String action) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _put(await api.action(id, action), clearLive: action == 'start' || action == 'cancel');
+      state = state.copyWith(clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+      _refreshJob(id);
+    }
+  }
+
+  void dismissError() => state = state.copyWith(clearError: true);
+}

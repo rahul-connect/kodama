@@ -1,0 +1,271 @@
+"""Pre-flight estimate (PRODUCT_SPEC §5.3): GPU time and LLM requests for a job, compared
+with what is left in the usage meter, and how many minutes can be dubbed now.
+
+GPU speed comes from single complete runs (complete_runs), never from timings summed over
+re-runs: every report.json under work/clips/*/results/ and in output/*results*.zip, grouped by
+GPU type ("Tesla T4", ...). The model:
+  setup + model loads                          once per GPU session
+  separation, VAD, speaker grouping            the whole video, before the first chunk
+  name/stammer checks, mix, voice checks...    per second of video, chunk by chunk
+  voice generation (TTS)                       per second of Japanese speech that is dubbed
+Pooled over the runs found, weighted by their length; built-in T4 numbers when there are none for that GPU.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import statistics
+import zipfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from ..paths import DATA_ROOT
+from .usage import RESETS, Meter
+
+DEFAULT_GPU = "Tesla T4"
+WHOLE_VIDEO = ("separation", "vad", "speakers")  # done for the whole video before chunk 1
+BUILTIN = {  # Tesla T4: full 23-min episode (first, complete session: 61 min) + 80 s clip, Dec 2026
+    "whole_per_s": {"separation": 0.109, "vad": 0.022, "speakers": 0.073},
+    "per_s": {"rewrite": 0.208, "name_check": 0.225, "stammer_check": 0.123, "mix": 0.12, "voice_similarity": 0.18},
+    "tts_per_speech_s": 3.1, "session_fixed_s": 541,
+}
+LINES_PER_MIN = 15.0  # dialogue density of past episodes, for jobs that are not prepared yet
+SCRIPT_BATCH = 90  # lines per dub-script request (= adapt.CHUNK_SIZE; not imported: adapt loads the Gemini SDK)
+REWRITE_BATCH = 10
+
+
+@dataclass
+class Speed:
+    gpu: str
+    source: str  # "N earlier runs" or "built-in defaults"
+    whole_per_s: dict[str, float]
+    per_s: dict[str, float]
+    tts_per_speech_s: float
+    session_fixed_s: float
+    rewrite_rate: float = 0.11  # rewritten lines per dubbed line
+
+
+@dataclass
+class Estimate:
+    job: str
+    prepared: bool
+    video_s: float
+    speech_s: float
+    lines: int
+    dubbed_lines: int
+    gpu: str
+    speed_source: str
+    gpu_minutes: float
+    gpu_minutes_cached: float | None
+    gpu_hours_left: float | None
+    llm_requests: int
+    llm_requests_done: int
+    llm_requests_left: int | None
+    can_dub_minutes: float
+    summary: str
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ---------------------------------------------------------------- speed factors from earlier runs
+def _reports(data: Path) -> list[dict]:
+    out, seen = [], set()
+    for p in sorted((data / "work" / "clips").glob("*/results/report.json")):
+        try:
+            out.append(json.loads(p.read_text()))
+        except (OSError, json.JSONDecodeError):
+            pass
+    for z in sorted((data / "output").glob("*results*.zip")):
+        try:
+            with zipfile.ZipFile(z) as f:
+                out.append(json.loads(f.read("results/report.json")))
+        except (OSError, KeyError, zipfile.BadZipFile, json.JSONDecodeError):
+            pass
+    uniq = []
+    for r in out:  # the same run is often both in work/ and in output/
+        k = (r.get("clip_id"), json.dumps(r.get("sessions")), json.dumps(r.get("timings_s"), sort_keys=True))
+        if k not in seen:
+            seen.add(k)
+            uniq.append(r)
+    return uniq
+
+
+def _gpu_of(r: dict) -> str | None:
+    if r.get("gpu"):
+        return r["gpu"]
+    s = r.get("sessions") or []
+    return s[-1].get("gpu") if s else None
+
+
+LOADS = ("tts_load", "whisper_load", "separation_model_load")  # once per GPU session
+BENCH = ("separation_benchmark", "tts_benchmark")  # optional extras, not part of a normal run
+STAGES = ("separation", "vad", "speakers", "name_check", "stammer_check", "mix", "voice_similarity", "rewrite")
+
+
+def complete_runs(r: dict) -> list[tuple[dict, float, str]]:
+    """(timings, session seconds, kind) of single complete runs in one report. Timings summed
+    over re-runs and resumed sessions would overstate the time a job takes, so:
+      - new reports: each session has its own timings; a first session that finished the job is one run;
+      - older reports with one finished session: that session;
+      - older reports with several sessions: the first session was the complete fresh run, but only
+        the sum of all sessions' stage timings is known, so they are scaled down to its length."""
+    sessions = [s for s in r.get("sessions") or [] if s.get("minutes")]
+    new = [(s["timings"], s["minutes"] * 60, "complete run") for s in sessions
+           if s.get("timings") and s.get("first_session") and s.get("finished")]
+    if new or any(s.get("timings") for s in sessions):
+        return new
+    if r.get("partial") or not sessions or not r.get("timings_s"):
+        return []
+    kind = "complete run" if len(sessions) == 1 else "first session (older report, stage times scaled)"
+    return [(r["timings_s"], sessions[0]["minutes"] * 60, kind)]
+
+
+def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
+    # pooled over runs, weighted by length: (stage seconds, video seconds) and (TTS seconds, speech seconds)
+    whole: dict[str, list[float]] = {}
+    per: dict[str, list[float]] = {}
+    tts, fixed, rw, kinds = [0.0, 0.0], [], [], []
+    for r in _reports(data or DATA_ROOT):
+        if _gpu_of(r) != gpu or not r.get("duration"):
+            continue
+        clip_s = float(r["duration"])
+        dub = [l for l in r.get("lines", []) if not l.get("skip")]
+        speech = sum(float(l.get("target_len") or l.get("target") or 0) for l in dub)
+        for t, sess_s, kind in complete_runs(r):
+            gen = t.get("tts_generate", 0.0)
+            leaf = sum(t.get(k, 0.0) for k in (*STAGES, *LOADS)) + gen
+            work = sess_s - sum(t.get(k, 0.0) for k in BENCH)
+            if leaf <= 0 or work <= 0:
+                continue
+            k = work / leaf  # the session's real length, spread over its stages (also covers overheads)
+            for st in STAGES:
+                if t.get(st):
+                    acc = (whole if st in WHOLE_VIDEO else per).setdefault(st, [0.0, 0.0])
+                    acc[0] += k * t[st]
+                    acc[1] += clip_s
+            if gen and speech:
+                tts[0] += k * gen
+                tts[1] += speech
+            fixed.append(k * sum(t.get(x, 0.0) for x in LOADS) + ((r.get("setup") or {}).get("seconds") or 372))
+            if dub:
+                rw.append(len(r.get("rewrites") or []) / len(dub))
+            kinds.append(kind)
+    if not kinds:
+        b = BUILTIN
+        return Speed(gpu, f"built-in {DEFAULT_GPU} defaults (no complete earlier run on {gpu})", dict(b["whole_per_s"]),
+                     dict(b["per_s"]), b["tts_per_speech_s"], b["session_fixed_s"])
+    med = statistics.median
+    src = f"{len(kinds)} complete earlier run(s) on {gpu}" + \
+        (f"; {sum('older' in k for k in kinds)} from older reports (scaled)" if any("older" in k for k in kinds) else "")
+    return Speed(gpu, src, {k: a / b for k, (a, b) in whole.items()}, {k: a / b for k, (a, b) in per.items()},
+                 tts[0] / tts[1] if tts[1] else BUILTIN["tts_per_speech_s"], med(fixed), med(rw) if rw else 0.11)
+
+
+# ---------------------------------------------------------------- GPU seconds for the first m seconds of video
+def gpu_seconds(sp: Speed, lines: list[dict], video_s: float, upto_s: float, only: set[int] | None = None) -> float:
+    """GPU time to dub the video up to `upto_s` (lines in `only`, if given, are the only ones
+    that need voice generation: the others are cached from an earlier run)."""
+    upto_s = min(upto_s, video_s)
+    t = sp.session_fixed_s + sum(sp.whole_per_s.values()) * video_s + sum(sp.per_s.values()) * upto_s
+    for l in lines:
+        if not l.get("skip") and l["start"] < upto_s and (only is None or l["id"] in only):
+            t += sp.tts_per_speech_s * float(l.get("target") or l.get("duration") or 0)
+    return t
+
+
+def _llm_needed(prepared: bool, n_lines: int, rewrite_rate: float) -> int:
+    rewrites = math.ceil(rewrite_rate * n_lines / REWRITE_BATCH) if n_lines else 0
+    if prepared:
+        return rewrites  # dub script, names and speakers were already asked during prepare
+    batches = max(1, math.ceil(n_lines / SCRIPT_BATCH))
+    return 2 * batches + 1 + 1 + 1 + rewrites  # script + word fixes (worst case), names, speakers, judge
+
+
+def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter: Meter | None = None,
+             data: Path | None = None, llm_chain: list[str] | None = None, now: float | None = None) -> Estimate:
+    """`job` is a core.store.Job. Uses work/clips/<clip>/job/lines.json when prepared."""
+    data = data or DATA_ROOT
+    meter = meter or Meter()
+    provider = gpu_provider or job.gpu_provider
+    gpu = gpu or job.options.get("gpu_type") or DEFAULT_GPU
+    sp = speed_for(gpu, data)
+    notes: list[str] = []
+    lj = data / "work" / "clips" / (job.clip_id or "-") / "job" / "lines.json"
+    prepared = lj.exists()
+    if prepared:
+        meta = json.loads(lj.read_text())
+        lines = meta["lines"]
+        video_s = float(meta["duration"])
+        done = sum(e.get("requests", 1) for e in meta.get("llm_log", []))
+        regen = {l["id"] for l in lines if l.get("regenerate")}
+        has_prev = (data / "work" / "clips" / job.clip_id / "results" / "report.json").exists()
+    else:
+        video_s = float(job.options.get("duration") or job.options.get("video_s") or 0)
+        n = round(video_s / 60 * LINES_PER_MIN)
+        step = video_s / max(1, n)
+        lines = [{"id": i, "start": i * step, "target": step * 0.6, "skip": False} for i in range(n)]
+        done, regen, has_prev = 0, set(), False
+        notes.append(f"Not prepared yet: a rough estimate ({LINES_PER_MIN:.0f} lines per minute assumed). "
+                     "Run `job start` to prepare, then estimate again.")
+    dubbed = [l for l in lines if not l.get("skip")]
+    speech = sum(float(l.get("target") or 0) for l in dubbed)
+    total = gpu_seconds(sp, lines, video_s, video_s)
+    cached = gpu_seconds(sp, lines, video_s, video_s, only=regen) - sum(sp.whole_per_s.values()) * video_s \
+        if has_prev else None  # separation is cached too
+    left_h = meter.gpu_left_hours(provider, gpu, now)
+    # how far can the GPU get with what is left this week?
+    if left_h is None:
+        can_s = video_s
+    else:
+        budget, can_s = left_h * 3600, 0.0
+        if budget >= total:
+            can_s = video_s
+        else:
+            step = 10.0
+            m = step
+            while m <= video_s and gpu_seconds(sp, lines, video_s, m) <= budget:
+                can_s, m = m, m + step
+    chain = llm_chain if llm_chain is not None else _chain()
+    llm_need = _llm_needed(prepared, len(dubbed), sp.rewrite_rate)
+    llm_left = meter.llm_left(chain, now) if chain else None
+    if llm_left is not None and llm_left < llm_need:
+        if prepared:
+            notes.append(f"LLM: {llm_need} rewrite request(s) expected, {llm_left} left today: lines that don't fit "
+                         "may stay unrewritten.")
+        else:
+            can_s = 0.0
+            notes.append(f"LLM: preparing needs about {llm_need} request(s), {llm_left} left today. "
+                         "Add a Groq key, or wait until tomorrow (UTC).")
+    q = meter.quota(provider)
+    reset = RESETS[q["per"]] if q else ""
+    mins, total_min = can_s / 60, video_s / 60
+    if can_s >= video_s:
+        summary = f"Can dub all {total_min:.0f} min now (~{total / 60:.0f} GPU min on {gpu}"
+        summary += ")" if left_h is None else f"; {meter.quota_text(provider, now)}, ~{left_h:.1f} GPU h left)"
+    elif can_s <= 0:
+        summary = (f"Cannot start now: {'GPU' if left_h is not None and left_h * 3600 < total else 'LLM'} quota "
+                   f"is used up. It resumes when the quota resets (GPU: {reset or '-'}; LLM: midnight UTC), "
+                   "or with another provider.")
+    else:
+        summary = (f"Can dub ~{mins:.0f} of {total_min:.0f} min now; the rest resumes when the GPU quota resets "
+                   f"({reset}) or with another provider. ({total / 60:.0f} GPU min needed, "
+                   f"{left_h * 60:.0f} left)")
+    if cached is not None:
+        notes.append(f"If the GPU cache of the last run of this clip still exists: ~{cached / 60:.0f} GPU min "
+                     f"({len(regen)} line(s) regenerate).")
+    return Estimate(job.id, prepared, round(video_s, 1), round(speech, 1), len(lines), len(dubbed), gpu, sp.source,
+                    round(total / 60, 1), None if cached is None else round(cached / 60, 1),
+                    None if left_h is None else round(left_h, 2), llm_need, done, llm_left, round(mins, 1),
+                    summary, notes)
+
+
+def _chain() -> list[str]:
+    try:
+        from ..providers.llm import default  # noqa: PLC0415
+
+        return default().chain()
+    except Exception:  # noqa: BLE001
+        return []

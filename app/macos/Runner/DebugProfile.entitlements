@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Sandbox off: the app starts the engine (uv + Python, ffmpeg, Colab/Kaggle CLIs) as a child
+	     process and reads/writes videos anywhere the user picks. See app/CLAUDE.md "Entitlements". -->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<!-- Debug/profile only: the Dart VM's JIT. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>
