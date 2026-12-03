@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/api/models.dart';
 import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/tick_box.dart';
 import '../../shell/engine_banner.dart';
 import '../application/queue_controller.dart';
 import 'job_tile.dart';
@@ -21,9 +22,9 @@ class QueueScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MacosScaffold(
-        toolBar: const ToolBar(title: Text('Library'), titleWidth: 200),
-        children: [ContentArea(builder: (context, scroll) => QueueView(scrollController: scroll))],
-      );
+    toolBar: const ToolBar(title: Text('Library'), titleWidth: 200),
+    children: [ContentArea(builder: (context, scroll) => QueueView(scrollController: scroll))],
+  );
 }
 
 /// Drop or pick videos → Dub; then every job with live progress. (No window chrome: testable alone.)
@@ -84,7 +85,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
       }
     }
     setState(() => _busy = true);
-    final ok = await ref.read(queueProvider.notifier).addFiles(
+    final ok = await ref
+        .read(queueProvider.notifier)
+        .addFiles(
           List.of(_staged),
           outputDir: prefs.outputDir,
           options: JobOptions(
@@ -123,51 +126,77 @@ class _QueueViewState extends ConsumerState<QueueView> {
         children: [
           const EngineBanner(),
           _dropZone(t),
-          if (_note != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_note!, style: t.caption1)),
+          if (_note != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_note!, style: t.caption1),
+            ),
           if (_staged.isNotEmpty) _stagedPanel(t, prefs, q.connected),
           const SizedBox(height: 12),
-          Row(children: [
-            Text('Dubbed videos go to ', style: t.body),
-            Expanded(
-              child: MacosTooltip(
-                message: prefs.outputDir,
-                child: Text(_short(prefs.outputDir), key: const Key('output-dir'), style: t.body.copyWith(fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis),
+          Row(
+            children: [
+              Text('Dubbed videos go to ', style: t.body),
+              Expanded(
+                child: MacosTooltip(
+                  message: prefs.outputDir,
+                  child: Text(
+                    _short(prefs.outputDir),
+                    key: const Key('output-dir'),
+                    style: t.body.copyWith(fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
-            ),
-            PushButton(
-              key: const Key('choose-output'),
-              controlSize: ControlSize.regular,
-              secondary: true,
-              onPressed: _pickOutput,
-              child: const Text('Change…'),
-            ),
-          ]),
+              PushButton(
+                key: const Key('choose-output'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: _pickOutput,
+                child: const Text('Change…'),
+              ),
+            ],
+          ),
           if (q.lastError != null) _requestError(t, q.lastError!),
           const SizedBox(height: 16),
           if (q.jobs.isEmpty && _staged.isEmpty)
             _emptyState(t, q.connected)
           else ...[
-            _section(t, 'In progress', active.length, _showActive, () => setState(() => _showActive = !_showActive),
-                key: const Key('section-active')),
+            _section(
+              t,
+              'In progress',
+              active.length,
+              _showActive,
+              () => setState(() => _showActive = !_showActive),
+              key: const Key('section-active'),
+            ),
             if (_showActive)
               if (active.isEmpty)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('Nothing is running.', style: t.caption1))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('Nothing is running.', style: t.caption1),
+                )
               else
                 for (final v in active) JobTile(v, key: ValueKey(v.job.id)),
             const SizedBox(height: 8),
-            _section(t, 'Finished', finished.length, _showFinished, () => setState(() => _showFinished = !_showFinished),
-                key: const Key('section-finished'),
-                trailing: finished.isEmpty
-                    ? null
-                    : PushButton(
-                        key: const Key('clear-finished'),
-                        controlSize: ControlSize.small,
-                        secondary: true,
-                        onPressed: () => ref.read(queueProvider.notifier).clearFinished(),
-                        child: const Text('Clear finished'),
-                      )),
-            if (_showFinished) for (final v in finished) JobTile(v, key: ValueKey(v.job.id)),
+            _section(
+              t,
+              'Finished',
+              finished.length,
+              _showFinished,
+              () => setState(() => _showFinished = !_showFinished),
+              key: const Key('section-finished'),
+              trailing: finished.isEmpty
+                  ? null
+                  : PushButton(
+                      key: const Key('clear-finished'),
+                      controlSize: ControlSize.small,
+                      secondary: true,
+                      onPressed: () => ref.read(queueProvider.notifier).clearFinished(),
+                      child: const Text('Clear finished'),
+                    ),
+            ),
+            if (_showFinished)
+              for (final v in finished) JobTile(v, key: ValueKey(v.job.id)),
           ],
         ],
       ),
@@ -179,153 +208,210 @@ class _QueueViewState extends ConsumerState<QueueView> {
     return home != null && path.startsWith(home) ? '~${path.substring(home.length)}' : path;
   }
 
-  Widget _section(MacosTypography t, String title, int count, bool open, VoidCallback toggle,
-          {Key? key, Widget? trailing}) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(children: [
-          GestureDetector(
-            key: key,
-            behavior: HitTestBehavior.opaque,
-            onTap: toggle,
-            child: Row(children: [
+  Widget _section(
+    MacosTypography t,
+    String title,
+    int count,
+    bool open,
+    VoidCallback toggle, {
+    Key? key,
+    Widget? trailing,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        GestureDetector(
+          key: key,
+          behavior: HitTestBehavior.opaque,
+          onTap: toggle,
+          child: Row(
+            children: [
               MacosIcon(open ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right, size: 12),
               const SizedBox(width: 6),
               Text('$title ($count)', style: t.title3),
-            ]),
+            ],
           ),
-          const Spacer(),
-          ?trailing,
-        ]),
-      );
+        ),
+        const Spacer(),
+        ?trailing,
+      ],
+    ),
+  );
 
   /// First run: what the app does, in three steps.
   Widget _emptyState(MacosTypography t, bool connected) => Container(
-        key: const Key('empty-state'),
-        padding: const EdgeInsets.all(20),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Dub your first video', style: t.title2),
-          const SizedBox(height: 10),
-          for (final (i, line) in [
-            'Drop a video above (MKV, MP4, MOV…), or choose one.',
-            'Press Dub. Each character keeps their voice and emotion, in English.',
-            'Find the dubbed video in your output folder. You can close the window meanwhile: work on the GPU goes on.',
-          ].indexed)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('${i + 1}.  $line', style: t.body),
-            ),
-          if (!connected) ...[
-            const SizedBox(height: 8),
-            Text('The engine is starting…', style: t.caption1),
-          ],
-        ]),
-      );
+    key: const Key('empty-state'),
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Dub your first video', style: t.title2),
+        const SizedBox(height: 10),
+        for (final (i, line) in [
+          'Drop a video above (MKV, MP4, MOV…), or choose one.',
+          'Press Dub. Each character keeps their voice and emotion, in English.',
+          'Find the dubbed video in your output folder. You can close the window meanwhile: work on the GPU goes on.',
+        ].indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('${i + 1}.  $line', style: t.body),
+          ),
+        if (!connected) ...[const SizedBox(height: 8), Text('The engine is starting…', style: t.caption1)],
+      ],
+    ),
+  );
 
   Widget _dropZone(MacosTypography t) => GestureDetector(
-        onTap: _pick,
-        child: Container(
-          key: const Key('drop-zone'),
-          height: 110,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            color: _dragging ? CupertinoColors.activeBlue.withValues(alpha: 0.12) : null,
-            border: Border.all(
-              color: _dragging ? CupertinoColors.activeBlue : CupertinoColors.systemGrey,
-              width: _dragging ? 2 : 1,
-            ),
-          ),
-          child: Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const MacosIcon(CupertinoIcons.film, size: 28),
-              const SizedBox(height: 6),
-              Text('Drop videos here', style: t.headline),
-              const SizedBox(height: 4),
-              PushButton(
-                key: const Key('add-videos'),
-                controlSize: ControlSize.regular,
-                secondary: true,
-                onPressed: _pick,
-                child: const Text('Choose videos…'),
-              ),
-            ]),
-          ),
+    onTap: _pick,
+    child: Container(
+      key: const Key('drop-zone'),
+      height: 110,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: _dragging ? CupertinoColors.activeBlue.withValues(alpha: 0.12) : null,
+        border: Border.all(
+          color: _dragging ? CupertinoColors.activeBlue : CupertinoColors.systemGrey,
+          width: _dragging ? 2 : 1,
         ),
-      );
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MacosIcon(CupertinoIcons.film, size: 28),
+            const SizedBox(height: 6),
+            Text('Drop videos here', style: t.headline),
+            const SizedBox(height: 4),
+            PushButton(
+              key: const Key('add-videos'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: _pick,
+              child: const Text('Choose videos…'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _stagedPanel(MacosTypography t, AppPrefs prefs, bool connected) => Container(
-        margin: const EdgeInsets.only(top: 12),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: CupertinoColors.systemGrey4),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final f in _staged)
-            Row(children: [
-              Expanded(child: Text(p.basename(f), style: t.body, overflow: TextOverflow.ellipsis)),
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: CupertinoColors.systemGrey4),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final f in _staged)
+          Row(
+            children: [
+              Expanded(
+                child: Text(p.basename(f), style: t.body, overflow: TextOverflow.ellipsis),
+              ),
               MacosIconButton(
                 icon: const MacosIcon(CupertinoIcons.xmark_circle, size: 14),
                 onPressed: () => setState(() => _staged.remove(f)),
               ),
-            ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Text('Dub on ', style: t.body),
-            MacosPopupButton<String>(
-              key: const Key('gpu-choice'),
-              value: prefs.gpu,
-              onChanged: (v) => v == null ? null : ref.read(prefsProvider.notifier).setGpu(v),
-              items: [
-                for (final e in gpuChoices.entries) MacosPopupMenuItem(value: e.key, child: Text(e.value)),
-              ],
-            ),
-            const SizedBox(width: 16),
-            MacosCheckbox(value: _clip, onChanged: (v) => setState(() => _clip = v)),
-            const SizedBox(width: 6),
-            Text('Only a clip', style: t.body),
-            if (_clip) ...[
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 80,
-                child: MacosTextField(key: const Key('clip-start'), controller: _start, placeholder: 'start 13:30'),
-              ),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: 70,
-                child: MacosTextField(key: const Key('clip-duration'), controller: _duration, placeholder: 'sec'),
-              ),
             ],
-            const Spacer(),
+          ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Dub on ', style: t.body),
+                      MacosPopupButton<String>(
+                        key: const Key('gpu-choice'),
+                        value: prefs.gpu,
+                        onChanged: (v) => v == null ? null : ref.read(prefsProvider.notifier).setGpu(v),
+                        items: [
+                          for (final e in gpuChoices.entries) MacosPopupMenuItem(value: e.key, child: Text(e.value)),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TickBox(
+                        key: const Key('only-clip'),
+                        value: _clip,
+                        onChanged: (v) => setState(() => _clip = v),
+                        label: Text('Only a clip', style: t.body),
+                      ),
+                      if (_clip) ...[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 80,
+                          child: MacosTextField(
+                            key: const Key('clip-start'),
+                            controller: _start,
+                            placeholder: 'start 13:30',
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 70,
+                          child: MacosTextField(
+                            key: const Key('clip-duration'),
+                            controller: _duration,
+                            placeholder: 'sec',
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
             PushButton(
               key: const Key('dub'),
               controlSize: ControlSize.large,
               onPressed: connected && !_busy ? _dub : null,
               child: Text(_staged.length == 1 ? 'Dub' : 'Dub ${_staged.length} videos'),
             ),
-          ]),
-        ]),
-      );
+          ],
+        ),
+      ],
+    ),
+  );
 
   Widget _requestError(MacosTypography t, ApiError e) => Container(
-        key: const Key('request-error'),
-        margin: const EdgeInsets.only(top: 12),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: CupertinoColors.systemRed.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    key: const Key('request-error'),
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: CupertinoColors.systemRed.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(e.message, style: t.body.copyWith(fontWeight: FontWeight.w600)),
               if (e.action.isNotEmpty) Text('What to do: ${e.action}', style: t.body),
-            ]),
+            ],
           ),
-          MacosIconButton(
-            icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
-            onPressed: ref.read(queueProvider.notifier).dismissError,
-          ),
-        ]),
-      );
+        ),
+        MacosIconButton(
+          icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
+          onPressed: ref.read(queueProvider.notifier).dismissError,
+        ),
+      ],
+    ),
+  );
 }

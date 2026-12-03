@@ -15,6 +15,10 @@ dart run build_runner build --delete-conflicting-outputs   # after changing any 
 flutter run -d macos                                       # starts `uv run engine serve` in the repo root
 flutter test                                               # widget tests with a fake API
 flutter analyze
+# every screen at the minimum window size, wide and dark, on the real renderer → build/screens/*.png (look at them):
+flutter test integration_test/screens_test.dart -d macos
+# the review screen on the real engine + real player with a finished dub (read-only, no GPU):
+flutter test integration_test/review_real_test.dart -d macos
 # real end to end (real engine + Colab GPU, ~0.2 units, ~15 min); the open panel is the only stub:
 flutter test integration_test/colab_e2e_test.dart -d macos
 # dev install (until the M7 installer): release build with the repo path baked in → ~/Applications
@@ -31,18 +35,20 @@ Dev mode finds the engine by walking up from the app to the folder with `engine/
 | Path | What |
 |---|---|
 | `lib/main.dart` | ProviderContainer, starts the engine, hands keys over, stops the engine on quit (`AppLifecycleListener.onExitRequested`). |
-| `lib/app/` | `router.dart` (go_router: `/library`, `/settings` inside a ShellRoute), `shell.dart` (macos_ui window + sidebar + engine status). |
-| `lib/core/api/` | `models.dart` (Job, EngineEvent, ApiError, JobOptions: hand-written `fromJson`, only documented fields), `engine_api.dart` (`EngineApi` interface + Dio `HttpEngineApi`), `engine_events.dart` (`EngineEvents` + `WsEngineEvents`: token as first message, reconnects with `since`). |
+| `lib/app/` | `router.dart` (go_router: `/library`, `/settings`, `/review/:id` inside a ShellRoute; `/setup` outside), `shell.dart` (macos_ui window + sidebar + engine status), `window.dart` (minimum / start window size; `macos/Runner/MainFlutterWindow.swift` sets the same). |
+| `lib/core/api/` | `models.dart` (Job, EngineEvent, ApiError, JobOptions: hand-written `fromJson`, only documented fields; exports `review_models.dart`: MediaInfo, ReviewLine, NameInfo, RedubEstimate, `flagText`), `engine_api.dart` (`EngineApi` interface + Dio `HttpEngineApi`), `engine_events.dart` (`EngineEvents` + `WsEngineEvents`: token as first message, reconnects with `since`). |
 | `lib/core/engine/` | `engine_launch.dart` (where uv / the engine folder / `engine.json` are), `engine_supervisor.dart` (start or adopt, port+token, health check every 10 s via `GET /v1/keys`, restart after a crash (max 3 in 2 min, then a "Restart engine" status), stop: `POST /v1/shutdown` → SIGTERM → SIGKILL), `engine_providers.dart`. |
 | `lib/core/prefs/` | Non-secret settings in shared_preferences: output folder (default `~/Movies/AI Dub Studio`), GPU order (first = default, rest = `gpu_fallback`), quality, setup done, engine paths, last engine pid. |
+| `lib/core/ui/tick_box.dart` | The app's check box (whole row clickable, plain checked state in light and dark). Use it, not macos_ui's `MacosCheckbox`. |
 | `lib/core/platform/desktop.dart` | Finder (`open -R`, `open`) and file/folder pickers (file_selector). |
 | `lib/features/queue/` | Library/queue: `application/queue_controller.dart` (all jobs, live progress from events + a 5 s re-read while something runs, actions, remove / clear finished, thumbnails), `presentation/` (drop zone, staged files → Dub, "In progress" / "Finished" sections, job tiles: friendly title, path on hover, plain-language provider, percent + time left from `job.eta`). |
+| `lib/features/review/` | Player + review (M5): `data/dub_player.dart` (`DubPlayer`: media_kit/mpv in the app, a fake in tests), `application/review_controller.dart` (media, lines, names; pending fixes collected locally; "Apply fixes" = PATCH lines + PATCH names + one `POST redub` of only the affected lines; estimate from `GET redub`), `presentation/` (video + timeline with chapters, flagged lines and the partial-dub marker; audio/subtitle/chapter menus; line list with play original / play dub alone, "only flagged", inline fix editor; side by side when wide, stacked when narrow). |
 | `lib/features/setup/` | First-run wizard (`/setup`, opened while `setup_done` is false; Settings → Run setup again): scan (`GET /v1/system`) → plan (Colab / Kaggle / Manual / this computer, with what each needs) → keys + Colab sign-in → check (`POST /v1/providers/{id}/test`). |
 | `lib/features/settings/` | Keys in the Keychain (`data/keys_store.dart`), `application/key_handover.dart` (`PUT /v1/keys` on every engine start and after Save), `presentation/provider_widgets.dart` (key row with Keychain/.env/Missing badge + Test, Colab sign-in panel; shared with the wizard), the Settings screen (accounts and keys, GPU order with fallbacks, output folder + quality, storage + cleanup, engine status, collapsed Advanced). |
 | `lib/features/shell/` | Engine banner (what happened + what to do + Restart) and the sidebar status line. |
-| `test/` | `fakes.dart` (FakeEngineApi, FakeEvents, FakeDesktop, FakeKeysStore), `queue_screen_test.dart` (library states), `setup_and_settings_test.dart` (wizard, Settings). |
+| `test/` | `fakes.dart` (FakeEngineApi with `demoApi()` / demo lines, FakeEvents, FakeDesktop, FakeKeysStore, FakePlayer), `queue_screen_test.dart` (library states), `setup_and_settings_test.dart` (wizard, Settings), `review_screen_test.dart` (player, line play, fixes → one re-dub, partial marker, every screen at the minimum and a wide window size). |
 | `tool/install_dev_app.sh` | Builds a release app with `--dart-define=AIDUB_ENGINE_DIR=<repo>` and copies it to `~/Applications`. |
-| `integration_test/` | `colab_e2e_test.dart`: the real app dubs the 1330 clip on Colab. |
+| `integration_test/` | `screens_test.dart` (screenshots of every screen: minimum size, wide, dark), `review_real_test.dart` (real engine + player, read-only), `colab_e2e_test.dart` (the real app dubs the 1330 clip on Colab). |
 
 ## State management
 
@@ -65,6 +71,14 @@ start; the engine keeps them in memory. They are never in shared_preferences, a 
 line or the process environment the app builds. The engine answers only where each key comes from.
 Dev builds are signed ad hoc, so after a rebuild macOS may ask once to let the new build read the
 Keychain items ("Always Allow").
+
+## Window size and layout
+
+The window cannot be smaller than `AppWindow.minSize` (1000×680). Every screen must work there and wide,
+in light and dark: rows that hold a field plus buttons switch to a stacked layout when narrow (`LayoutBuilder`),
+button groups are `Wrap`s, and macos_ui popup buttons are never squeezed (they overflow; keep labels short).
+`review_screen_test.dart` fails on any overflow at both sizes; after a UI change also run
+`integration_test/screens_test.dart` and look at the PNGs.
 
 ## UI wording
 

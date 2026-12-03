@@ -63,7 +63,7 @@ void main() {
 
     await t.tap(find.byKey(const Key('add-videos')));
     await t.pump(const Duration(milliseconds: 300));
-    await t.tap(find.byType(MacosCheckbox));
+    await t.tap(find.byKey(const Key('only-clip')));
     await t.pump(const Duration(milliseconds: 300));
     await t.enterText(find.byKey(const Key('clip-start')), '13:30');
     await t.enterText(find.byKey(const Key('clip-duration')), '80');

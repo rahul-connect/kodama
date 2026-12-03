@@ -1,0 +1,284 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/desktop.dart';
+import '../application/key_handover.dart';
+import '../data/keys_store.dart';
+
+/// Keychain / .env / Missing, as a small coloured badge.
+class KeyBadge extends ConsumerWidget {
+  const KeyBadge(this.name, {super.key});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sources = ref.watch(keyHandoverProvider);
+    final src = sources.value?[name];
+    final (label, color) = switch (src) {
+      'app' => ('Keychain', CupertinoColors.systemGreen),
+      'env' => ('.env', CupertinoColors.systemTeal),
+      _ when sources.value == null => ('…', CupertinoColors.systemGrey),
+      _ => ('Missing', CupertinoColors.systemOrange),
+    };
+    return Badge(label, color, key: Key('badge-$name'));
+  }
+}
+
+class Badge extends StatelessWidget {
+  const Badge(this.label, this.color, {super.key});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(9)),
+        child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
+      );
+}
+
+/// A "Test" button for one provider and its last result (✓ / ✗ + what to do).
+class TestButton extends ConsumerStatefulWidget {
+  const TestButton(this.providerId, {super.key, this.beforeTest});
+
+  final String providerId;
+
+  /// E.g. save a typed key first.
+  final Future<void> Function()? beforeTest;
+
+  @override
+  ConsumerState<TestButton> createState() => _TestButtonState();
+}
+
+class _TestButtonState extends ConsumerState<TestButton> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    setState(() => _busy = true);
+    await widget.beforeTest?.call();
+    try {
+      final r = await api.testProvider(widget.providerId);
+      ref.read(testResultsProvider.notifier).put(r);
+    } on ApiError catch (e) {
+      ref.read(testResultsProvider.notifier).put(ProviderTest(id: widget.providerId, ok: false, message: e.message, action: e.action));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PushButton(
+        key: Key('test-${widget.providerId}'),
+        controlSize: ControlSize.regular,
+        secondary: true,
+        onPressed: _busy || ref.watch(engineApiProvider) == null ? null : _run,
+        child: Text(_busy ? 'Testing…' : 'Test'),
+      );
+}
+
+/// The last test result per provider, shared by the wizard and Settings.
+final testResultsProvider = NotifierProvider<TestResults, Map<String, ProviderTest>>(TestResults.new);
+
+class TestResults extends Notifier<Map<String, ProviderTest>> {
+  @override
+  Map<String, ProviderTest> build() => const {};
+
+  void put(ProviderTest r) => state = {...state, r.id: r};
+}
+
+class TestResultLine extends ConsumerWidget {
+  const TestResultLine(this.providerId, {super.key});
+
+  final String providerId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final r = ref.watch(testResultsProvider)[providerId];
+    if (r == null) return const SizedBox.shrink();
+    final t = MacosTheme.of(context).typography;
+    return Padding(
+      key: Key('result-$providerId'),
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        r.ok ? '✓ ${r.message}' : '✗ ${r.message}${(r.action ?? '').isEmpty ? '' : '  ${r.action}'}',
+        style: t.caption1.copyWith(color: r.ok ? CupertinoColors.systemGreen : CupertinoColors.systemRed),
+      ),
+    );
+  }
+}
+
+/// One key: label, hidden field, badge, remove (when stored in the Keychain), Test (saves a typed
+/// key first), result. Wide: one line. Narrow: the label above, the field, then badge and buttons
+/// below it, so nothing overlaps at the minimum window size.
+class KeyRow extends ConsumerWidget {
+  const KeyRow({super.key, required this.name, required this.controller, this.hint, this.optional = false, this.onRemove});
+
+  final String name;
+  final TextEditingController controller;
+  final String? hint;
+  final bool optional;
+
+  /// Shown as a trash button while the key is stored in the Keychain.
+  final VoidCallback? onRemove;
+
+  static const labelWidth = 160.0;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = MacosTheme.of(context).typography;
+    final src = ref.watch(keyHandoverProvider).value?[name];
+    final label = Text('${KeysStore.labels[name]!}${optional ? ' (optional)' : ''}', style: t.body);
+    final field = MacosTextField(
+      key: Key('key-$name'),
+      controller: controller,
+      obscureText: true,
+      placeholder: src == 'app' ? '•••••••• stored; paste to replace' : (hint ?? 'paste the key'),
+    );
+    final tail = Row(mainAxisSize: MainAxisSize.min, children: [
+      KeyBadge(name),
+      const SizedBox(width: 8),
+      if (onRemove != null && src == 'app') ...[
+        MacosTooltip(
+          message: 'Remove this key from the Keychain',
+          child: MacosIconButton(
+            key: Key('remove-key-$name'),
+            icon: const MacosIcon(CupertinoIcons.trash, size: 14),
+            onPressed: onRemove,
+          ),
+        ),
+        const SizedBox(width: 4),
+      ],
+      TestButton(name, beforeTest: () => saveKeys(ref, {name: controller})),
+    ]);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: LayoutBuilder(builder: (context, c) {
+        final wide = c.maxWidth >= 640;
+        return Column(key: Key('keyrow-$name'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (wide)
+            Row(children: [
+              SizedBox(width: labelWidth, child: label),
+              Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360), child: field)),
+              const SizedBox(width: 10),
+              tail,
+            ])
+          else ...[
+            label,
+            const SizedBox(height: 4),
+            field,
+            const SizedBox(height: 6),
+            tail,
+          ],
+          Padding(padding: EdgeInsets.only(left: wide ? labelWidth : 0), child: TestResultLine(name)),
+        ]);
+      }),
+    );
+  }
+}
+
+/// Write the typed keys (non-empty fields only) to the Keychain and hand them to the engine again.
+Future<void> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields) async {
+  final store = ref.read(keysStoreProvider);
+  var changed = false;
+  for (final e in fields.entries) {
+    final v = e.value.text.trim();
+    if (v.isEmpty) continue;
+    await store.write(e.key, v);
+    e.value.clear();
+    changed = true;
+  }
+  if (changed) {
+    ref.invalidate(keyHandoverProvider);
+    await ref.read(keyHandoverProvider.future);
+  }
+}
+
+/// Sign in to Colab: the engine opens Google's page, the user pastes back the code.
+class ColabSignInPanel extends ConsumerStatefulWidget {
+  const ColabSignInPanel({super.key});
+
+  @override
+  ConsumerState<ColabSignInPanel> createState() => _ColabSignInPanelState();
+}
+
+class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
+  final _code = TextEditingController();
+  SignInState? _s;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _go({String? code}) async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    setState(() => _busy = true);
+    try {
+      final s = await api.colabSignIn(code: code);
+      if (s.state == 'needs_code' && s.url != null && code == null) await ref.read(desktopProvider).openUrl(s.url!);
+      if (s.state == 'signed_in') {
+        ref.read(testResultsProvider.notifier).put(ProviderTest(id: 'colab', ok: true, message: 'Signed in to Colab.'));
+      }
+      setState(() => _s = s);
+    } on ApiError catch (e) {
+      setState(() => _s = SignInState('failed', message: e.message, action: e.action));
+    } finally {
+      _code.clear();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final s = _s;
+    final signedIn = s?.state == 'signed_in' || (ref.watch(testResultsProvider)['colab']?.ok ?? false);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SizedBox(width: KeyRow.labelWidth - 8, child: Text('Colab', style: t.body)),
+        if (signedIn)
+          const Badge('Signed in', CupertinoColors.systemGreen, key: Key('colab-signed-in'))
+        else
+          PushButton(
+            key: const Key('colab-signin'),
+            controlSize: ControlSize.regular,
+            onPressed: _busy ? null : () => _go(),
+            child: Text(_busy && s?.state != 'needs_code' ? 'Opening…' : 'Sign in to Colab'),
+          ),
+        const TestButton('colab'),
+      ]),
+      if (s?.state == 'needs_code' && !signedIn) ...[
+        const SizedBox(height: 8),
+        Text('Sign in with your Google account in the browser, allow access, then paste the code Google shows:',
+            style: t.caption1),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SizedBox(width: 300, child: MacosTextField(key: const Key('colab-code'), controller: _code, placeholder: 'code')),
+          PushButton(
+            key: const Key('colab-code-ok'),
+            controlSize: ControlSize.regular,
+            onPressed: _busy ? null : () => _go(code: _code.text),
+            child: const Text('Finish sign-in'),
+          ),
+        ]),
+      ],
+      if (s?.state == 'failed')
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('✗ ${s!.message ?? ''}  ${s.action ?? ''}',
+              style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+        ),
+      const TestResultLine('colab'),
+    ]);
+  }
+}

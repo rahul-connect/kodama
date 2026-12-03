@@ -1,8 +1,10 @@
+import 'package:flutter/widgets.dart' show ValueKey;
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/prefs/app_prefs.dart';
 import '../features/queue/presentation/queue_screen.dart';
+import '../features/review/presentation/review_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/setup/presentation/setup_wizard.dart';
 import 'shell.dart';
@@ -20,6 +22,13 @@ GoRouter router(Ref ref) => GoRouter(
           routes: [
             GoRoute(path: '/library', pageBuilder: (c, s) => const NoTransitionPage(child: QueueScreen())),
             GoRoute(path: '/settings', pageBuilder: (c, s) => const NoTransitionPage(child: SettingsScreen())),
+            GoRoute(
+              path: '/review/:id',
+              pageBuilder: (c, s) => NoTransitionPage(
+                key: ValueKey('review-${s.pathParameters['id']}'),
+                child: ReviewScreen(jobId: s.pathParameters['id']!),
+              ),
+            ),
           ],
         ),
       ],

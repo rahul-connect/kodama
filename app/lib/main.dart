@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/router.dart';
@@ -15,6 +16,7 @@ import 'features/settings/application/key_handover.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await const MacosWindowUtilsConfig().apply();
+  MediaKit.ensureInitialized(); // the review player (mpv)
   final prefs = await SharedPreferences.getInstance();
   final container = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(prefs)]);
   unawaited(container.read(engineSupervisorProvider).start());

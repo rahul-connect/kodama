@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 from ..paths import DATA_ROOT
+from . import review
 from ..providers import gpu as gpus
 from . import preflight
 from .runner import clip_id_for
@@ -120,6 +121,8 @@ def lines(j: Job) -> dict:
         raise BadRequest("not_prepared", "This job has no script yet.", "Start the job: the script is made while preparing.")
     doubt = {x.get("line") for x in report.get("speaker_disagreements") or [] if "line" in x}
     pend = {r["id"]: r for r in _read_overrides(j)["lines"] if "id" in r and "match" not in r and r.get("by") == "app"}
+    metrics = review.eval_metrics(j) if report else {}
+    renamed = review.name_pending(j, src) if report else set()
     out = []
     for ln in src:
         flags = []
@@ -129,15 +132,24 @@ def lines(j: Job) -> dict:
             flags.append("wrong_voice?")
         if isinstance(ln.get("voice_sim"), (int, float)) and ln["voice_sim"] < 0.3:
             flags.append("weak_voice_match")
+        m = metrics.get(ln["id"]) or {}
+        flags += [f for f in review.eval_flags(m) if f not in flags]
         row = {"id": ln["id"], "start": ln["start"], "end": ln["end"], "sub_text": ln["sub_text"],
                "dub_text": ln.get("dub_text", ""), "character": ln.get("character"),
                "emotion": ln.get("emotion_hint"), "skip": bool(ln.get("skip")), "flags": flags,
-               "warnings": ln.get("warnings") or []}
+               "warnings": ln.get("warnings") or [], "heard": m.get("heard")}
         if (r := pend.get(ln["id"])) and any(row[k] != v for k, v in _fields(r).items()):
             row.update(_fields(r))
             row["pending"] = True
+        if ln["id"] in renamed:
+            row["pending"] = True
         out.append(row)
-    return {"job": j.id, "dubbed": bool(report), "lines": out}
+    chars = [s["name"] for s in report.get("speakers") or [] if s.get("type", "character") == "character" and s.get("name")]
+    for row in out:
+        if row["character"] and row["character"] not in chars:
+            chars.append(row["character"])
+    return {"job": j.id, "dubbed": bool(report), "evaluated": bool(metrics), "series": review.series(j),
+            "characters": chars, "lines": out}
 
 
 def _fields(rule: dict) -> dict:

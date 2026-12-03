@@ -52,6 +52,20 @@ abstract class EngineApi {
   Future<SignInState> colabSignIn({String? code});
   Future<List<StorageItem>> storage();
   Future<int> cleanup(List<String> items);
+
+  // ---- M5 player + review
+  /// `null` while the job has no video yet (`404 no_output`).
+  Future<MediaInfo?> media(String id);
+  Future<LinesInfo> lines(String id);
+
+  /// Only the changed fields per line: `{"id": 22, "dub_text": …, "character": …, "skip": true}`.
+  Future<LinesInfo> patchLines(String id, List<Map<String, Object?>> changes);
+  Future<List<NameInfo>> names(String id);
+
+  /// `say: null` gives the name back to the automatic checks.
+  Future<List<NameInfo>> setNames(String id, Map<String, String?> say);
+  Future<RedubEstimate> redubEstimate(String id, List<int> lineIds);
+  Future<Job> redub(String id, List<int> lineIds);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -147,6 +161,45 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<List<StorageItem>> storage() => _call(() => _dio.get('/storage'),
       (d) => [for (final i in (_map(d)['items'] as List)) StorageItem.fromJson((i as Map).cast<String, dynamic>())]);
+
+  @override
+  Future<MediaInfo?> media(String id) async {
+    try {
+      return await _call(() => _dio.get('/jobs/$id/media'), (d) => MediaInfo.fromJson(_map(d)));
+    } on ApiError catch (e) {
+      if (e.code == 'no_output') return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<LinesInfo> lines(String id) => _call(() => _dio.get('/jobs/$id/lines'), (d) => LinesInfo.fromJson(_map(d)));
+
+  @override
+  Future<LinesInfo> patchLines(String id, List<Map<String, Object?>> changes) =>
+      _call(() => _dio.patch('/jobs/$id/lines', data: {'lines': changes}), (d) => LinesInfo.fromJson(_map(d)));
+
+  static List<NameInfo> _names(dynamic d) =>
+      [for (final n in (_map(d)['names'] as List?) ?? const []) NameInfo.fromJson(_map(n))];
+
+  @override
+  Future<List<NameInfo>> names(String id) => _call(() => _dio.get('/jobs/$id/names'), _names);
+
+  @override
+  Future<List<NameInfo>> setNames(String id, Map<String, String?> say) => _call(
+      () => _dio.patch('/jobs/$id/names', data: {
+            'names': [for (final e in say.entries) {'name': e.key, 'say': e.value}],
+          }),
+      _names);
+
+  @override
+  Future<RedubEstimate> redubEstimate(String id, List<int> lineIds) => _call(
+      () => _dio.get('/jobs/$id/redub', queryParameters: {'line_ids': lineIds.join(',')}),
+      (d) => RedubEstimate.fromJson(_map(d)));
+
+  @override
+  Future<Job> redub(String id, List<int> lineIds) =>
+      _call(() => _dio.post('/jobs/$id/redub', data: {'line_ids': lineIds}), (d) => Job.fromJson(_map(d)));
 
   @override
   Future<int> cleanup(List<String> items) => _call(() => _dio.post('/storage/cleanup', data: {'items': items}),

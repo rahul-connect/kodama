@@ -1,0 +1,133 @@
+// Screenshots of every screen with a fake engine, at the minimum window size and wide, on the real
+// macOS renderer (real fonts, real macos_ui controls). Nothing starts an engine or touches a GPU.
+//   cd app && flutter test integration_test/screens_test.dart -d macos
+// PNGs go to $AIDUB_SHOTS (default: build/screens/). Look at them after a UI change; the test
+// also fails on any overflow ("RenderFlex overflowed") at either size.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:aidub_studio/app/router.dart';
+import 'package:aidub_studio/app/window.dart';
+import 'package:aidub_studio/features/review/data/dub_player.dart';
+import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
+import 'package:go_router/go_router.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import '../test/fakes.dart';
+import '../test/queue_screen_test.dart' show fakeScope;
+
+final _shot = GlobalKey();
+
+bool _dark = false;
+
+/// macos_ui clears the window background for the native vibrancy, so the PNG gets the window colour painted
+/// behind it here.
+Future<void> capture(WidgetTester tester, String name) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  final dir = Directory(Platform.environment['AIDUB_SHOTS'] ?? 'build/screens')..createSync(recursive: true);
+  await tester.runAsync(() async {
+    final b = _shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final img = await b.toImage(pixelRatio: 1);
+    final rec = ui.PictureRecorder();
+    Canvas(rec)
+      ..drawRect(
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        Paint()..color = _dark ? const Color(0xFF28282A) : const Color(0xFFF6F6F6),
+      )
+      ..drawImage(img, Offset.zero, Paint());
+    final out = await rec.endRecording().toImage(img.width, img.height);
+    final png = await out.toByteData(format: ui.ImageByteFormat.png);
+    File('${dir.path}/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
+Future<GoRouter> pumpApp(
+  WidgetTester tester,
+  Size size, {
+  FakeEngineApi? api,
+  bool setupDone = true,
+  bool dark = false,
+}) async {
+  final scope = await fakeScope(
+    api: api ?? demoApi(),
+    keys: FakeKeysStore()..values['gemini'] = 'k',
+    prefs: {'setup_done': setupDone},
+  );
+  final container = ProviderContainer(
+    overrides: [...scope, playerFactoryProvider.overrideWithValue(FakePlayer.new)],
+    retry: (_, _) => null,
+  );
+  addTearDown(container.dispose);
+  tester.view
+    ..physicalSize = size
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  // dark mode as macOS sets it: the system appearance too (dynamic colours resolve against it)
+  _dark = dark;
+  tester.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
+  addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: RepaintBoundary(
+        key: _shot,
+        child: ColoredBox(
+          color: dark ? const Color(0xFF1E1E1E) : const Color(0xFFFFFFFF), // the window behind the translucent parts
+          child: MacosApp.router(
+            debugShowCheckedModeBanner: false,
+            theme: MacosThemeData.light(),
+            darkTheme: MacosThemeData.dark(),
+            themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+            routerConfig: container.read(routerProvider),
+          ),
+        ),
+      ),
+    ),
+  );
+  return container.read(routerProvider);
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  const sizes = [
+    ('min', AppWindow.minSize, false),
+    ('wide', Size(1600, 1000), false),
+    ('dark', AppWindow.minSize, true),
+  ];
+  for (final (label, size, dark) in sizes) {
+    testWidgets('screens: $label', (tester) async {
+      final router = await pumpApp(tester, size, dark: dark);
+      await capture(tester, '${label}_library');
+      router.go('/settings');
+      await capture(tester, '${label}_settings');
+      router.go('/setup');
+      await capture(tester, '${label}_setup_1');
+      await tester.tap(find.byKey(const Key('next')));
+      await capture(tester, '${label}_setup_2');
+      await tester.tap(find.byKey(const Key('next')));
+      await capture(tester, '${label}_setup_3');
+      router.go('/review/j_done');
+      await capture(tester, '${label}_review');
+      router.go('/review/j_part');
+      await capture(tester, '${label}_review_partial');
+      await tester.tap(find.byKey(const Key('fix-2')));
+      await capture(tester, '${label}_review_fix');
+    });
+  }
+
+  testWidgets('screens: whole settings page at the minimum width', (tester) async {
+    final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2200));
+    router.go('/settings');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('advanced')));
+    await capture(tester, 'min_settings_all');
+  });
+}

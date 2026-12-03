@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
@@ -28,9 +29,12 @@ class JobTile extends ConsumerWidget {
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
-      if (j.output != null && (j.state == JobState.done || j.state == JobState.partial)) ...[
-        _btn('Show in Finder', () => ref.read(desktopProvider).showInFinder(j.output!), key: Key('finder-${j.id}')),
-        _btn('Open', () => ref.read(desktopProvider).open(j.output!), key: Key('open-${j.id}'), secondary: true),
+      if (j.output != null && (j.state == JobState.done || j.state == JobState.partial) && !j.running) ...[
+        _btn('Watch & review', () => GoRouter.of(context).go('/review/${j.id}'), key: Key('review-${j.id}')),
+        _btn('Show in Finder', () => ref.read(desktopProvider).showInFinder(j.output!),
+            key: Key('finder-${j.id}'), secondary: true),
+        _btn('Open in another player', () => ref.read(desktopProvider).open(j.output!),
+            key: Key('open-${j.id}'), secondary: true),
       ],
       if (canRemove) _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
     ];
@@ -90,7 +94,7 @@ class JobTile extends ConsumerWidget {
       JobState.partial => 'Partly dubbed on $p: the rest can be finished later',
       JobState.failed => manual ? 'Stopped' : 'Stopped (was running on $p)',
       JobState.queued => manual ? 'Waiting to start (you will run the notebook)' : 'Waiting to start on $p',
-      JobState.paused => 'Paused',
+      JobState.paused => manual ? 'Resume continues where it stopped' : 'Resume continues on your $p',
       JobState.waitingGpu when manual => 'Waiting for you: run the notebook, then bring back the results',
       _ => manual ? 'Preparing on this Mac' : 'Running on your $p',
     };
@@ -125,7 +129,7 @@ class _Progress extends StatelessWidget {
     final pct = j.percent;
     final eta = view.live?.etaS ?? j.etaNow;
     final parts = <String>[
-      j.state == JobState.paused ? 'Paused' : j.state.label,
+      if (j.state != JobState.paused) j.state.label, // the badge already says Paused
       if (pct != null) '$pct %',
       if (chunks != null && chunks > 1 && chunk != null && j.state == JobState.dubbing) 'part ${(chunk + 1).clamp(1, chunks)} of $chunks',
       if (eta != null && j.running) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',

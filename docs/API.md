@@ -47,9 +47,9 @@ telling the user what to do. The app shows it as-is.
 
 | HTTP | Codes |
 |---|---|
-| 400 | `bad_json`, `bad_request`, `bad_key`, `bad_option`, `bad_field`, `video_missing`, `unknown_provider`, `line_not_found`, `not_prepared`, GPU provider errors |
+| 400 | `bad_json`, `bad_request`, `bad_key`, `bad_option`, `bad_field`, `video_missing`, `unknown_provider`, `line_not_found`, `bad_name`, `not_prepared`, GPU provider errors |
 | 401 | `unauthorized` |
-| 404 | `job_not_found`, `not_found` |
+| 404 | `job_not_found`, `not_found`, `no_output` |
 | 409 | `invalid_transition`, `job_busy` |
 | 501 | `not_implemented` (series editing, M6) |
 | 500 | `internal_error` (details in `<app-data>/logs/engine.log`) |
@@ -181,27 +181,72 @@ A JPEG frame of the job's video, 320 px wide (`image/jpeg`; made once, kept in `
  "notes": ["If the GPU cache of the last run of this clip still exists: ~10 GPU min (0 line(s) regenerate)."]}
 ```
 
+### `GET /v1/jobs/{id}/media`
+What the player needs for a finished (`done`) or `partial` job's video (M5). The app plays `file` itself.
+```json
+{"job": "j_6ada80", "file": "/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv",
+ "duration_s": 81.19, "line_offset_s": 1.192, "partial": false, "dub_end_s": null,
+ "chapters": [{"title": "Part 02", "start_s": 0.0, "end_s": 81.192}],
+ "audio": [{"index": 0, "language": "eng", "title": "English (AI dub)", "default": true, "dub": true},
+           {"index": 1, "language": "jpn", "title": "Japanese", "default": false, "dub": false}],
+ "subtitles": [{"index": 0, "language": "eng", "title": "English (AI dub)", "default": true, "dub": true},
+               {"index": 1, "language": "eng", "title": "English", "default": false, "dub": false}]}
+```
+- `line_offset_s`: add it to a line's `start`/`end` (from `/lines`) to get the time in this video.
+- `dub_end_s`: in a partial dub, the video time where the dubbed part ends (`null` when all is dubbed).
+- `audio` / `subtitles`: in file order; `index` counts within the kind (the n-th audio track).
+- `404 no_output` while there is no video yet.
+
 ### `GET /v1/jobs/{id}/lines` · `PATCH /v1/jobs/{id}/lines`
 After a GPU run these are the dubbed lines with flags; before it, the prepared script.
-`flags`: `too_long`, `too_short`, `wrong_voice?`, `weak_voice_match`. `warnings` are the worker's own words.
+`flags` from the GPU run: `too_long`, `too_short`, `wrong_voice?`, `weak_voice_match`. From the evaluator
+(after `evaluating`): `timing` (starts/ends off the Japanese voice), `wrong_words` (what was heard differs from
+`dub_text`), `japanese_left`, `voice_mismatch`, `inconsistent_voice` (differs from the character's other lines),
+`loudness`, `weak_delivery` (the judge's emotion/naturalness score is low), `no_voice`. `warnings` are the worker's
+own words; `heard` is what speech recognition heard in the dub (`null` without an evaluation).
+`characters` are the job's characters (for "change character"); `series` the series the job belongs to.
 ```json
-{"job": "j_6ada80", "dubbed": true, "lines": [
+{"job": "j_6ada80", "dubbed": true, "evaluated": true,
+ "series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
+ "characters": ["Kamogawa", "Ippo", "Yagi"],
+ "lines": [
   {"id": 22, "start": 74.654, "end": 75.759, "sub_text": "Ryuhei Sawamura?", "dub_text": "Sawamura…?",
    "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long", "weak_voice_match"],
-   "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"]}]}
+   "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"], "heard": "Sawamura?"}]}
 ```
-- PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`.
+- PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`
+  (`skip: true` = keep the original voice for this line).
   `{"lines": [{"id": 22, "dub_text": "Sawamura?", "emotion": "surprised"}]}`
-- The response is the lines as they are now. Changed lines carry `"pending": true` until the next re-dub.
+- The response is the lines as they are now. Changed lines carry `"pending": true` until the next re-dub
+  (also lines whose name pronunciation changed, see `/names`).
 - Fixes are saved in the clip's `work/clips/<clip>/overrides.json` (rules with `"by": "app"`; they win
   over hand-written rules), so the CLI and the app share them.
 
-### `POST /v1/jobs/{id}/redub`
-Body (optional): `{"line_ids": [22]}`. For a job that is `done`, `partial` or `failed`: → `queued` → the
-full pipeline with the saved fixes. Prepare applies them, and the GPU regenerates only lines whose
-text or voice changed; the rest come from the cache (Colab keeps a copy of each job's cache).
+### `GET /v1/jobs/{id}/names` · `PATCH /v1/jobs/{id}/names`
+How the names in this job are pronounced: one spelling for the voice model per name, for the whole series
+(`glossary/<series>.json`). `say` is what the voice model reads; `set_by`: `auto` (checked by speech
+recognition on the GPU) or `you`.
+```json
+{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
+ "names": [{"name": "Aoki", "say": "Aohki", "set_by": "auto", "lines": [4, 7]}]}
+```
+PATCH `{"names": [{"name": "Aoki", "say": "Ah-oh-kee"}]}`: the spelling is used from the next re-dub on, for every
+episode of the series, and automatic checks no longer change it. `"say": null` gives the name back to the
+automatic checks. → the same as GET. Errors: `400 bad_name` (not a name of this job, or `say` empty / over 60 chars).
+
+### `GET /v1/jobs/{id}/redub?line_ids=22,23` · `POST /v1/jobs/{id}/redub`
+GET: what a re-dub of these lines would take, before starting it (all of it is one GPU run):
+```json
+{"job": "j_6ada80", "lines": 2, "gpu_provider": "colab", "gpu": "Tesla T4",
+ "setup_s": 350, "gpu_s": 95, "mac_s": 70, "total_s": 515,
+ "summary": "About 9 min: GPU setup ~6 min, 2 lines ~2 min, finishing on this Mac ~1 min."}
+```
+POST body (optional): `{"line_ids": [22]}`. For a job that is `done`, `partial` or `failed`: → `queued` → the
+full pipeline with the saved fixes and name spellings, in one GPU run. Prepare applies them, and the GPU
+regenerates only lines whose text, voice or keep-original changed; the rest come from the cache (Colab keeps a
+copy of each job's cache). The new video replaces the old one at the same path when it is ready (the old file
+is not changed in place, so a player that has it open keeps working). `job.eta` counts with the re-dub estimate.
 → `202` with the job. While the job is running → `409 job_busy`.
-(M3 re-dubs changed lines; a new take of an unchanged line comes with M5.)
 
 ### `GET /v1/storage` · `POST /v1/storage/cleanup`
 Disk space the engine uses. Only items with `can_clean` can be cleaned; nothing of an unfinished job is touched,

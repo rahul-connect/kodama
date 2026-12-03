@@ -1,0 +1,540 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import '../../../core/api/models.dart';
+import '../../../core/engine/engine_launch.dart';
+import '../../../core/engine/engine_providers.dart';
+import '../../../core/engine/engine_supervisor.dart';
+import '../../../core/platform/desktop.dart';
+import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/tick_box.dart';
+import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
+import '../application/key_handover.dart';
+import '../data/keys_store.dart';
+import 'provider_widgets.dart';
+
+/// `GET /v1/storage`; refreshed after a cleanup.
+final storageProvider = FutureProvider.autoDispose<List<StorageItem>?>((ref) async {
+  final api = ref.watch(engineApiProvider);
+  return api?.storage();
+});
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => MacosScaffold(
+    toolBar: const ToolBar(title: Text('Settings'), titleWidth: 200),
+    children: [ContentArea(builder: (context, scroll) => SettingsView(scrollController: scroll))],
+  );
+}
+
+class SettingsView extends ConsumerStatefulWidget {
+  const SettingsView({super.key, this.scrollController});
+
+  final ScrollController? scrollController;
+
+  @override
+  ConsumerState<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends ConsumerState<SettingsView> {
+  final _keys = {for (final n in KeysStore.names) n: TextEditingController()};
+  late final TextEditingController _engineDir;
+  late final TextEditingController _uv;
+  final Set<String> _clean = {};
+  bool _advanced = false;
+  String? _saved;
+  String? _cleaned;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = ref.read(prefsProvider);
+    _engineDir = TextEditingController(text: p.engineDir ?? '');
+    _uv = TextEditingController(text: p.uvPath ?? '');
+  }
+
+  @override
+  void dispose() {
+    for (final c in _keys.values) {
+      c.dispose();
+    }
+    _engineDir.dispose();
+    _uv.dispose();
+    super.dispose();
+  }
+
+  Future<void> _removeKey(String name) async {
+    await ref.read(keysStoreProvider).write(name, null);
+    ref.invalidate(keyHandoverProvider);
+  }
+
+  Future<void> _cleanup(List<StorageItem> items) async {
+    final chosen = items.where((i) => _clean.contains(i.id)).toList();
+    final total = chosen.fold<int>(0, (a, i) => a + i.bytes);
+    final ok = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (ctx) => MacosAlertDialog(
+        appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
+        title: const Text('Clean up?'),
+        message: Text(
+          'This deletes ${chosen.map((i) => i.label.toLowerCase()).join(', ')} '
+          '(${bytesText(total)}). Dubbed videos are not touched. This cannot be undone.',
+        ),
+        primaryButton: PushButton(
+          key: const Key('confirm-cleanup'),
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Clean up'),
+        ),
+        secondaryButton: PushButton(
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    try {
+      final freed = await api.cleanup(chosen.map((i) => i.id).toList());
+      setState(() {
+        _cleaned = 'Freed ${bytesText(freed)}.';
+        _clean.clear();
+      });
+    } on ApiError catch (e) {
+      setState(() => _cleaned = '${e.message} ${e.action}');
+    }
+    ref.invalidate(storageProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final prefs = ref.watch(prefsProvider);
+    final status = ref.watch(engineStatusProvider).value;
+
+    return ListView(
+      controller: widget.scrollController,
+      padding: const EdgeInsets.all(20),
+      children: [
+        // ------------------------------------------------------------ keys + sign-in
+        _title(
+          t,
+          'Accounts and keys',
+          trailing: PushButton(
+            key: const Key('rerun-setup'),
+            controlSize: ControlSize.regular,
+            secondary: true,
+            onPressed: () => context.go('/setup'),
+            child: const Text('Run setup again'),
+          ),
+        ),
+        Text(
+          'Keys are kept only in your Mac\'s Keychain and given to the engine in memory. '
+          'The badge says where the key in use comes from.',
+          style: t.caption1,
+        ),
+        const SizedBox(height: 12),
+        for (final n in KeysStore.names)
+          KeyRow(name: n, controller: _keys[n]!, optional: n != 'gemini', onRemove: () => _removeKey(n)),
+        Row(
+          children: [
+            PushButton(
+              key: const Key('save-keys'),
+              controlSize: ControlSize.regular,
+              onPressed: () async {
+                await saveKeys(ref, _keys);
+                if (mounted) setState(() => _saved = 'Saved in the Keychain.');
+              },
+              child: const Text('Save keys'),
+            ),
+            const SizedBox(width: 10),
+            if (_saved != null) Text(_saved!, style: t.caption1),
+          ],
+        ),
+        const SizedBox(height: 14),
+        const ColabSignInPanel(),
+        const SizedBox(height: 26),
+
+        // ------------------------------------------------------------ GPU order
+        _title(t, 'Where voices are made'),
+        Text(
+          'The first one is used; when it cannot run a job (no sign-in, no quota, no free GPU), '
+          'the next one is tried.',
+          style: t.caption1,
+        ),
+        const SizedBox(height: 10),
+        _GpuOrder(prefs: prefs),
+        const SizedBox(height: 26),
+
+        // ------------------------------------------------------------ output + quality
+        _title(t, 'Output'),
+        Row(
+          children: [
+            SizedBox(
+              width: KeyRow.labelWidth,
+              child: Text('Folder', style: t.body),
+            ),
+            Expanded(
+              child: MacosTooltip(
+                message: prefs.outputDir,
+                child: Text(
+                  prefs.outputDir,
+                  key: const Key('settings-output'),
+                  style: t.body,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            PushButton(
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () async {
+                final d = await ref.read(desktopProvider).pickFolder(initial: prefs.outputDir);
+                if (d != null) await ref.read(prefsProvider.notifier).setOutputDir(d);
+              },
+              child: const Text('Change…'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            SizedBox(
+              width: KeyRow.labelWidth,
+              child: Text('Quality', style: t.body),
+            ),
+            Flexible(
+              child: MacosPopupButton<String>(
+                key: const Key('quality'),
+                value: prefs.quality,
+                onChanged: (v) => v == null ? null : ref.read(prefsProvider.notifier).setQuality(v),
+                items: const [
+                  MacosPopupMenuItem(value: 'fast', child: Text('Standard (faster)')),
+                  MacosPopupMenuItem(value: 'high', child: Text('High (slower, uses more GPU time)')),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 26),
+
+        // ------------------------------------------------------------ storage
+        _title(t, 'Storage'),
+        _storage(t),
+        const SizedBox(height: 26),
+
+        // ------------------------------------------------------------ engine
+        _title(t, 'Engine'),
+        Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: status?.isRunning == true
+                    ? CupertinoColors.systemGreen
+                    : status?.phase == EnginePhase.failed
+                    ? CupertinoColors.systemRed
+                    : CupertinoColors.systemOrange,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                status?.isRunning == true ? 'Running' : (status?.message ?? ''),
+                key: const Key('engine-status'),
+                style: t.body,
+              ),
+            ),
+            PushButton(
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () => ref.read(engineSupervisorProvider).restart(),
+              child: const Text('Restart engine'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        GestureDetector(
+          key: const Key('advanced'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _advanced = !_advanced),
+          child: Row(
+            children: [
+              MacosIcon(_advanced ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right, size: 12),
+              const SizedBox(width: 6),
+              Text('Advanced', style: t.headline),
+            ],
+          ),
+        ),
+        if (_advanced) ...[
+          const SizedBox(height: 10),
+          Text(
+            'For development: where the engine is and how it is started. Leave empty to find them automatically.',
+            style: t.caption1,
+          ),
+          const SizedBox(height: 8),
+          _pathRow(t, 'Engine folder', _engineDir, EngineLaunch.findEngineDir(prefs.engineDir) ?? 'not found'),
+          _pathRow(t, 'uv', _uv, EngineLaunch.findUv(prefs.uvPath) ?? 'not found'),
+          _info(t, 'Port', status?.connection != null ? '127.0.0.1:${status!.connection!.port}' : '-'),
+          _info(t, 'Engine log', '~/Library/Application Support/AIDubStudio/logs/engine.log'),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PushButton(
+              controlSize: ControlSize.regular,
+              onPressed: () async {
+                await ref.read(prefsProvider.notifier).setEngine(engineDir: _engineDir.text, uvPath: _uv.text);
+                await ref.read(engineSupervisorProvider).restart();
+              },
+              child: const Text('Save and restart engine'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _storage(MacosTypography t) {
+    final st = ref.watch(storageProvider);
+    final items = st.value;
+    if (items == null) {
+      return Text(st.isLoading ? 'Measuring…' : 'Not available while the engine is not running.', style: t.caption1);
+    }
+    final total = items.fold<int>(0, (a, i) => a + i.bytes);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('${bytesText(total)} in use', key: const Key('storage-total'), style: t.body),
+        const SizedBox(height: 8),
+        for (final i in items) _storageRow(t, i),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            PushButton(
+              key: const Key('cleanup'),
+              controlSize: ControlSize.regular,
+              onPressed: _clean.isEmpty ? null : () => _cleanup(items),
+              child: const Text('Clean up…'),
+            ),
+            const SizedBox(width: 10),
+            if (_cleaned != null) Text(_cleaned!, key: const Key('cleaned'), style: t.caption1),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// One storage item: tick box + name + size on one line, what it is below. Items that are never
+  /// cleaned have no box (a lock instead); empty ones cannot be ticked.
+  Widget _storageRow(MacosTypography t, StorageItem i) {
+    final can = i.canClean && i.bytes > 0;
+    void toggle(bool v) => setState(() => v ? _clean.add(i.id) : _clean.remove(i.id));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: i.canClean
+                  ? TickBox(key: Key('clean-${i.id}'), value: _clean.contains(i.id), onChanged: can ? toggle : null)
+                  : const MacosTooltip(
+                      message: 'Never cleaned up',
+                      child: SizedBox(
+                        width: 16,
+                        child: MacosIcon(CupertinoIcons.lock_fill, size: 12, color: CupertinoColors.systemGrey),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: can ? () => toggle(!_clean.contains(i.id)) : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(i.label, style: t.body),
+                    const SizedBox(height: 2),
+                    Text(i.note, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 80,
+              child: Text(bytesText(i.bytes), key: Key('size-${i.id}'), style: t.body, textAlign: TextAlign.right),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _title(MacosTypography t, String s, {Widget? trailing}) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
+      children: [
+        Text(s, style: t.title2),
+        const Spacer(),
+        ?trailing,
+      ],
+    ),
+  );
+
+  Widget _info(MacosTypography t, String k, String v) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
+      children: [
+        SizedBox(width: 150, child: Text(k, style: t.body)),
+        Expanded(child: Text(v, style: t.caption1)),
+      ],
+    ),
+  );
+
+  Widget _pathRow(MacosTypography t, String label, TextEditingController c, String found) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      children: [
+        SizedBox(width: 150, child: Text(label, style: t.body)),
+        SizedBox(
+          width: 320,
+          child: MacosTextField(controller: c, placeholder: 'automatic'),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text('→ $found', style: t.caption1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The GPU providers in order. Ticked = used; the first ticked one is the default, the others are
+/// tried in order when it cannot run a job. Each row shows its status: the last test, else the
+/// engine's system scan.
+class _GpuOrder extends ConsumerWidget {
+  const _GpuOrder({required this.prefs});
+
+  final AppPrefs prefs;
+
+  static const names = {'colab': 'Google Colab', 'kaggle': 'Kaggle', 'manual': 'Manual'};
+  static const desc = {
+    'colab': 'Your Google account; runs by itself.',
+    'kaggle': 'Your Kaggle account; runs by itself (about 30 free GPU hours a week).',
+    'manual': 'You run the notebook yourself and bring back the results.',
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = MacosTheme.of(context).typography;
+    final order = prefs.gpuOrder;
+    final off = allGpuProviders.where((p) => !order.contains(p)).toList();
+    final n = ref.read(prefsProvider.notifier);
+    final tests = ref.watch(testResultsProvider);
+    final scan = {
+      for (final s in ref.watch(systemInfoProvider).value?.gpuProviders ?? const <ProviderStatus>[]) s.id: s,
+    };
+    return Column(
+      children: [
+        for (final (i, p) in [...order, ...off].indexed)
+          Container(
+            key: Key('gpu-row-$p'),
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              border: Border.all(color: MacosTheme.of(context).dividerColor),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: TickBox(
+                    key: Key('gpu-on-$p'),
+                    semanticLabel: 'Use ${names[p]}',
+                    value: order.contains(p),
+                    // the last one in use cannot be switched off
+                    onChanged: order.contains(p) && order.length == 1
+                        ? null
+                        : (v) => n.setGpuOrder(v ? [...order, p] : order.where((x) => x != p).toList()),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(names[p]!, style: t.headline),
+                          if (order.contains(p))
+                            Badge(
+                              i == 0 ? 'Default' : 'Fallback $i',
+                              i == 0 ? CupertinoColors.activeBlue : CupertinoColors.systemGrey,
+                              key: Key('gpu-role-$p'),
+                            )
+                          else
+                            const Badge('Not used', CupertinoColors.systemGrey),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(desc[p]!, style: t.caption1),
+                      _status(t, tests[p], scan[p], key: Key('gpu-status-$p')),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (order.contains(p) && i > 0)
+                  MacosTooltip(
+                    message: 'Try this one earlier',
+                    child: MacosIconButton(
+                      key: Key('gpu-up-$p'),
+                      icon: const MacosIcon(CupertinoIcons.arrow_up, size: 14),
+                      onPressed: () => n.setGpuOrder(
+                        [...order]
+                          ..removeAt(i)
+                          ..insert(i - 1, p),
+                      ),
+                    ),
+                  ),
+                TestButton(p),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  static Widget _status(MacosTypography t, ProviderTest? test, ProviderStatus? scan, {Key? key}) {
+    final (ok, text) = test != null
+        ? (test.ok, test.ok ? test.message : '${test.message}${(test.action ?? '').isEmpty ? '' : '  ${test.action}'}')
+        : scan == null
+        ? (null, null)
+        : (scan.status == 'ready', scan.status == 'ready' ? (scan.quota ?? 'Ready') : (scan.message ?? 'Not set up'));
+    if (text == null) return const SizedBox.shrink();
+    final color = ok! ? CupertinoColors.systemGreen : CupertinoColors.systemOrange;
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.only(top: 3),
+      child: Text('${ok ? '✓' : '!'} $text', style: t.caption1.copyWith(color: color)),
+    );
+  }
+}

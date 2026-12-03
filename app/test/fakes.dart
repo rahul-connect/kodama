@@ -5,7 +5,9 @@ import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/platform/desktop.dart';
+import 'package:aidub_studio/features/review/data/dub_player.dart';
 import 'package:aidub_studio/features/settings/data/keys_store.dart';
+import 'package:flutter/widgets.dart';
 
 Map<String, dynamic> jobJson(String id, String state,
         {bool running = false, Map<String, dynamic>? error, String? output, Map<String, dynamic>? progress,
@@ -158,7 +160,120 @@ class FakeEngineApi implements EngineApi {
     cleaned = items;
     return 76000000;
   }
+
+  // ---- M5 review
+  Map<String, dynamic>? mediaJson = demoMedia();
+  List<Map<String, dynamic>> lineJson = demoLines();
+  List<Map<String, dynamic>> nameJson = [
+    {'name': 'Aoki', 'say': 'Aohki', 'set_by': 'auto', 'lines': [2]},
+  ];
+  final List<List<Map<String, Object?>>> patches = [];
+  final List<Map<String, String?>> nameSets = [];
+  final List<List<int>> estimates = [];
+  final List<List<int>> redubs = [];
+
+  @override
+  Future<MediaInfo?> media(String id) async {
+    calls.add('media $id');
+    final m = mediaJson;
+    if (m == null) return null;
+    final partial = jobs[id]?['state'] == 'partial';
+    return MediaInfo.fromJson({...m, 'partial': partial, 'dub_end_s': partial ? 40.0 : null});
+  }
+
+  LinesInfo _lines() => LinesInfo.fromJson({
+        'dubbed': true,
+        'evaluated': true,
+        'series': {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo'},
+        'characters': ['Kamogawa', 'Ippo', 'Aoki'],
+        'lines': lineJson,
+      });
+
+  @override
+  Future<LinesInfo> lines(String id) async => _lines();
+
+  @override
+  Future<LinesInfo> patchLines(String id, List<Map<String, Object?>> changes) async {
+    patches.add(changes);
+    for (final c in changes) {
+      final l = lineJson.firstWhere((x) => x['id'] == c['id']);
+      for (final e in c.entries.where((e) => e.key != 'id')) {
+        l[e.key] = e.value;
+      }
+      l['pending'] = true;
+    }
+    return _lines();
+  }
+
+  @override
+  Future<List<NameInfo>> names(String id) async => [for (final n in nameJson) NameInfo.fromJson(n)];
+
+  @override
+  Future<List<NameInfo>> setNames(String id, Map<String, String?> say) async {
+    nameSets.add(say);
+    for (final e in say.entries) {
+      final n = nameJson.firstWhere((x) => x['name'] == e.key);
+      n['say'] = e.value ?? e.key;
+      n['set_by'] = e.value == null ? 'auto' : 'you';
+    }
+    return names(id);
+  }
+
+  @override
+  Future<RedubEstimate> redubEstimate(String id, List<int> lineIds) async {
+    estimates.add(lineIds);
+    return RedubEstimate(
+        lines: lineIds.length,
+        totalS: 540,
+        setupS: 350,
+        summary: 'About 9 min: GPU setup ~6 min, ${lineIds.length} lines ~2 min, finishing on this Mac ~1 min.');
+  }
+
+  @override
+  Future<Job> redub(String id, List<int> lineIds) async {
+    redubs.add(lineIds);
+    calls.add('redub $id');
+    final j = jobs[id]!
+      ..['state'] = 'queued'
+      ..['running'] = true
+      ..['eta'] = {'percent': 0, 'eta_s': 540, 'stage': 'queued'};
+    return Job.fromJson(j);
+  }
 }
+
+Map<String, dynamic> demoMedia() => {
+      'file': '/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv',
+      'duration_s': 81.19,
+      'line_offset_s': 1.2,
+      'chapters': [
+        {'title': 'Part 1', 'start_s': 0.0, 'end_s': 30.0},
+        {'title': 'Part 2', 'start_s': 30.0, 'end_s': 81.19},
+      ],
+      'audio': [
+        {'index': 0, 'language': 'eng', 'title': 'English (AI dub)', 'default': true, 'dub': true},
+        {'index': 1, 'language': 'jpn', 'title': 'Japanese', 'default': false, 'dub': false},
+      ],
+      'subtitles': [
+        {'index': 0, 'language': 'eng', 'title': 'English (AI dub)', 'default': true, 'dub': true},
+        {'index': 1, 'language': 'eng', 'title': 'English', 'default': false, 'dub': false},
+      ],
+    };
+
+List<Map<String, dynamic>> demoLines() => [
+      {'id': 1, 'start': 0.85, 'end': 4.27, 'sub_text': 'How many title defenses have you fought as a Japan champion?',
+       'dub_text': 'How many title defenses have you fought as a Japan champion?', 'character': 'Kamogawa',
+       'emotion': 'stern', 'skip': false, 'flags': <String>[], 'warnings': <String>[], 'heard': 'How many title defenses…'},
+      {'id': 2, 'start': 5.1, 'end': 6.4, 'sub_text': 'F-F-Four times.', 'dub_text': 'F-F-Four times, Aoki.',
+       'character': 'Ippo', 'emotion': 'nervous', 'skip': false,
+       'flags': ['wrong_words', 'timing', 'weak_voice_match', 'voice_mismatch'],
+       'warnings': <String>[], 'heard': 'Four times, Erky.'},
+      {'id': 3, 'start': 12.0, 'end': 14.5, 'sub_text': 'Now, choose one.', 'dub_text': 'Now, choose one.',
+       'character': 'Kamogawa', 'emotion': 'calm', 'skip': false, 'flags': ['too_long'],
+       'warnings': ['needs rewrite: too long'], 'heard': null},
+      {'id': 4, 'start': 50.0, 'end': 52.0, 'sub_text': 'Ryuhei Sawamura?', 'dub_text': 'Sawamura…?',
+       'character': 'Aoki', 'emotion': 'thoughtful', 'skip': false, 'flags': <String>[], 'warnings': <String>[],
+       'heard': null},
+    ];
 
 class FakeEvents implements EngineEvents {
   final _c = StreamController<EngineEvent>.broadcast();
@@ -209,4 +324,82 @@ class FakeKeysStore extends KeysStore {
   @override
   Future<void> write(String name, String? value) async =>
       (value ?? '').trim().isEmpty ? values.remove(name) : values[name] = value!.trim();
+}
+
+/// A library with one job in each interesting state (screenshots, review tests).
+FakeEngineApi demoApi() => FakeEngineApi([
+      jobJson('j_run', 'dubbing', running: true, file: '/Users/me/Videos/Hajime_no_Ippo_sample.mkv',
+          options: {'full': false, 'start': '13:30', 'duration': 80.0},
+          eta: {'percent': 42, 'eta_s': 610, 'stage': 'dubbing'}, progress: {'chunk': 1, 'chunks': 3}),
+      jobJson('j_pause', 'paused', file: '/Users/me/Videos/[Group] A very long series name that goes on - 07 (1080p).mkv',
+          eta: {'percent': 63, 'eta_s': null, 'stage': 'dubbing'}),
+      jobJson('j_fail', 'failed', file: '/Users/me/Videos/Episode 03.mkv', gpu: 'kaggle',
+          error: {'code': 'gpu_account', 'message': 'Kaggle needs a phone-verified account.',
+                  'action': 'Verify your phone at kaggle.com → Settings, then start again.'}),
+      jobJson('j_done', 'done', file: '/Users/me/Videos/Hajime_no_Ippo_sample.mkv',
+          options: {'full': false, 'start': '13:30', 'duration': 80.0},
+          output: '/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv'),
+      jobJson('j_part', 'partial', file: '/Users/me/Videos/Episode 02.mkv',
+          output: '/Users/me/Movies/AI Dub Studio/Episode 02 [EN dub] (partial).mkv'),
+    ]);
+
+/// The video player in memory: records every call; tests move the position by hand.
+class FakePlayer implements DubPlayer {
+  final List<String> calls = [];
+  final _pos = StreamController<Duration>.broadcast();
+  final _playing = StreamController<bool>.broadcast();
+  Duration _at = Duration.zero;
+  bool _isPlaying = false;
+
+  void moveTo(Duration d) {
+    _at = d;
+    _pos.add(d);
+  }
+
+  @override
+  Future<void> open(String file) async => calls.add('open $file');
+
+  @override
+  Future<void> play() async {
+    calls.add('play');
+    _isPlaying = true;
+    _playing.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    calls.add('pause');
+    _isPlaying = false;
+    _playing.add(false);
+  }
+
+  @override
+  Future<void> seek(Duration to) async {
+    calls.add('seek ${(to.inMilliseconds / 1000).toStringAsFixed(2)}');
+    moveTo(to);
+  }
+
+  @override
+  Future<void> setAudio(int index) async => calls.add('audio $index');
+
+  @override
+  Future<void> setSubtitles(int? index) async => calls.add('subs $index');
+
+  @override
+  Stream<Duration> get position => _pos.stream;
+
+  @override
+  Stream<bool> get playing => _playing.stream;
+
+  @override
+  Duration get positionNow => _at;
+
+  @override
+  bool get isPlaying => _isPlaying;
+
+  @override
+  Widget view() => const ColoredBox(key: Key('video'), color: Color(0xFF000000));
+
+  @override
+  Future<void> dispose() async => calls.add('dispose');
 }

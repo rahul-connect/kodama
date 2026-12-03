@@ -29,7 +29,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .core import keys as appkeys
-from .core import preflight, service, storage
+from .core import preflight, review, service, storage
 from .core import progress as jobprogress
 from .core import setup as provsetup
 from .core.appdata import app_dir, logs_dir
@@ -362,6 +362,51 @@ async def patch_lines(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(service.patch_lines, j, b.get("lines")))
 
 
+@routes.get(f"/{API}/jobs/{{id}}/media")
+async def get_media(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    m = await in_thread(review.media, j)
+    if m is None:
+        return err(404, "no_output", "This job has no dubbed video yet.", "Wait until it is done (or partly done).")
+    return web.json_response(m)
+
+
+@routes.get(f"/{API}/jobs/{{id}}/names")
+async def get_names(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    return web.json_response(await in_thread(lambda: review.names(j, service.lines(j)["lines"])))
+
+
+@routes.patch(f"/{API}/jobs/{{id}}/names")
+async def patch_names(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    b = await body(request)
+
+    def work() -> dict:
+        rows = service.lines(j)["lines"]
+        review.set_names(j, rows, b.get("names"))
+        return review.names(j, rows)
+
+    return web.json_response(await in_thread(work))
+
+
+def _line_ids(raw) -> list[int]:
+    if isinstance(raw, str):
+        raw = [x for x in raw.split(",") if x.strip()]
+    try:
+        return [int(x) for x in raw or []]
+    except (TypeError, ValueError):
+        raise service.BadRequest("bad_request", "\"line_ids\" must be line numbers.", "Use the ids from /lines.") from None
+
+
+@routes.get(f"/{API}/jobs/{{id}}/redub")
+async def redub_estimate(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    ids = _line_ids(request.query.get("line_ids", ""))
+    return web.json_response(await in_thread(review.redub_estimate, j, ids, eng.store.history(j.id)))
+
+
 @routes.post(f"/{API}/jobs/{{id}}/redub")
 async def redub(request: web.Request) -> web.Response:
     """Re-run the job with the saved line fixes: prepare applies them, the GPU regenerates the lines
@@ -369,9 +414,14 @@ async def redub(request: web.Request) -> web.Response:
     eng: Engine = request.app[ENGINE]
     j = eng.store.get(request.match_info["id"])
     b = await body(request)
-    ids = b.get("line_ids") or []
+    ids = _line_ids(b.get("line_ids"))
     if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
         return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
+    try:  # job.eta counts with the re-dub's own estimate, not a whole new dub
+        est = await in_thread(review.redub_estimate, j, ids, eng.store.history(j.id))
+        eng._est[j.id] = (True, est["setup_s"] + est["gpu_s"], est["setup_s"])
+    except Exception:  # noqa: BLE001 - only the progress bar depends on it
+        log.exception("redub estimate %s", j.id)
     eng.store.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
                          progress={"redub_lines": ids}, output=None)
     eng.run_job(j.id)

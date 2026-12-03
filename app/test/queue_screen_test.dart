@@ -173,7 +173,7 @@ void main() {
     await pumpQueue(tester, api: api, desktop: FakeDesktop(picked: ['/v/Ippo.mkv']));
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
-    await tester.tap(find.byType(MacosCheckbox));
+    await tester.tap(find.byKey(const Key('only-clip')));
     await settle(tester);
     await tester.enterText(find.byKey(const Key('clip-start')), '13:30');
     await tester.enterText(find.byKey(const Key('clip-duration')), '80');
@@ -212,7 +212,8 @@ void main() {
     await pumpQueue(tester, api: api);
     await tester.tap(find.byKey(const Key('pause-j_1')));
     await settle(tester);
-    expect(text(tester, 'where-j_1'), 'Paused');
+    expect(find.text('Paused'), findsOneWidget); // once: the badge
+    expect(text(tester, 'where-j_1'), 'Resume continues on your Colab');
     await tester.tap(find.byKey(const Key('resume-j_1')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('cancel-j_1')));

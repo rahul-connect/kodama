@@ -2,6 +2,8 @@
 /// the app reads only the fields documented there and ignores the rest.
 library;
 
+export 'review_models.dart';
+
 /// `{"error": {"code", "message", "action"}}`: every engine error, in a response or an event.
 class ApiError implements Exception {
   const ApiError(this.code, this.message, this.action);

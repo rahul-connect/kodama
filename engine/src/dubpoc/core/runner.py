@@ -442,7 +442,9 @@ class Runner:
         d = Path(j.output_dir)
         d.mkdir(parents=True, exist_ok=True)
         dest = d / f"{Path(j.file).stem} [EN dub]{' (partial)' if '_partial' in mkv.name else ''}.mkv"
-        shutil.copy2(mkv, dest)
+        tmp = dest.with_name(f".{dest.name}.part")
+        shutil.copy2(mkv, tmp)
+        tmp.replace(dest)  # a new file, not rewritten in place: a player that has the old one open keeps working
         return str(dest)
 
     def do_evaluate(self, j: Job) -> None:
@@ -450,7 +452,9 @@ class Runner:
         if j.options.get("evaluate", True) and j.output:
             self.store.bus.progress(j.id, "evaluating")
             src = DATA_ROOT / "output" / f"{j.clip_id}_dubbed.mkv"
-            code, out = self.step(j, "evaluate", [str(src if src.exists() else j.output)], S.EVALUATING)
+            out_dir = DATA_ROOT / "work" / "clips" / (j.clip_id or "-") / "eval"  # per clip: the review reads it
+            code, out = self.step(j, "evaluate", [str(src if src.exists() else j.output), "--out", str(out_dir)],
+                                  S.EVALUATING)
             if code:  # the dub itself is fine: a failed evaluation is a warning, not a failed job
                 self.store.bus.warning(j.id, "evaluate_failed", self.step_error("evaluate", code, out, j).message)
         self.move(self.store.get(j.id), S.DONE, S.EVALUATING, owner_pid=None)

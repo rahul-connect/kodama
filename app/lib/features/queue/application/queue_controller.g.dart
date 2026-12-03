@@ -43,7 +43,7 @@ final class QueueProvider extends $NotifierProvider<Queue, QueueState> {
   }
 }
 
-String _$queueHash() => r'4ae2b4ca9fc21dc4e5a1e37adb1a2feda526d628';
+String _$queueHash() => r'b708a22d8c071a71999cb106fbe2198d478a4f5c';
 
 /// The library / queue: every job of the engine, kept live by the event stream.
 

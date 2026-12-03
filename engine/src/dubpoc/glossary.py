@@ -6,6 +6,8 @@
    Heard correctly -> "ok". Misheard -> rule-based romaji->English respellings (no
    hyphens/spaces) are tried until Whisper hears the name -> "respelled", else "unfixed".
 3. assemble merges the worker's findings back here; later clips/episodes reuse them.
+4. A spelling chosen in the app (status "user", PATCH /v1/jobs/{id}/names) is never re-voted or
+   overwritten by the checks; the automatic one is kept in "auto_tts" to go back to.
 The respelling only ever changes the TTS text, never subtitles or dub_text.
 """
 
@@ -181,6 +183,8 @@ def merge_updates(stem: str, updates: dict) -> list[str]:
     changes = []
     for name, u in updates.items():
         e = g["names"].setdefault(name, {"tts": name, "status": "unverified", "kind": "person"})
+        if e.get("status") == "user":  # the user's spelling wins over the GPU's checks
+            continue
         before = (e.get("status"), e.get("tts"))
         e.update({k: u[k] for k in ("tts", "status", "heard", "tried") if k in u})
         if u.get("new_tests"):  # respellings tested on Colab: [heard correctly, tried] per spelling
@@ -258,6 +262,9 @@ def choose_spellings(stem: str) -> list[str]:
     g = load(stem)
     out = []
     for name, e in sorted(g["names"].items()):
+        if e.get("status") == "user":  # chosen in the app (review → name pronunciation): never re-voted
+            out.append(f"{name:12} -> {e.get('tts') or name:14} (set by you)")
+            continue
         votes = spelling_votes(name, e)
         if not votes:
             continue

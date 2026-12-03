@@ -115,6 +115,9 @@ class Queue extends _$Queue {
     }
   }
 
+  /// A job the engine just returned elsewhere (e.g. a re-dub from the review screen).
+  void put(Job j) => _put(j, clearLive: true);
+
   void _put(Job j, {bool clearLive = false}) {
     final i = state.jobs.indexWhere((v) => v.job.id == j.id);
     final list = [...state.jobs];
