@@ -17,6 +17,8 @@ flutter test                                               # widget tests with a
 flutter analyze
 # real end to end (real engine + Colab GPU, ~0.2 units, ~15 min); the open panel is the only stub:
 flutter test integration_test/colab_e2e_test.dart -d macos
+# dev install (until the M7 installer): release build with the repo path baked in → ~/Applications
+tool/install_dev_app.sh
 ```
 
 Dev mode finds the engine by walking up from the app to the folder with `engine/pyproject.toml`
@@ -32,12 +34,14 @@ Dev mode finds the engine by walking up from the app to the folder with `engine/
 | `lib/app/` | `router.dart` (go_router: `/library`, `/settings` inside a ShellRoute), `shell.dart` (macos_ui window + sidebar + engine status). |
 | `lib/core/api/` | `models.dart` (Job, EngineEvent, ApiError, JobOptions: hand-written `fromJson`, only documented fields), `engine_api.dart` (`EngineApi` interface + Dio `HttpEngineApi`), `engine_events.dart` (`EngineEvents` + `WsEngineEvents`: token as first message, reconnects with `since`). |
 | `lib/core/engine/` | `engine_launch.dart` (where uv / the engine folder / `engine.json` are), `engine_supervisor.dart` (start or adopt, port+token, health check every 10 s via `GET /v1/keys`, restart after a crash (max 3 in 2 min, then a "Restart engine" status), stop: `POST /v1/shutdown` → SIGTERM → SIGKILL), `engine_providers.dart`. |
-| `lib/core/prefs/` | Non-secret settings in shared_preferences: output folder, GPU provider, engine paths, last engine pid. |
+| `lib/core/prefs/` | Non-secret settings in shared_preferences: output folder (default `~/Movies/AI Dub Studio`), GPU order (first = default, rest = `gpu_fallback`), quality, setup done, engine paths, last engine pid. |
 | `lib/core/platform/desktop.dart` | Finder (`open -R`, `open`) and file/folder pickers (file_selector). |
-| `lib/features/queue/` | Library/queue: `application/queue_controller.dart` (all jobs, live progress from events, actions), `presentation/` (drop zone, staged files → Dub, job tiles). |
-| `lib/features/settings/` | Keys in the Keychain (`data/keys_store.dart`), `application/key_handover.dart` (`PUT /v1/keys` on every engine start and after Save), the Settings screen (keys, GPU provider, engine paths). |
+| `lib/features/queue/` | Library/queue: `application/queue_controller.dart` (all jobs, live progress from events + a 5 s re-read while something runs, actions, remove / clear finished, thumbnails), `presentation/` (drop zone, staged files → Dub, "In progress" / "Finished" sections, job tiles: friendly title, path on hover, plain-language provider, percent + time left from `job.eta`). |
+| `lib/features/setup/` | First-run wizard (`/setup`, opened while `setup_done` is false; Settings → Run setup again): scan (`GET /v1/system`) → plan (Colab / Kaggle / Manual / this computer, with what each needs) → keys + Colab sign-in → check (`POST /v1/providers/{id}/test`). |
+| `lib/features/settings/` | Keys in the Keychain (`data/keys_store.dart`), `application/key_handover.dart` (`PUT /v1/keys` on every engine start and after Save), `presentation/provider_widgets.dart` (key row with Keychain/.env/Missing badge + Test, Colab sign-in panel; shared with the wizard), the Settings screen (accounts and keys, GPU order with fallbacks, output folder + quality, storage + cleanup, engine status, collapsed Advanced). |
 | `lib/features/shell/` | Engine banner (what happened + what to do + Restart) and the sidebar status line. |
-| `test/` | `fakes.dart` (FakeEngineApi, FakeEvents, FakeDesktop), `queue_screen_test.dart`. |
+| `test/` | `fakes.dart` (FakeEngineApi, FakeEvents, FakeDesktop, FakeKeysStore), `queue_screen_test.dart` (library states), `setup_and_settings_test.dart` (wizard, Settings). |
+| `tool/install_dev_app.sh` | Builds a release app with `--dart-define=AIDUB_ENGINE_DIR=<repo>` and copies it to `~/Applications`. |
 | `integration_test/` | `colab_e2e_test.dart`: the real app dubs the 1330 clip on Colab. |
 
 ## State management
@@ -59,6 +63,13 @@ Gemini / Groq / Kaggle keys live only in the macOS login Keychain (flutter_secur
 profile is needed). The app sends them to the engine with `PUT /v1/keys` after every engine
 start; the engine keeps them in memory. They are never in shared_preferences, a log, a command
 line or the process environment the app builds. The engine answers only where each key comes from.
+Dev builds are signed ad hoc, so after a rebuild macOS may ask once to let the new build read the
+Keychain items ("Always Allow").
+
+## UI wording
+
+Plain words in normal text ("Running on your Colab", "about 10 min left"); no CLI command names
+outside Settings → Advanced. Engine errors are shown as they come (message + "What to do").
 
 ## Entitlements (macOS)
 

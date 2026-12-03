@@ -1,0 +1,339 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
+import '../../../core/prefs/app_prefs.dart';
+import '../../settings/application/key_handover.dart';
+import '../../settings/presentation/provider_widgets.dart';
+import '../../shell/engine_banner.dart';
+
+/// `GET /v1/system`, read once per wizard run.
+final systemInfoProvider = FutureProvider.autoDispose<SystemInfo?>((ref) async {
+  final api = ref.watch(engineApiProvider);
+  return api?.system();
+});
+
+/// What each way of dubbing needs, in plain words (PRODUCT_SPEC §5.1).
+class Plan {
+  const Plan(this.id, this.title, this.summary, this.needs);
+
+  final String id;
+  final String title;
+  final String summary;
+  final List<String> needs;
+}
+
+const plans = [
+  Plan('local_nvidia', 'This computer', 'Voices are made on your own graphics card.',
+      ['An NVIDIA graphics card with 8 GB or more', 'Available in a later version']),
+  Plan('colab', 'Google Colab', 'Voices are made on a free or paid GPU in your Google account. Fully automatic.',
+      ['A Google account', 'Colab compute units (a short clip uses about 0.2; a 23-min episode about 1.5)', 'Signing in once (next step)']),
+  Plan('kaggle', 'Kaggle', 'Voices are made on Kaggle\'s free GPU (about 30 hours a week). Automatic.',
+      ['A Kaggle account with a verified phone number', 'A Kaggle API token (next step)']),
+  Plan('manual', 'Manual', 'You run a notebook yourself and bring back the results. Always works.',
+      ['A Google account (Colab in the browser)', 'A few clicks per video']),
+];
+
+/// First run (and Settings → Run setup again): scan → plan → keys and sign-in → check.
+class SetupWizard extends ConsumerStatefulWidget {
+  const SetupWizard({super.key});
+
+  @override
+  ConsumerState<SetupWizard> createState() => _SetupWizardState();
+}
+
+class _SetupWizardState extends ConsumerState<SetupWizard> {
+  int _step = 0;
+  final _keys = {'gemini': TextEditingController(), 'groq': TextEditingController(), 'kaggle': TextEditingController()};
+  bool _checking = false;
+
+  static const titles = ['Your Mac', 'How to dub', 'Keys and sign-in', 'Check'];
+
+  @override
+  void dispose() {
+    for (final c in _keys.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String get _gpu => ref.read(prefsProvider).gpu;
+
+  Future<void> _next() async {
+    if (_step == 2) await saveKeys(ref, _keys);
+    setState(() => _step = (_step + 1).clamp(0, titles.length - 1));
+    if (_step == 3) await _check();
+  }
+
+  Future<void> _check() async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    setState(() => _checking = true);
+    final ids = {'gemini', _gpu, if (ref.read(keyHandoverProvider).value?['groq'] != null) 'groq'};
+    for (final id in ids) {
+      try {
+        ref.read(testResultsProvider.notifier).put(await api.testProvider(id));
+      } on ApiError catch (e) {
+        ref.read(testResultsProvider.notifier).put(ProviderTest(id: id, ok: false, message: e.message, action: e.action));
+      }
+    }
+    if (mounted) setState(() => _checking = false);
+  }
+
+  Future<void> _finish() async {
+    await ref.read(prefsProvider.notifier).setSetupDone(true);
+    if (mounted) context.go('/library');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return Container(
+      color: MacosTheme.of(context).canvasColor,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 48, 32, 24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text('Set up AI Dub Studio', style: t.largeTitle, overflow: TextOverflow.ellipsis)),
+                PushButton(
+                  key: const Key('skip-setup'),
+                  controlSize: ControlSize.regular,
+                  secondary: true,
+                  onPressed: _finish,
+                  child: const Text('Skip for now'),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              Wrap(spacing: 18, runSpacing: 4, children: [
+                for (final (i, s) in titles.indexed)
+                  Text('${i + 1}. $s',
+                      key: Key('step-$i'),
+                      style: t.body.copyWith(
+                          fontWeight: i == _step ? FontWeight.w700 : FontWeight.w400,
+                          color: i == _step ? null : CupertinoColors.systemGrey)),
+              ]),
+              const SizedBox(height: 16),
+              const EngineBanner(),
+              Expanded(child: SingleChildScrollView(child: _body(t))),
+              const SizedBox(height: 12),
+              Row(children: [
+                if (_step > 0)
+                  PushButton(
+                    key: const Key('back'),
+                    controlSize: ControlSize.large,
+                    secondary: true,
+                    onPressed: () => setState(() => _step--),
+                    child: const Text('Back'),
+                  ),
+                const Spacer(),
+                if (_step < titles.length - 1)
+                  PushButton(
+                    key: const Key('next'),
+                    controlSize: ControlSize.large,
+                    onPressed: ref.watch(engineApiProvider) == null ? null : _next,
+                    child: const Text('Continue'),
+                  )
+                else
+                  PushButton(
+                    key: const Key('finish'),
+                    controlSize: ControlSize.large,
+                    onPressed: _checking ? null : _finish,
+                    child: const Text('Start dubbing'),
+                  ),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body(MacosTypography t) => switch (_step) {
+        0 => _scan(t),
+        1 => _plan(t),
+        2 => _keysStep(t),
+        _ => _checkStep(t),
+      };
+
+  Widget _scan(MacosTypography t) {
+    final sys = ref.watch(systemInfoProvider);
+    if (sys.isLoading || sys.value == null && !sys.hasError) {
+      return const Row(children: [ProgressCircle(radius: 8), SizedBox(width: 10), Text('Looking at this Mac…')]);
+    }
+    if (sys.hasError) return Text('Could not read the system: ${sys.error}', style: t.body);
+    final s = sys.value!;
+    final rows = <(String, String, bool)>[
+      ('Mac', '${s.chip}, ${s.ramGb ?? '?'} GB memory, ${s.os}', true),
+      ('Free disk space', '${s.diskFreeGb ?? '?'} GB${(s.diskFreeGb ?? 99) < 10 ? ' (a full episode needs about 5 GB)' : ''}',
+          (s.diskFreeGb ?? 99) >= 10),
+      (
+        'Graphics',
+        s.gpuKind == 'nvidia'
+            ? '${s.gpuName} (NVIDIA)'
+            : '${s.gpuName ?? 'No NVIDIA card'}: voices will be made on a cloud GPU (your own account)',
+        true
+      ),
+      ('Video tools', s.ffmpeg != null ? 'ffmpeg ${s.ffmpeg} found' : 'ffmpeg is missing (needed to read and write videos)',
+          s.ffmpeg != null),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('This is what the app found. Nothing is downloaded without asking.', style: t.body),
+      const SizedBox(height: 12),
+      for (final (k, v, ok) in rows)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            MacosIcon(ok ? CupertinoIcons.check_mark_circled_solid : CupertinoIcons.exclamationmark_triangle_fill,
+                color: ok ? CupertinoColors.systemGreen : CupertinoColors.systemOrange, size: 16),
+            const SizedBox(width: 8),
+            SizedBox(width: 130, child: Text(k, style: t.body.copyWith(fontWeight: FontWeight.w600))),
+            Expanded(child: Text(v, key: Key('scan-$k'), style: t.body)),
+          ]),
+        ),
+    ]);
+  }
+
+  Widget _plan(MacosTypography t) {
+    final sys = ref.watch(systemInfoProvider).value;
+    final chosen = ref.watch(prefsProvider).gpu;
+    ProviderStatus? st(String id) => sys?.gpuProviders.where((p) => p.id == id).firstOrNull;
+    final nvidia = sys?.gpuKind == 'nvidia';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Where should the voices be made? You can change this later in Settings; '
+          'the others are used as fallbacks when the first one cannot run.', style: t.body),
+      const SizedBox(height: 12),
+      for (final p in plans)
+        _PlanCard(
+          plan: p,
+          selected: p.id == chosen,
+          enabled: p.id != 'local_nvidia' || (nvidia && st(p.id)?.status == 'ready'),
+          recommended: p.id == 'colab' && !nvidia,
+          note: p.id == 'local_nvidia' ? null : st(p.id)?.quota,
+          onTap: () => ref.read(prefsProvider.notifier).setGpu(p.id),
+        ),
+    ]);
+  }
+
+  Widget _keysStep(MacosTypography t) {
+    final gpu = ref.watch(prefsProvider).gpu;
+    final order = ref.watch(prefsProvider).gpuOrder;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Keys are stored only in your Mac\'s Keychain.', style: t.body),
+      const SizedBox(height: 14),
+      Text('Script writing (needed)', style: t.headline),
+      const SizedBox(height: 6),
+      Text('A free Gemini key from aistudio.google.com writes the English script. '
+          'A free Groq key from console.groq.com is the backup when Gemini is busy.', style: t.caption1),
+      const SizedBox(height: 8),
+      KeyRow(name: 'gemini', controller: _keys['gemini']!),
+      KeyRow(name: 'groq', controller: _keys['groq']!, optional: true),
+      if (gpu == 'colab' || gpu == 'kaggle' || order.contains('kaggle')) ...[
+        const SizedBox(height: 10),
+        Text('GPU account', style: t.headline),
+        const SizedBox(height: 8),
+        if (gpu == 'colab') const ColabSignInPanel(),
+        if (gpu == 'kaggle' || order.take(2).contains('kaggle')) ...[
+          const SizedBox(height: 8),
+          Text('Kaggle token: kaggle.com → Settings → API → Generate New Token.', style: t.caption1),
+          const SizedBox(height: 6),
+          KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: gpu != 'kaggle'),
+        ],
+      ],
+    ]);
+  }
+
+  Widget _checkStep(MacosTypography t) {
+    final results = ref.watch(testResultsProvider);
+    final ids = ['gemini', ref.watch(prefsProvider).gpu, if (results.containsKey('groq')) 'groq'];
+    final names = {'gemini': 'Gemini (script)', 'groq': 'Groq (backup)'};
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_checking ? 'Checking…' : 'Final check', style: t.headline),
+      const SizedBox(height: 10),
+      for (final id in ids)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 150, child: Text(names[id] ?? providerName(id), style: t.body.copyWith(fontWeight: FontWeight.w600))),
+            Expanded(
+              child: results[id] == null
+                  ? (_checking ? const Align(alignment: Alignment.centerLeft, child: ProgressCircle(radius: 7)) : const SizedBox())
+                  : TestResultLine(id),
+            ),
+          ]),
+        ),
+      const SizedBox(height: 8),
+      if (!_checking && ids.any((id) => results[id]?.ok == false))
+        Text('You can fix this now (Back) or later in Settings. Jobs show the same advice when they need it.',
+            style: t.caption1),
+      PushButton(
+        key: const Key('check-again'),
+        controlSize: ControlSize.regular,
+        secondary: true,
+        onPressed: _checking ? null : _check,
+        child: const Text('Check again'),
+      ),
+    ]);
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.plan,
+    required this.selected,
+    required this.enabled,
+    required this.recommended,
+    required this.onTap,
+    this.note,
+  });
+
+  final Plan plan;
+  final bool selected, enabled, recommended;
+  final String? note;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final accent = CupertinoColors.activeBlue;
+    return GestureDetector(
+      key: Key('plan-${plan.id}'),
+      onTap: enabled ? onTap : null,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.45,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: selected ? accent : CupertinoColors.systemGrey4, width: selected ? 2 : 1),
+            color: selected ? accent.withValues(alpha: 0.06) : null,
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            MacosIcon(selected ? CupertinoIcons.largecircle_fill_circle : CupertinoIcons.circle,
+                color: selected ? accent : CupertinoColors.systemGrey, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Text(plan.title, style: t.headline),
+                  if (recommended) ...[const SizedBox(width: 8), const Badge('Recommended', CupertinoColors.activeBlue)],
+                ]),
+                const SizedBox(height: 2),
+                Text(plan.summary, style: t.body),
+                const SizedBox(height: 4),
+                Text('Needs: ${plan.needs.join(' · ')}', style: t.caption1),
+                if (note != null) Text(note!, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}

@@ -91,7 +91,7 @@ final class PrefsProvider extends $NotifierProvider<Prefs, AppPrefs> {
   }
 }
 
-String _$prefsHash() => r'9d7b9d4747346513464448ee7059e4e7d40ea90f';
+String _$prefsHash() => r'70cf93b017ad7bf95403c49863ac71419188b317';
 
 abstract class _$Prefs extends $Notifier<AppPrefs> {
   AppPrefs build();

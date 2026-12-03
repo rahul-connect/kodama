@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 
 import 'models.dart';
@@ -38,6 +40,18 @@ abstract class EngineApi {
   Future<KeySources> putKeys(Map<String, String?> keys);
   Future<KeySources> getKeys();
   Future<void> shutdown();
+
+  Future<void> deleteJob(String id);
+
+  /// A JPEG frame of the job's video, or null.
+  Future<Uint8List?> thumbnail(String id);
+  Future<SystemInfo> system();
+  Future<ProviderTest> testProvider(String id);
+
+  /// No [code]: start (or check) the Colab sign-in. With [code]: finish it.
+  Future<SignInState> colabSignIn({String? code});
+  Future<List<StorageItem>> storage();
+  Future<int> cleanup(List<String> items);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -103,4 +117,38 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<void> shutdown() => _call(() => _dio.post('/shutdown'), (_) {});
+
+  @override
+  Future<void> deleteJob(String id) => _call(() => _dio.delete('/jobs/$id'), (_) {});
+
+  @override
+  Future<Uint8List?> thumbnail(String id) async {
+    try {
+      final r = await _dio.get<List<int>>('/jobs/$id/thumbnail', options: Options(responseType: ResponseType.bytes));
+      return r.data == null ? null : Uint8List.fromList(r.data!);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<SystemInfo> system() => _call(() => _dio.get('/system'), (d) => SystemInfo.fromJson(_map(d)));
+
+  @override
+  Future<ProviderTest> testProvider(String id) =>
+      _call(() => _dio.post('/providers/$id/test'), (d) => ProviderTest.fromJson(_map(d)));
+
+  @override
+  Future<SignInState> colabSignIn({String? code}) => _call(
+      () => _dio.post('/providers/colab/signin',
+          data: {'code': ?code}, options: Options(receiveTimeout: const Duration(minutes: 3))),
+      (d) => SignInState.fromJson(_map(d)));
+
+  @override
+  Future<List<StorageItem>> storage() => _call(() => _dio.get('/storage'),
+      (d) => [for (final i in (_map(d)['items'] as List)) StorageItem.fromJson((i as Map).cast<String, dynamic>())]);
+
+  @override
+  Future<int> cleanup(List<String> items) => _call(() => _dio.post('/storage/cleanup', data: {'items': items}),
+      (d) => (_map(d)['freed_bytes'] as num).toInt());
 }

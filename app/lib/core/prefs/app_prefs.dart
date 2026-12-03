@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,35 +9,55 @@ part 'app_prefs.g.dart';
 @Riverpod(keepAlive: true)
 SharedPreferences sharedPrefs(Ref ref) => throw UnimplementedError('override sharedPrefsProvider');
 
+const allGpuProviders = ['colab', 'kaggle', 'manual'];
+
+String defaultOutputDir() => '${Platform.environment['HOME'] ?? ''}/Movies/AI Dub Studio';
+
 /// Non-secret settings, remembered between runs. Keys are never here (see KeysStore).
 class AppPrefs {
-  const AppPrefs({this.outputDir, this.gpu = 'colab', this.engineDir, this.uvPath});
+  const AppPrefs({
+    required this.outputDir,
+    this.gpuOrder = const ['colab', 'kaggle', 'manual'],
+    this.quality = 'fast',
+    this.setupDone = false,
+    this.engineDir,
+    this.uvPath,
+  });
 
-  final String? outputDir;
+  final String outputDir;
 
-  /// Default GPU provider for new jobs: `colab | kaggle | manual`.
-  final String gpu;
+  /// GPU providers to use, in order: the first is the default, the rest are fallbacks.
+  final List<String> gpuOrder;
+
+  /// `fast | high`.
+  final String quality;
+  final bool setupDone;
   final String? engineDir;
   final String? uvPath;
 
-  AppPrefs copyWith({String? outputDir, String? gpu, String? engineDir, String? uvPath}) => AppPrefs(
-        outputDir: outputDir ?? this.outputDir,
-        gpu: gpu ?? this.gpu,
-        engineDir: engineDir ?? this.engineDir,
-        uvPath: uvPath ?? this.uvPath,
-      );
+  String get gpu => gpuOrder.isEmpty ? 'manual' : gpuOrder.first;
+  List<String> get fallback => gpuOrder.length > 1 ? gpuOrder.sublist(1) : const [];
 }
 
 @Riverpod(keepAlive: true)
 class Prefs extends _$Prefs {
-  static const _out = 'output_dir', _gpu = 'gpu_provider', _dir = 'engine_dir', _uv = 'uv_path';
+  static const _out = 'output_dir', _order = 'gpu_order', _q = 'quality', _done = 'setup_done';
+  static const _dir = 'engine_dir', _uv = 'uv_path';
 
   @override
   AppPrefs build() {
     final sp = ref.watch(sharedPrefsProvider);
+    final order = sp.getStringList(_order)?.where(allGpuProviders.contains).toList();
+    final legacy = sp.getString('gpu_provider'); // M4a stored only the default
     return AppPrefs(
-      outputDir: sp.getString(_out),
-      gpu: sp.getString(_gpu) ?? 'colab',
+      outputDir: sp.getString(_out) ?? defaultOutputDir(),
+      gpuOrder: order != null && order.isNotEmpty
+          ? order
+          : legacy != null
+              ? [legacy, ...allGpuProviders.where((p) => p != legacy)]
+              : const ['colab', 'kaggle', 'manual'],
+      quality: sp.getString(_q) ?? 'fast',
+      setupDone: sp.getBool(_done) ?? false,
       engineDir: sp.getString(_dir),
       uvPath: sp.getString(_uv),
     );
@@ -45,18 +67,31 @@ class Prefs extends _$Prefs {
 
   Future<void> setOutputDir(String dir) async {
     await _sp.setString(_out, dir);
-    state = state.copyWith(outputDir: dir);
+    ref.invalidateSelf();
   }
 
-  Future<void> setGpu(String gpu) async {
-    await _sp.setString(_gpu, gpu);
-    state = state.copyWith(gpu: gpu);
+  /// Make [gpu] the default; the others keep their order behind it.
+  Future<void> setGpu(String gpu) => setGpuOrder([gpu, ...state.gpuOrder.where((p) => p != gpu)]);
+
+  Future<void> setGpuOrder(List<String> order) async {
+    await _sp.setStringList(_order, order);
+    ref.invalidateSelf();
+  }
+
+  Future<void> setQuality(String q) async {
+    await _sp.setString(_q, q);
+    ref.invalidateSelf();
+  }
+
+  Future<void> setSetupDone(bool done) async {
+    await _sp.setBool(_done, done);
+    ref.invalidateSelf();
   }
 
   Future<void> setEngine({required String engineDir, required String uvPath}) async {
     await _sp.setString(_dir, engineDir.trim());
     await _sp.setString(_uv, uvPath.trim());
-    state = AppPrefs(outputDir: state.outputDir, gpu: state.gpu, engineDir: engineDir.trim(), uvPath: uvPath.trim());
+    ref.invalidateSelf();
   }
 
   int? get lastEnginePid => _sp.getInt('engine_pid');

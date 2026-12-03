@@ -39,17 +39,23 @@ def duration(file: str) -> float | None:
 def create_job(store: Store, file: str, *, start: str | None = None, duration_s: float | None = None,
                keep_original: list[str] | None = None, sub_track: int | None = None, subs: str | None = None,
                gpu: str = "manual", gpu_type: str = preflight.DEFAULT_GPU, output_dir: str | None = None,
-               evaluate: bool = True, tts_quality: str = "fast") -> Job:
+               evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None) -> Job:
     p = Path(file).expanduser().resolve()
     if not p.exists():
         raise BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
     if gpu not in gpus.PROVIDERS:
         raise BadRequest("unknown_provider", f"There is no GPU provider called {gpu!r}.",
                          f"Choose one of: {', '.join(gpus.PROVIDERS)}.")
+    fb = gpu_fallback or []
+    if not isinstance(fb, list) or any(f not in gpus.PROVIDERS for f in fb):
+        raise BadRequest("unknown_provider", f"gpu_fallback must list GPU providers, not {fb!r}.",
+                         f"Choose from: {', '.join(gpus.PROVIDERS)}.")
     if tts_quality not in ("fast", "high"):
         raise BadRequest("bad_option", f"quality must be fast or high, not {tts_quality!r}.", "Use \"fast\" or \"high\".")
     opts: dict = {"full": not start, "keep_original": keep_original or [], "gpu_type": gpu_type, "evaluate": evaluate,
                   "tts_quality": tts_quality}
+    if fb:
+        opts["gpu_fallback"] = [f for f in fb if f != gpu]
     if start:
         if not duration_s:
             raise BadRequest("bad_option", "start needs duration.", "Give both start (e.g. \"13:30\") and duration in seconds.")

@@ -81,6 +81,12 @@ class Job {
     this.chunks,
     this.stage,
     this.createdAt,
+    this.start,
+    this.duration,
+    this.full = true,
+    this.percent,
+    this.etaS,
+    this.fetchedAt,
   });
 
   final String id;
@@ -97,11 +103,29 @@ class Job {
   final String? stage;
   final String? createdAt;
 
+  /// The clip, when the job is not the whole video (`options.start` / `options.duration`).
+  final String? start;
+  final double? duration;
+  final bool full;
+
+  /// `eta`: overall percent (0–100) and seconds left (null: unknown), as of [fetchedAt].
+  final int? percent;
+  final double? etaS;
+  final DateTime? fetchedAt;
+
   factory Job.fromJson(Map<String, dynamic> j) {
     final progress = (j['progress'] as Map?)?.cast<String, dynamic>() ?? const {};
     final remote = (progress['remote'] as Map?)?.cast<String, dynamic>() ?? const {};
     final err = j['error'];
+    final o = (j['options'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final eta = (j['eta'] as Map?)?.cast<String, dynamic>() ?? const {};
     return Job(
+      start: o['start']?.toString(),
+      duration: (o['duration'] as num?)?.toDouble(),
+      full: o['full'] as bool? ?? (o['start'] == null),
+      percent: (eta['percent'] as num?)?.toInt(),
+      etaS: (eta['eta_s'] as num?)?.toDouble(),
+      fetchedAt: DateTime.now(),
       id: j['id'] as String,
       state: JobState.parse(j['state'] as String?),
       file: j['file'] as String? ?? '',
@@ -118,10 +142,27 @@ class Job {
     );
   }
 
-  String get name {
-    final base = file.split('/').last;
-    return clipId != null && clipId!.isNotEmpty && clipId != base.split('.').first ? '$base  ·  $clipId' : base;
+  /// "Hajime no Ippo sample · 13:30–14:50": the file name in words, plus the clip.
+  String get title {
+    var base = file.split('/').last;
+    final dot = base.lastIndexOf('.');
+    if (dot > 0) base = base.substring(0, dot);
+    base = base.replaceAll(RegExp(r'[_.]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (base.isEmpty) base = id;
+    if (full || start == null) return base;
+    final s0 = parseClock(start!);
+    if (s0 == null) return '$base · from $start';
+    return duration == null ? '$base · from ${clock(s0)}' : '$base · ${clock(s0)}–${clock(s0 + duration!)}';
   }
+
+  /// Seconds left now: the engine's estimate minus the time since it was read.
+  double? get etaNow {
+    if (etaS == null) return null;
+    final gone = fetchedAt == null ? 0 : DateTime.now().difference(fetchedAt!).inMilliseconds / 1000;
+    return (etaS! - gone).clamp(0, double.infinity).toDouble();
+  }
+
+  bool get isFinished => state == JobState.done || state == JobState.partial || state == JobState.failed;
 }
 
 /// One object from `WS /v1/events` (or `GET /v1/jobs/{id}/events`).
@@ -178,7 +219,7 @@ class EngineEvent {
 
 /// Options for `POST /v1/jobs` (all optional).
 class JobOptions {
-  const JobOptions({this.gpu, this.start, this.duration});
+  const JobOptions({this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const []});
 
   /// `manual | colab | kaggle`.
   final String? gpu;
@@ -187,8 +228,16 @@ class JobOptions {
   final String? start;
   final double? duration;
 
+  /// `fast | high`.
+  final String? quality;
+
+  /// Other GPU providers to try, in order, when [gpu] cannot run the job at all.
+  final List<String> gpuFallback;
+
   Map<String, dynamic> toJson() => {
         if (gpu != null) 'gpu': gpu,
+        if (quality != null) 'quality': quality,
+        if (gpuFallback.isNotEmpty) 'gpu_fallback': gpuFallback,
         if (start != null && start!.isNotEmpty) 'start': start,
         if (duration != null) 'duration': duration,
       };
@@ -196,3 +245,151 @@ class JobOptions {
 
 /// Where each key comes from in the engine: `app`, `env` or null (missing). Never the values.
 typedef KeySources = Map<String, String?>;
+
+/// "13:30" / "1:02:03" / "75" -> seconds.
+double? parseClock(String t) {
+  double secs = 0;
+  for (final p in t.trim().split(':')) {
+    final v = double.tryParse(p);
+    if (v == null) return null;
+    secs = secs * 60 + v;
+  }
+  return secs;
+}
+
+/// Seconds -> "13:30" or "1:02:03".
+String clock(double s) {
+  final t = s.round();
+  final h = t ~/ 3600, m = (t % 3600) ~/ 60, sec = t % 60;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
+}
+
+/// Plain words for a GPU provider id.
+String providerName(String? id) => switch (id) {
+      'colab' => 'Colab',
+      'kaggle' => 'Kaggle',
+      'manual' => 'Manual',
+      'local_nvidia' => 'this computer\'s GPU',
+      _ => id ?? 'GPU',
+    };
+
+/// `GET /v1/system`.
+class SystemInfo {
+  const SystemInfo({
+    required this.os,
+    required this.chip,
+    this.ramGb,
+    this.diskFreeGb,
+    required this.gpuKind,
+    this.gpuName,
+    this.ffmpeg,
+    this.gpuProviders = const [],
+    this.llm = const [],
+  });
+
+  final String os;
+  final String chip;
+  final int? ramGb;
+  final int? diskFreeGb;
+  final String gpuKind; // nvidia | apple | none
+  final String? gpuName;
+  final String? ffmpeg;
+  final List<ProviderStatus> gpuProviders;
+  final List<Map<String, dynamic>> llm;
+
+  factory SystemInfo.fromJson(Map<String, dynamic> j) {
+    final gpu = (j['gpu'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final comp = (j['components'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final prov = (j['providers'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return SystemInfo(
+      os: j['os'] as String? ?? '',
+      chip: j['chip'] as String? ?? '',
+      ramGb: (j['ram_gb'] as num?)?.toInt(),
+      diskFreeGb: (j['disk_free_gb'] as num?)?.toInt(),
+      gpuKind: gpu['kind'] as String? ?? 'none',
+      gpuName: gpu['name'] as String?,
+      ffmpeg: comp['ffmpeg'] as String?,
+      gpuProviders: [
+        for (final p in (prov['gpu'] as List? ?? const [])) ProviderStatus.fromJson((p as Map).cast<String, dynamic>()),
+      ],
+      llm: [for (final p in (prov['llm'] as List? ?? const [])) (p as Map).cast<String, dynamic>()],
+    );
+  }
+}
+
+class ProviderStatus {
+  const ProviderStatus({required this.id, required this.status, this.message, this.quota});
+
+  final String id;
+  final String status; // ready | unavailable | not_implemented
+  final String? message;
+  final String? quota;
+
+  factory ProviderStatus.fromJson(Map<String, dynamic> j) => ProviderStatus(
+        id: j['id'] as String,
+        status: j['status'] as String? ?? 'unavailable',
+        message: j['message'] as String?,
+        quota: j['quota'] as String?,
+      );
+}
+
+/// `POST /v1/providers/{id}/test`.
+class ProviderTest {
+  const ProviderTest({required this.id, required this.ok, required this.message, this.action, this.code, this.source});
+
+  final String id;
+  final bool ok;
+  final String message;
+  final String? action;
+  final String? code;
+  final String? source;
+
+  factory ProviderTest.fromJson(Map<String, dynamic> j) => ProviderTest(
+        id: j['id'] as String? ?? '',
+        ok: j['ok'] as bool? ?? false,
+        message: j['message'] as String? ?? '',
+        action: j['action'] as String?,
+        code: j['code'] as String?,
+        source: j['source'] as String?,
+      );
+}
+
+/// `POST /v1/providers/colab/signin`.
+class SignInState {
+  const SignInState(this.state, {this.url, this.message, this.action});
+
+  final String state; // signed_in | needs_code | failed | idle
+  final String? url;
+  final String? message;
+  final String? action;
+
+  factory SignInState.fromJson(Map<String, dynamic> j) => SignInState(j['state'] as String? ?? 'failed',
+      url: j['url'] as String?, message: j['message'] as String?, action: j['action'] as String?);
+}
+
+/// `GET /v1/storage`.
+class StorageItem {
+  const StorageItem({required this.id, required this.label, required this.note, required this.bytes, required this.canClean});
+
+  final String id;
+  final String label;
+  final String note;
+  final int bytes;
+  final bool canClean;
+
+  factory StorageItem.fromJson(Map<String, dynamic> j) => StorageItem(
+        id: j['id'] as String,
+        label: j['label'] as String? ?? '',
+        note: j['note'] as String? ?? '',
+        bytes: (j['bytes'] as num?)?.toInt() ?? 0,
+        canClean: j['can_clean'] as bool? ?? false,
+      );
+}
+
+String bytesText(int b) {
+  if (b < 1000) return '$b B';
+  if (b < 1e6) return '${(b / 1e3).toStringAsFixed(0)} KB';
+  if (b < 1e9) return '${(b / 1e6).toStringAsFixed(0)} MB';
+  return '${(b / 1e9).toStringAsFixed(1)} GB';
+}

@@ -41,6 +41,9 @@ class EngineLaunch {
     }
     final env = Platform.environment['AIDUB_ENGINE_DIR'];
     if (env != null && isEngineDir(env)) return env;
+    // Baked in by tool/install_dev_app.sh (--dart-define): an app in ~/Applications can't walk up to the repo.
+    const built = String.fromEnvironment('AIDUB_ENGINE_DIR');
+    if (built.isNotEmpty && isEngineDir(built)) return built;
     for (final start in [p.dirname(Platform.resolvedExecutable), Directory.current.path]) {
       var d = start;
       for (var i = 0; i < 12; i++) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -55,6 +56,7 @@ class QueueState {
 @Riverpod(keepAlive: true)
 class Queue extends _$Queue {
   StreamSubscription<EngineEvent>? _sub;
+  Timer? _tick;
 
   EngineApi? get _api => ref.read(engineApiProvider);
 
@@ -64,7 +66,15 @@ class Queue extends _$Queue {
     final events = ref.watch(engineEventsProvider);
     _sub?.cancel();
     _sub = events?.stream.listen(_onEvent);
-    ref.onDispose(() => _sub?.cancel());
+    _tick?.cancel();
+    // While something runs, re-read the list every few seconds: percent and time left move between events.
+    _tick = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_previous?.jobs.any((v) => v.job.running) ?? false) refresh();
+    });
+    ref.onDispose(() {
+      _sub?.cancel();
+      _tick?.cancel();
+    });
     if (api == null) return QueueState(jobs: _previous?.jobs ?? const [], connected: false);
     Future.microtask(refresh);
     return QueueState(jobs: _previous?.jobs ?? const [], connected: true);
@@ -179,4 +189,30 @@ class Queue extends _$Queue {
   }
 
   void dismissError() => state = state.copyWith(clearError: true);
+
+  /// Remove a job from the list (its dubbed video stays).
+  Future<void> remove(String id) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      await api.deleteJob(id);
+      state = state.copyWith(jobs: state.jobs.where((v) => v.job.id != id).toList(), clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
+
+  /// Remove every finished job (done, partly dubbed, failed) from the list.
+  Future<void> clearFinished() async {
+    for (final v in state.jobs.where((v) => v.job.isFinished && !v.job.running).toList()) {
+      await remove(v.job.id);
+    }
+  }
+}
+
+/// The job's video frame (engine-made JPEG), cached for the session.
+@Riverpod(keepAlive: true)
+Future<Uint8List?> thumbnail(Ref ref, String jobId) async {
+  final api = ref.watch(engineApiProvider);
+  return api?.thumbnail(jobId);
 }

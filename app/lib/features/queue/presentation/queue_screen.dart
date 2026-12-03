@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +14,7 @@ import '../application/queue_controller.dart';
 import 'job_tile.dart';
 
 const videoExtensions = {'.mkv', '.mp4', '.mov', '.webm', '.avi', '.m4v', '.ts', '.m2ts', '.wmv', '.flv'};
-const gpuChoices = {'colab': 'Colab', 'kaggle': 'Kaggle', 'manual': 'Manual'};
+const gpuChoices = {'colab': 'Colab', 'kaggle': 'Kaggle', 'manual': 'Manual (notebook)'};
 
 class QueueScreen extends StatelessWidget {
   const QueueScreen({super.key});
@@ -41,6 +43,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
   bool _dragging = false;
   bool _clip = false;
   bool _busy = false;
+  bool _showActive = true;
+  bool _showFinished = true;
   String? _note;
 
   @override
@@ -83,7 +87,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final ok = await ref.read(queueProvider.notifier).addFiles(
           List.of(_staged),
           outputDir: prefs.outputDir,
-          options: JobOptions(gpu: prefs.gpu, start: _clip ? _start.text.trim() : null, duration: duration),
+          options: JobOptions(
+            gpu: prefs.gpu,
+            gpuFallback: prefs.fallback,
+            quality: prefs.quality,
+            start: _clip ? _start.text.trim() : null,
+            duration: duration,
+          ),
         );
     if (!mounted) return;
     setState(() {
@@ -97,6 +107,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final q = ref.watch(queueProvider);
     final prefs = ref.watch(prefsProvider);
     final t = MacosTheme.of(context).typography;
+    final active = q.jobs.where((v) => !v.job.isFinished).toList();
+    final finished = q.jobs.where((v) => v.job.isFinished).toList();
 
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragging = true),
@@ -115,31 +127,100 @@ class _QueueViewState extends ConsumerState<QueueView> {
           if (_staged.isNotEmpty) _stagedPanel(t, prefs, q.connected),
           const SizedBox(height: 12),
           Row(children: [
-            Text('Output folder: ', style: t.body),
+            Text('Dubbed videos go to ', style: t.body),
             Expanded(
-              child: Text(prefs.outputDir ?? 'next to the engine (output/)',
-                  key: const Key('output-dir'), style: t.body, overflow: TextOverflow.ellipsis),
+              child: MacosTooltip(
+                message: prefs.outputDir,
+                child: Text(_short(prefs.outputDir), key: const Key('output-dir'), style: t.body.copyWith(fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis),
+              ),
             ),
             PushButton(
               key: const Key('choose-output'),
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: _pickOutput,
-              child: const Text('Choose…'),
+              child: const Text('Change…'),
             ),
           ]),
           if (q.lastError != null) _requestError(t, q.lastError!),
           const SizedBox(height: 16),
-          Text('Jobs', style: t.title3),
-          const SizedBox(height: 8),
-          if (q.jobs.isEmpty)
-            Text(q.connected ? 'No jobs yet.' : 'Waiting for the engine…', style: t.body)
-          else
-            for (final v in q.jobs) JobTile(v, key: ValueKey(v.job.id)),
+          if (q.jobs.isEmpty && _staged.isEmpty)
+            _emptyState(t, q.connected)
+          else ...[
+            _section(t, 'In progress', active.length, _showActive, () => setState(() => _showActive = !_showActive),
+                key: const Key('section-active')),
+            if (_showActive)
+              if (active.isEmpty)
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('Nothing is running.', style: t.caption1))
+              else
+                for (final v in active) JobTile(v, key: ValueKey(v.job.id)),
+            const SizedBox(height: 8),
+            _section(t, 'Finished', finished.length, _showFinished, () => setState(() => _showFinished = !_showFinished),
+                key: const Key('section-finished'),
+                trailing: finished.isEmpty
+                    ? null
+                    : PushButton(
+                        key: const Key('clear-finished'),
+                        controlSize: ControlSize.small,
+                        secondary: true,
+                        onPressed: () => ref.read(queueProvider.notifier).clearFinished(),
+                        child: const Text('Clear finished'),
+                      )),
+            if (_showFinished) for (final v in finished) JobTile(v, key: ValueKey(v.job.id)),
+          ],
         ],
       ),
     );
   }
+
+  static String _short(String path) {
+    final home = Platform.environment['HOME'];
+    return home != null && path.startsWith(home) ? '~${path.substring(home.length)}' : path;
+  }
+
+  Widget _section(MacosTypography t, String title, int count, bool open, VoidCallback toggle,
+          {Key? key, Widget? trailing}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          GestureDetector(
+            key: key,
+            behavior: HitTestBehavior.opaque,
+            onTap: toggle,
+            child: Row(children: [
+              MacosIcon(open ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right, size: 12),
+              const SizedBox(width: 6),
+              Text('$title ($count)', style: t.title3),
+            ]),
+          ),
+          const Spacer(),
+          ?trailing,
+        ]),
+      );
+
+  /// First run: what the app does, in three steps.
+  Widget _emptyState(MacosTypography t, bool connected) => Container(
+        key: const Key('empty-state'),
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Dub your first video', style: t.title2),
+          const SizedBox(height: 10),
+          for (final (i, line) in [
+            'Drop a video above (MKV, MP4, MOV…), or choose one.',
+            'Press Dub. Each character keeps their voice and emotion, in English.',
+            'Find the dubbed video in your output folder. You can close the window meanwhile: work on the GPU goes on.',
+          ].indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text('${i + 1}.  $line', style: t.body),
+            ),
+          if (!connected) ...[
+            const SizedBox(height: 8),
+            Text('The engine is starting…', style: t.caption1),
+          ],
+        ]),
+      );
 
   Widget _dropZone(MacosTypography t) => GestureDetector(
         onTap: _pick,
@@ -190,7 +271,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
             ]),
           const SizedBox(height: 8),
           Row(children: [
-            Text('GPU: ', style: t.body),
+            Text('Dub on ', style: t.body),
             MacosPopupButton<String>(
               key: const Key('gpu-choice'),
               value: prefs.gpu,

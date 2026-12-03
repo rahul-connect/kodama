@@ -34,6 +34,7 @@ uv run job import-results <id> <results.zip>                                    
 uv run job start <id> --gpu colab     # or kaggle: runs remotely, imports by itself (M2); start again re-attaches
 uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <app-data>/engine.json
 cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
+app/tool/install_dev_app.sh  # build the app into ~/Applications (dev, until the M7 installer)
 uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
 ```
 

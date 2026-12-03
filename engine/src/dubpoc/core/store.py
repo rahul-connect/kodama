@@ -215,7 +215,13 @@ class Store:
     def cancel(self, job_id: str) -> Job:
         return self.transition(job_id, State.FAILED, "cancelled",
                                error=ErrorInfo("cancelled", "You cancelled this job.",
-                                               "Start it again with `uv run job start <id>`; finished steps are reused."))
+                                               "Start it again (Start, or `uv run job start <id>`); finished steps are reused."))
+
+    def delete(self, job_id: str) -> None:
+        """Forget a job: its row, history and events. Its files (the dubbed video, caches) stay."""
+        with self.tx() as db:
+            for table, col in (("events", "job_id"), ("history", "job_id"), ("jobs", "id")):
+                db.execute(f"DELETE FROM {table} WHERE {col} = ?", (job_id,))
 
     def history(self, job_id: str) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM history WHERE job_id = ? ORDER BY ts, rowid", (job_id,))]

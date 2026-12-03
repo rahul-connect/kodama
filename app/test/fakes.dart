@@ -1,19 +1,24 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/platform/desktop.dart';
+import 'package:aidub_studio/features/settings/data/keys_store.dart';
 
 Map<String, dynamic> jobJson(String id, String state,
         {bool running = false, Map<String, dynamic>? error, String? output, Map<String, dynamic>? progress,
-        String file = '/videos/Episode 01.mkv', String created = '2026-12-03T10:00:00Z'}) =>
+        String file = '/videos/Episode 01.mkv', String created = '2026-12-03T10:00:00Z',
+        Map<String, dynamic>? options, Map<String, dynamic>? eta, String gpu = 'colab'}) =>
     {
       'id': id,
       'state': state,
       'file': file,
       'clip_id': file.split('/').last.split('.').first,
-      'gpu_provider': 'colab',
+      'gpu_provider': gpu,
+      'options': options ?? {'full': true},
+      'eta': ?eta,
       'running': running,
       'progress': progress ?? {},
       'error': error,
@@ -80,14 +85,79 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<KeySources> putKeys(Map<String, String?> keys) async =>
-      {for (final e in keys.entries) e.key: e.value == null ? null : 'app'};
+  Future<KeySources> putKeys(Map<String, String?> keys) async => _put(keys);
+
+  KeySources _put(Map<String, String?> keys) {
+    keysSeen.addAll(keys);
+    return
+      {for (final e in keysSeen.entries) e.key: e.value == null ? null : 'app'};
+  }
 
   @override
   Future<KeySources> getKeys() async => {};
 
   @override
   Future<void> shutdown() async {}
+
+  // ---- M4b
+  SystemInfo sys = SystemInfo.fromJson({
+    'os': 'macOS 15.6.1',
+    'chip': 'Apple M1',
+    'ram_gb': 8,
+    'disk_free_gb': 40,
+    'gpu': {'kind': 'apple', 'name': 'Apple M1'},
+    'components': {'ffmpeg': '7.0'},
+    'providers': {
+      'gpu': [
+        {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
+        {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
+        {'id': 'manual', 'status': 'ready'},
+        {'id': 'local_nvidia', 'status': 'not_implemented'},
+      ],
+    },
+  });
+  Map<String, ProviderTest> tests = {};
+  final List<String> signins = [];
+  final Map<String, String?> keysSeen = {};
+  List<StorageItem> store = const [
+    StorageItem(id: 'gpu_downloads', label: 'GPU downloads', note: 'n', bytes: 76000000, canClean: true),
+    StorageItem(id: 'dub_cache', label: 'Dub cache', note: 'kept', bytes: 800000000, canClean: false),
+  ];
+  List<String>? cleaned;
+
+  @override
+  Future<void> deleteJob(String id) async {
+    calls.add('delete $id');
+    jobs.remove(id);
+  }
+
+  @override
+  Future<Uint8List?> thumbnail(String id) async => null;
+
+  @override
+  Future<SystemInfo> system() async => sys;
+
+  @override
+  Future<ProviderTest> testProvider(String id) async {
+    calls.add('test $id');
+    return tests[id] ?? ProviderTest(id: id, ok: true, message: '$id works.');
+  }
+
+  @override
+  Future<SignInState> colabSignIn({String? code}) async {
+    signins.add(code ?? 'begin');
+    if (code == null) return const SignInState('needs_code', url: 'https://accounts.google.com/o/x');
+    return code == 'good' ? const SignInState('signed_in') : const SignInState('failed', message: 'Bad code.', action: 'Again.');
+  }
+
+  @override
+  Future<List<StorageItem>> storage() async => store;
+
+  @override
+  Future<int> cleanup(List<String> items) async {
+    cleaned = items;
+    return 76000000;
+  }
 }
 
 class FakeEvents implements EngineEvents {
@@ -122,4 +192,21 @@ class FakeDesktop extends Desktop {
 
   @override
   Future<String?> pickFolder({String? initial}) async => '/Users/me/Dubbed';
+
+  @override
+  Future<void> openUrl(String url) async => calls.add('url $url');
+}
+
+/// The Keychain in memory.
+class FakeKeysStore extends KeysStore {
+  FakeKeysStore() : super(null);
+
+  final Map<String, String?> values = {};
+
+  @override
+  Future<Map<String, String?>> readAll() async => {for (final n in KeysStore.names) n: values[n]};
+
+  @override
+  Future<void> write(String name, String? value) async =>
+      (value ?? '').trim().isEmpty ? values.remove(name) : values[name] = value!.trim();
 }

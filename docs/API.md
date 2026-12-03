@@ -111,6 +111,9 @@ Create one job per file. `options` are all optional:
 - `gpu`: `manual | colab | kaggle`, default `manual`.
 - `gpu_type`: for the estimate and the Colab GPU, `Tesla T4 | NVIDIA L4`.
 - `quality`: `fast | high`.
+- `gpu_fallback`: other GPU providers to try, in order, when `gpu` cannot run the job at all (no login,
+  no quota, no GPU free, tool missing), e.g. `["kaggle", "manual"]`. Only before a remote run starts dubbing;
+  each switch sends a `warning` event with code `gpu_fallback`.
 - `keep_original`: e.g. `["21:30-23:00"]`.
 - `evaluate`: default `true`.
 - `sub_track`, `subs`.
@@ -136,12 +139,25 @@ Create one job per file. `options` are all optional:
  "created_at": "2026-12-03T15:16:03Z", "updated_at": "2026-12-03T15:23:41Z"}
 ```
 - `running`: the engine is working on the job now (a step or watching its GPU run).
+- `eta`: overall progress for a progress bar: `{"percent": 42, "eta_s": 610, "stage": "dubbing"}`. `percent` is 0–100
+  over all stages (preparing → GPU setup → dubbing → assembling → evaluating, sized from the pre-flight estimate);
+  `eta_s` is seconds left, or `null` when it cannot be known (queued, paused, failed, a manual GPU). Re-read the job
+  (or the list) every few seconds while it runs; `progress` events carry chunk x/y as before.
 - After results: `progress` has `chunk`, `chunks`, `dub_end`, `results_zip`.
 - When done: `output` is the MKV.
 
 ### `GET /v1/jobs/{id}/events?limit=50`
 Catch-up after a reconnect: the job's last events (the same objects as the WebSocket) and its state history.
 `{"events": [<event>, …], "history": [{"from_state": "queued", "to_state": "preparing", "ts": …, "note": null}, …]}`
+
+### `DELETE /v1/jobs/{id}`
+Removes the job from the list (its history and events too). The dubbed video and caches stay (see
+`/v1/storage`). → `{"ok": true, "id": "j_6ada80"}`. A job that is working (preparing, assembling,
+evaluating, or with a remote GPU run open) → `409 job_busy`: cancel it first.
+
+### `GET /v1/jobs/{id}/thumbnail`
+A JPEG frame of the job's video, 320 px wide (`image/jpeg`; made once, kept in `<app-data>/thumbs/`).
+`404 not_found` when no frame can be made (the job works without it).
 
 ### `POST /v1/jobs/{id}/start|pause|resume|cancel`
 - `start` (`202`, body optional: `{"gpu": "colab"}`):
@@ -186,6 +202,37 @@ full pipeline with the saved fixes. Prepare applies them, and the GPU regenerate
 text or voice changed; the rest come from the cache (Colab keeps a copy of each job's cache).
 → `202` with the job. While the job is running → `409 job_busy`.
 (M3 re-dubs changed lines; a new take of an unchanged line comes with M5.)
+
+### `GET /v1/storage` · `POST /v1/storage/cleanup`
+Disk space the engine uses. Only items with `can_clean` can be cleaned; nothing of an unfinished job is touched,
+and dubbed videos, the dub cache (line fixes, cached voices), glossary and settings are never deleted.
+```json
+{"items": [{"id": "gpu_downloads", "label": "GPU downloads", "bytes": 76546048, "can_clean": true,
+            "note": "Results and caches downloaded from the GPU for finished jobs. Re-dubbing those jobs will take longer."},
+           {"id": "job_packages", …}, {"id": "logs", …}, {"id": "thumbnails", …},
+           {"id": "dub_cache", "bytes": 807403520, "can_clean": false, …},
+           {"id": "dubbed_videos", "bytes": 2034237440, "can_clean": false, …}],
+ "total_bytes": 3049039872, "data_root": "/Users/me/anime-dub-poc"}
+```
+Cleanup body: `{"items": ["gpu_downloads", "job_packages", "logs", "thumbnails"]}` (any of them)
+→ `{"freed_bytes": 76546048, "storage": <the usage as above>}`.
+
+### `POST /v1/providers/{id}/test`
+Does a provider work right now? `id`: `gemini`, `groq` (a free call with the key), `colab` (is the Colab
+login valid), `kaggle` (is the token accepted), `manual`, `local_nvidia`. Always `200`:
+```json
+{"id": "gemini", "ok": true, "message": "Gemini accepted the key.", "action": null, "source": "app"}
+{"id": "colab", "ok": false, "code": "gpu_auth_expired", "message": "The Colab login has expired (or was never done).", "action": "Sign in to Colab (button above)."}
+```
+`source` (keys only): where the key comes from, as in `/v1/keys`. Codes: `key_missing`, `key_rejected`,
+`unreachable`, `<tool>_cli_missing`, the GPU codes above.
+
+### `GET|POST /v1/providers/colab/signin`
+The one-time Google login of the Colab tool, in two steps. The code and tokens are never logged.
+1. `POST {}` → `{"state": "signed_in"}` (already), or `{"state": "needs_code", "url": "https://accounts.google.com/…"}`:
+   open the URL; the user signs in and Google shows a code.
+2. `POST {"code": "4/0A…"}` → `{"state": "signed_in"}` or `{"state": "failed", "message": "…", "action": "…"}`.
+`GET` → `{"state": "needs_code", "url": …}` while step 2 is waiting, else `{"state": "idle"}`.
 
 ### `GET /v1/series` · `PATCH|DELETE /v1/series/{id}`
 Read-only until M6:

@@ -21,6 +21,7 @@ import logging
 import os
 import secrets
 import signal
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -28,7 +29,9 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .core import keys as appkeys
-from .core import preflight, service
+from .core import preflight, service, storage
+from .core import progress as jobprogress
+from .core import setup as provsetup
 from .core.appdata import app_dir, logs_dir
 from .core.events import BUS, ErrorInfo, Event
 from .core.runner import Runner
@@ -57,6 +60,8 @@ class Engine:
         self.clients: set[asyncio.Queue] = set()
         self.sockets: set[web.WebSocketResponse] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self._est: dict[str, tuple[bool, float | None, float | None]] = {}  # job -> (prepared, gpu s, setup s)
+        self._est_busy: set[str] = set()
         self._unsub = BUS.subscribe(self._fan_out)
 
     # ------------------------------------------------------------------ events -> WebSocket clients
@@ -66,6 +71,31 @@ class Engine:
         d = ev.to_dict()
         for q in list(self.clients):
             self.loop.call_soon_threadsafe(q.put_nowait, d)
+
+    # ------------------------------------------------------------------ progress estimate (job.eta)
+    def eta(self, j) -> dict:
+        prepared = bool(j.clip_id) and (DATA_ROOT / "work" / "clips" / j.clip_id / "job" / "lines.json").exists()
+        have = self._est.get(j.id)
+        if (have is None or have[0] != prepared) and j.id not in self._est_busy and j.state not in (S.DONE,):
+            self._est_busy.add(j.id)
+
+            def work(job=j, prep=prepared) -> None:  # the pre-flight reads reports: off the request path
+                try:
+                    est = preflight.estimate(job)
+                    sp = preflight.speed_for(est.gpu, DATA_ROOT)
+                    self._est[job.id] = (prep, est.gpu_minutes * 60, sp.session_fixed_s)
+                except Exception:  # noqa: BLE001 - no estimate: the defaults in core/progress.py
+                    self._est[job.id] = (prep, None, None)
+                finally:
+                    self._est_busy.discard(job.id)
+
+            threading.Thread(target=work, daemon=True).start()
+        _, gpu_s, setup_s = have or (prepared, None, None)
+        try:
+            return jobprogress.overall(j, self.store.history(j.id), gpu_s, setup_s)
+        except Exception:  # noqa: BLE001
+            log.exception("eta %s", j.id)
+            return {"percent": None, "eta_s": None, "stage": j.state.value}
 
     # ------------------------------------------------------------------ job threads
     def running(self, jid: str) -> bool:
@@ -163,7 +193,7 @@ async def body(request: web.Request) -> dict:
 
 def job_out(eng: Engine, jid: str) -> dict:
     j = eng.store.get(jid)
-    return {**j.to_dict(), "running": eng.running(jid)}
+    return {**j.to_dict(), "running": eng.running(jid), "eta": eng.eta(j)}
 
 
 async def in_thread(fn, *args):
@@ -211,7 +241,8 @@ async def create_jobs(request: web.Request) -> web.Response:
                     st, f, start=o.get("start"), duration_s=o.get("duration"), keep_original=o.get("keep_original"),
                     sub_track=o.get("sub_track"), subs=o.get("subs"), gpu=o.get("gpu", "manual"),
                     gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
-                    evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"))
+                    evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"),
+                    gpu_fallback=o.get("gpu_fallback"))
             finally:
                 st.close()
 
@@ -231,6 +262,51 @@ async def list_jobs(request: web.Request) -> web.Response:
 @routes.get(f"/{API}/jobs/{{id}}")
 async def get_job(request: web.Request) -> web.Response:
     return web.json_response(job_out(request.app[ENGINE], request.match_info["id"]))
+
+
+@routes.delete(f"/{API}/jobs/{{id}}")
+async def delete_job(request: web.Request) -> web.Response:
+    """Remove a job from the list. Its dubbed video and caches stay (cleanup: /v1/storage)."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    remote_open = bool((j.progress.get("remote") or {}).get("session") or (j.progress.get("remote") or {}).get("kernel")) \
+        and not (j.progress.get("remote") or {}).get("closed")
+    if eng.running(j.id) or j.state in (S.PREPARING, S.ASSEMBLING, S.EVALUATING) or \
+            (j.state in (S.WAITING_GPU, S.DUBBING) and remote_open):
+        return err(409, "job_busy", f"The job is {j.state.value.replace('_', ' ')}.", "Cancel it first, then remove it.")
+    eng.store.delete(j.id)
+    eng._est.pop(j.id, None)  # noqa: SLF001
+    (storage.thumbs_dir() / f"{j.id}.jpg").unlink(missing_ok=True)
+    return web.json_response({"ok": True, "id": j.id})
+
+
+@routes.get(f"/{API}/jobs/{{id}}/thumbnail")
+async def thumbnail(request: web.Request) -> web.StreamResponse:
+    """A JPEG frame of the job's video (320 px wide), made once with ffmpeg and kept in <app-data>/thumbs/."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    out = storage.thumbs_dir() / f"{j.id}.jpg"
+    if not out.exists():
+        o = j.options
+        if o.get("start"):
+            from .prepare import parse_time  # noqa: PLC0415
+
+            at = parse_time(str(o["start"])) + min(5.0, float(o.get("duration") or 10) / 2)
+        else:
+            at = max(5.0, 0.1 * float(o.get("duration") or 0))
+
+        def make() -> int:
+            return subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.2f}", "-i", j.file, "-frames:v", "1",
+                                   "-vf", "scale=320:-2", "-q:v", "4", "-y", str(out)],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode
+
+        try:
+            code = await in_thread(make)
+        except (OSError, subprocess.TimeoutExpired):
+            code = -1
+        if code or not out.exists():
+            return err(404, "not_found", "No preview could be made for this video.", "Nothing to do: the job works without it.")
+    return web.FileResponse(out, headers={"Content-Type": "image/jpeg", "Cache-Control": "max-age=86400"})
 
 
 @routes.get(f"/{API}/jobs/{{id}}/events")
@@ -300,6 +376,51 @@ async def redub(request: web.Request) -> web.Response:
                          progress={"redub_lines": ids}, output=None)
     eng.run_job(j.id)
     return web.json_response(job_out(eng, j.id), status=202)
+
+
+@routes.get(f"/{API}/storage")
+async def get_storage(request: web.Request) -> web.Response:
+    return web.json_response(await in_thread(lambda: _with_store(storage.usage)))
+
+
+@routes.post(f"/{API}/storage/cleanup")
+async def cleanup_storage(request: web.Request) -> web.Response:
+    b = await body(request)
+    ids = b.get("items")
+    cleanable = {k for k in storage.ITEMS if k in ("gpu_downloads", "job_packages", "logs", "thumbnails")}
+    if not isinstance(ids, list) or not ids or any(i not in cleanable for i in ids):
+        raise service.BadRequest("bad_request", "\"items\" must list what to clean.", f"Choose from: {', '.join(sorted(cleanable))}.")
+    return web.json_response(await in_thread(lambda: _with_store(storage.cleanup, ids)))
+
+
+def _with_store(fn, *args):
+    st = Store(persist_events=False)
+    try:
+        return fn(st, *args)
+    finally:
+        st.close()
+
+
+@routes.post(f"/{API}/providers/{{id}}/test")
+async def test_provider(request: web.Request) -> web.Response:
+    return web.json_response(await in_thread(provsetup.test, request.match_info["id"]))
+
+
+@routes.get(f"/{API}/providers/colab/signin")
+async def colab_signin_state(request: web.Request) -> web.Response:
+    s = provsetup.COLAB_SIGNIN
+    waiting = s.proc is not None and s.proc.poll() is None and s.url
+    return web.json_response({"state": "needs_code", "url": s.url} if waiting else {"state": "idle"})
+
+
+@routes.post(f"/{API}/providers/colab/signin")
+async def colab_signin(request: web.Request) -> web.Response:
+    b = await body(request)
+    code = b.get("code")
+    if code is not None and (not isinstance(code, str) or not code.strip() or len(code) > 2048):
+        raise service.BadRequest("bad_request", "\"code\" must be the code Google showed.", "Paste the code again.")
+    s = provsetup.COLAB_SIGNIN
+    return web.json_response(await in_thread(s.finish, code) if code else await in_thread(s.begin))
 
 
 @routes.get(f"/{API}/series")

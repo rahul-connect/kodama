@@ -166,7 +166,33 @@ class Runner:
             self.say(f"Stopped: {e}")
             return self.store.get(job_id)
         except gpus.GPUProviderError as e:
+            nxt = self.fallback(job_id, e.err)
+            if nxt:
+                return self.run(job_id)  # the same job, now on the next provider of options["gpu_fallback"]
             return self.fail(job_id, e.err)
+
+    FALLBACK_CODES = {"gpu_auth_missing", "gpu_auth_expired", "gpu_quota_exhausted", "gpu_unavailable", "gpu_terms",
+                      "gpu_account", "provider_not_implemented"}
+
+    def fallback(self, job_id: str, err: ErrorInfo) -> str | None:
+        """When a GPU provider cannot run the job at all (no login, no quota, no GPU, tool missing) and the
+        job lists fallbacks (options["gpu_fallback"]), switch to the next one not tried yet. Only before a
+        remote run has started dubbing, so a running GPU session is never abandoned."""
+        j = self.store.get(job_id)
+        if not (err.code in self.FALLBACK_CODES or err.code.endswith("_cli_missing")):
+            return None
+        if j.state not in (S.QUEUED, S.PREPARING, S.WAITING_GPU):
+            return None
+        tried = list(j.progress.get("gpu_tried") or []) + [j.gpu_provider]
+        nxt = next((p for p in j.options.get("gpu_fallback") or [] if p not in tried and p in gpus.PROVIDERS), None)
+        if not nxt:
+            return None
+        old, new = gpus.get(j.gpu_provider).label, gpus.get(nxt).label
+        self.say(f"  {old}: {err.message} -> trying {new}")
+        self.store.bus.warning(j.id, "gpu_fallback", f"{old}: {err.message} Trying {new} instead.")
+        progress = {k: v for k, v in j.progress.items() if k != "remote"}
+        self.store.update(j.id, gpu_provider=nxt, progress={**progress, "gpu_tried": tried})
+        return nxt
 
     def do_prepare(self, j: Job) -> None:
         self.store.update(j.id, owner_pid=os.getpid())

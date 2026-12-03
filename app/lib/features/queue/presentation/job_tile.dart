@@ -6,7 +6,8 @@ import '../../../core/api/models.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/queue_controller.dart';
 
-/// One job: name, state, live stage / chunk x/y / ETA, its controls, and its error with the fix.
+/// One job: preview, title (full path on hover), what is happening in plain words,
+/// percent + time left, its controls, and its error with what to do.
 class JobTile extends ConsumerWidget {
   const JobTile(this.view, {super.key});
 
@@ -17,21 +18,12 @@ class JobTile extends ConsumerWidget {
     final j = view.job;
     final q = ref.read(queueProvider.notifier);
     final theme = MacosTheme.of(context);
-    final live = view.live;
-    final chunk = view.chunk, chunks = view.chunks;
-    final hasChunks = chunks != null && chunks > 0 && chunk != null;
+    final t = theme.typography;
     final working = j.state.isActive && j.running;
-
-    final details = <String>[
-      if (live?.message != null && working) live!.message!,
-      if (hasChunks && (j.state == JobState.dubbing || j.state == JobState.waitingGpu)) 'chunk ${chunk + (chunk < chunks ? 1 : 0)}/$chunks'
-      else if (hasChunks && j.state == JobState.done) '$chunks/$chunks chunks',
-      if (live?.etaS != null && working) 'about ${_eta(live!.etaS!)} left',
-      if (j.gpuProvider != null) 'GPU: ${j.gpuProvider}',
-    ];
+    final canRemove = !j.running && (j.isFinished || j.state == JobState.paused || (j.state == JobState.queued));
 
     final buttons = <Widget>[
-      if (_canStart(j)) _btn('Start', () => q.act(j.id, 'start'), key: Key('start-${j.id}')),
+      if (_canStart(j)) _btn(j.state == JobState.failed ? 'Try again' : 'Start', () => q.act(j.id, 'start'), key: Key('start-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
@@ -40,6 +32,7 @@ class JobTile extends ConsumerWidget {
         _btn('Show in Finder', () => ref.read(desktopProvider).showInFinder(j.output!), key: Key('finder-${j.id}')),
         _btn('Open', () => ref.read(desktopProvider).open(j.output!), key: Key('open-${j.id}'), secondary: true),
       ],
+      if (canRemove) _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
     ];
 
     return Container(
@@ -51,49 +44,56 @@ class JobTile extends ConsumerWidget {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: theme.dividerColor),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Expanded(
-              child: Text(j.name, style: theme.typography.headline, overflow: TextOverflow.ellipsis),
-            ),
-            const SizedBox(width: 8),
-            _StateBadge(j.state, running: j.running),
-          ]),
-          const SizedBox(height: 6),
-          if (working) ...[
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Thumb(j.id),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              if (!hasChunks) const ProgressCircle(radius: 7) else const SizedBox.shrink(),
-              if (!hasChunks) const SizedBox(width: 8),
               Expanded(
-                child: hasChunks
-                    ? ProgressBar(value: (100 * chunk / chunks).clamp(0, 100).toDouble())
-                    : Text(j.state.label, style: theme.typography.body),
+                child: MacosTooltip(
+                  message: j.file,
+                  child: Text(j.title, key: Key('title-${j.id}'), style: t.headline, overflow: TextOverflow.ellipsis),
+                ),
               ),
+              const SizedBox(width: 8),
+              _StateBadge(j.state),
             ]),
             const SizedBox(height: 4),
-          ],
-          if (details.isNotEmpty)
-            Text(details.join('  ·  '), key: Key('details-${j.id}'), style: theme.typography.caption1),
-          if (view.warning != null && j.state.isActive)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('⚠︎ ${view.warning}', style: theme.typography.caption1.copyWith(color: CupertinoColors.systemOrange)),
-            ),
-          if (j.error != null && j.state == JobState.failed) _ErrorBox(j.error!, key: Key('error-${j.id}')),
-          if (j.output != null && (j.state == JobState.done || j.state == JobState.partial))
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(j.output!, style: theme.typography.caption2, overflow: TextOverflow.ellipsis),
-            ),
-          if (buttons.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 6, children: buttons),
-          ],
-        ],
-      ),
+            Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
+            if (working || j.state == JobState.paused) ...[
+              const SizedBox(height: 6),
+              _Progress(view),
+            ],
+            if (view.warning != null && j.state.isActive)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+              ),
+            if (j.error != null && j.state == JobState.failed) _ErrorBox(j.error!, key: Key('error-${j.id}')),
+            if (buttons.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 6, children: buttons),
+            ],
+          ]),
+        ),
+      ]),
     );
+  }
+
+  /// Where the job runs (or ran), in plain words.
+  static String _where(Job j) {
+    final p = providerName(j.gpuProvider);
+    final manual = j.gpuProvider == 'manual';
+    return switch (j.state) {
+      JobState.done => manual ? 'Dubbed with the notebook' : 'Dubbed on $p',
+      JobState.partial => 'Partly dubbed on $p: the rest can be finished later',
+      JobState.failed => manual ? 'Stopped' : 'Stopped (was running on $p)',
+      JobState.queued => manual ? 'Waiting to start (you will run the notebook)' : 'Waiting to start on $p',
+      JobState.paused => 'Paused',
+      JobState.waitingGpu when manual => 'Waiting for you: run the notebook, then bring back the results',
+      _ => manual ? 'Preparing on this Mac' : 'Running on your $p',
+    };
   }
 
   static bool _canStart(Job j) => switch (j.state) {
@@ -109,19 +109,71 @@ class JobTile extends ConsumerWidget {
         onPressed: onPressed,
         child: Text(label),
       );
+}
 
-  static String _eta(double s) {
-    if (s < 90) return '${s.round()} s';
-    if (s < 5400) return '${(s / 60).round()} min';
-    return '${(s / 3600).toStringAsFixed(1)} h';
+/// Stage + percent + time left, with a bar.
+class _Progress extends StatelessWidget {
+  const _Progress(this.view);
+
+  final JobView view;
+
+  @override
+  Widget build(BuildContext context) {
+    final j = view.job;
+    final t = MacosTheme.of(context).typography;
+    final chunk = view.chunk, chunks = view.chunks;
+    final pct = j.percent;
+    final eta = view.live?.etaS ?? j.etaNow;
+    final parts = <String>[
+      j.state == JobState.paused ? 'Paused' : j.state.label,
+      if (pct != null) '$pct %',
+      if (chunks != null && chunks > 1 && chunk != null && j.state == JobState.dubbing) 'part ${(chunk + 1).clamp(1, chunks)} of $chunks',
+      if (eta != null && j.running) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (pct != null)
+        ProgressBar(key: Key('bar-${j.id}'), value: pct.clamp(0, 100).toDouble())
+      else
+        const ProgressCircle(radius: 7),
+      const SizedBox(height: 4),
+      Text(parts.join('  ·  '), key: Key('details-${j.id}'), style: t.caption1),
+    ]);
+  }
+}
+
+String timeLeft(double s) {
+  if (s < 90) return '1 min';
+  if (s < 3600) return '${(s / 60).round()} min';
+  final h = s ~/ 3600, m = ((s % 3600) / 60).round();
+  return m == 0 ? '$h h' : '$h h $m min';
+}
+
+class _Thumb extends ConsumerWidget {
+  const _Thumb(this.jobId);
+
+  final String jobId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final img = ref.watch(thumbnailProvider(jobId)).value;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: 112,
+        height: 63,
+        color: const Color(0xFF1C1C1E),
+        child: img == null
+            ? const Center(child: MacosIcon(CupertinoIcons.film, color: CupertinoColors.systemGrey, size: 22))
+            : Image.memory(img, fit: BoxFit.cover, gaplessPlayback: true),
+      ),
+    );
   }
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge(this.state, {required this.running});
+  const _StateBadge(this.state);
 
   final JobState state;
-  final bool running;
 
   @override
   Widget build(BuildContext context) {
@@ -132,10 +184,18 @@ class _StateBadge extends StatelessWidget {
       JobState.queued => CupertinoColors.systemGrey,
       _ => CupertinoColors.systemBlue,
     };
+    final label = switch (state) {
+      JobState.done => 'Done',
+      JobState.failed => 'Failed',
+      JobState.paused => 'Paused',
+      JobState.partial => 'Partly dubbed',
+      JobState.queued => 'Queued',
+      _ => 'Dubbing',
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-      child: Text(state.label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
+      child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
 }

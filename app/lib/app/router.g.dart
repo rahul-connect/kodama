@@ -8,13 +8,17 @@ part of 'router.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
+/// First launch opens the setup wizard; it is re-runnable from Settings (`/setup`).
 
 @ProviderFor(router)
 final routerProvider = RouterProvider._();
 
+/// First launch opens the setup wizard; it is re-runnable from Settings (`/setup`).
+
 final class RouterProvider
     extends $FunctionalProvider<GoRouter, GoRouter, GoRouter>
     with $Provider<GoRouter> {
+  /// First launch opens the setup wizard; it is re-runnable from Settings (`/setup`).
   RouterProvider._()
     : super(
         from: null,
@@ -48,4 +52,4 @@ final class RouterProvider
   }
 }
 
-String _$routerHash() => r'6f597ee3486373d5f6f0fef269b584c917ec4db4';
+String _$routerHash() => r'9eb13c9b21ade1f150300e05d2b38dfca5f1c45e';

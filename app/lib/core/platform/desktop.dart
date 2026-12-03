@@ -17,6 +17,11 @@ class Desktop {
   Future<void> showInFinder(String path) => Process.run('open', ['-R', path]);
   Future<void> open(String path) => Process.run('open', [path]);
 
+  /// A web page in the default browser (only https).
+  Future<void> openUrl(String url) async {
+    if (url.startsWith('https://')) await Process.run('open', [url]);
+  }
+
   Future<List<String>> pickVideos() async =>
       (await openFiles(acceptedTypeGroups: const [videoTypes], confirmButtonText: 'Add')).map((f) => f.path).toList();
 
