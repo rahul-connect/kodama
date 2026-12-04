@@ -5,7 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'desktop.g.dart';
 
-/// Finder actions and the open panels. Tests override it to record calls and return paths.
+/// Finder (Explorer on Windows) actions and the open panels. Tests override it to record calls and return paths.
 class Desktop {
   const Desktop();
 
@@ -14,12 +14,16 @@ class Desktop {
     extensions: ['mkv', 'mp4', 'mov', 'webm', 'avi', 'm4v', 'ts', 'm2ts', 'wmv', 'flv'],
   );
 
-  Future<void> showInFinder(String path) => Process.run('open', ['-R', path]);
-  Future<void> open(String path) => Process.run('open', [path]);
+  Future<void> showInFinder(String path) =>
+      Platform.isWindows ? Process.run('explorer.exe', ['/select,', path]) : Process.run('open', ['-R', path]);
+
+  // Windows: `start` is a cmd built-in; the empty "" is the window title.
+  Future<void> open(String path) =>
+      Platform.isWindows ? Process.run('cmd', ['/c', 'start', '', path]) : Process.run('open', [path]);
 
   /// A web page in the default browser (only https).
   Future<void> openUrl(String url) async {
-    if (url.startsWith('https://')) await Process.run('open', [url]);
+    if (url.startsWith('https://')) await open(url);
   }
 
   Future<List<String>> pickVideos() async =>

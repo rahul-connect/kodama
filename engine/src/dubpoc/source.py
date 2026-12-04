@@ -102,13 +102,12 @@ def text_language(text: str) -> str | None:
 
 # ------------------------------------------------------------------ language of speech
 def whisper_language(wave16k: np.ndarray) -> str | None:
-    """The spoken language of a short sample (mlx-whisper on this Mac); None when there is no clear speech."""
-    import mlx_whisper  # noqa: PLC0415
+    """The spoken language of a short sample (Whisper on this computer: `stt`); None when there is no clear speech."""
+    from . import stt  # noqa: PLC0415
 
     if len(wave16k) < SR * 2 or float(np.sqrt(np.mean(wave16k ** 2))) < 1e-3:
         return None
-    r = mlx_whisper.transcribe(wave16k.astype(np.float32), path_or_hf_repo=WHISPER_REPO, language=None,
-                               condition_on_previous_text=False, verbose=None)
+    r = stt.transcribe(wave16k, None, repo=WHISPER_REPO)
     text = (r.get("text") or "").strip()
     return r.get("language") if len(text) >= 4 else None
 
@@ -308,7 +307,7 @@ def translate_subs(sub_path: Path, language: str | None, start: float, dur: floa
     return dest
 
 
-# ------------------------------------------------------------------ transcription (mlx-whisper, VAD-split)
+# ------------------------------------------------------------------ transcription (Whisper by platform, VAD-split)
 def speech_chunks(x: np.ndarray, max_s: float = 25.0, gap_s: float = 0.6) -> list[tuple[float, float]]:
     """Speech regions (Silero VAD), joined into chunks of at most `max_s`."""
     import vad  # noqa: PLC0415
@@ -335,10 +334,9 @@ def speech_chunks(x: np.ndarray, max_s: float = 25.0, gap_s: float = 0.6) -> lis
 
 
 def whisper_segments(x: np.ndarray, language: str | None) -> list[dict]:
-    import mlx_whisper  # noqa: PLC0415
+    from . import stt  # noqa: PLC0415
 
-    r = mlx_whisper.transcribe(x.astype(np.float32), path_or_hf_repo=WHISPER_REPO, language=language,
-                               condition_on_previous_text=False, verbose=None)
+    r = stt.transcribe(x, language, repo=WHISPER_REPO)
     return [{"start": float(s["start"]), "end": float(s["end"]), "text": s["text"].strip()}
             for s in r.get("segments", []) if s.get("text", "").strip()]
 
@@ -363,7 +361,9 @@ def transcribe(audio16k: np.ndarray, language: str | None, start: float, dest: P
                 segs.append({"start": round(a + s["start"], 3), "end": round(min(b, a + s["end"]), 3), "text": s["text"]})
         cache_dir.mkdir(parents=True, exist_ok=True)
         cp.write_text(json.dumps(segs, ensure_ascii=False))
-    print(f"Transcribed {len(segs)} segment(s) of {lang_name(language)} speech on this Mac (mlx-whisper)")
+    from . import stt  # noqa: PLC0415
+
+    print(f"Transcribed {len(segs)} segment(s) of {lang_name(language)} speech on this computer ({stt.label()})")
     names = names if names is not None else {}
     items = [{"id": i, "text": s["text"], "speaker": names.get(i)} for i, s in enumerate(segs)]
     eng = translate(items, language, cache_dir, glossary_names) if language != "en" else \

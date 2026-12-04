@@ -12,7 +12,7 @@ The examples below are real responses (some long fields shortened with `…`).
 uv run engine serve            # 127.0.0.1 only, a random free port (--port N to pick one)
 ```
 - The engine prints one JSON line on stdout and writes the same object to
-  `<app-data>/engine.json` (mode 600; macOS: `~/Library/Application Support/Kodama/`):
+  `<app-data>/engine.json` (mode 600; macOS: `~/Library/Application Support/Kodama/`, Windows: `%APPDATA%\Kodama\`):
   `{"api": "v1", "port": 51367, "token": "<random, new every start>", "pid": 67291, "url": "http://127.0.0.1:51367/v1"}`
 - Stop it with `POST /v1/shutdown`, SIGTERM or Ctrl-C. It prints `{"event": "stopping"}` then
   `{"event": "stopped"}` and removes `engine.json`.

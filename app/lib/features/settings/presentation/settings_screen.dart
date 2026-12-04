@@ -1,9 +1,13 @@
+import 'dart:io';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:aidub_studio/core/platform/words.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
@@ -11,7 +15,9 @@ import '../../../core/engine/engine_launch.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/engine/engine_supervisor.dart';
 import '../../../core/platform/desktop.dart';
+import '../../../core/engine/runtime.dart' show appSupportDir;
 import '../../../core/prefs/app_prefs.dart';
+import '../../setup/presentation/runtime_install.dart' show runtimePathsProvider;
 import '../../../core/ui/tick_box.dart';
 import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 import '../application/key_handover.dart';
@@ -226,14 +232,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           t,
           'Accounts and keys',
           trailing: Wrap(spacing: 8, children: [
-            PushButton(
+            AppButton(
               key: const Key('about'),
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: () => context.go('/settings/about'),
               child: const Text('About Kodama'),
             ),
-            PushButton(
+            AppButton(
               key: const Key('rerun-setup'),
               controlSize: ControlSize.regular,
               secondary: true,
@@ -243,7 +249,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ),
         Text(
-          'Keys are kept only in your Mac\'s Keychain and given to the engine in memory. '
+          'Keys are kept only in ${PlatformWords.yourComputer}\'s ${PlatformWords.keyStore} and given to the engine in memory. '
           'The badge says where the key in use comes from.',
           style: t.caption1,
         ),
@@ -252,12 +258,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           KeyRow(name: n, controller: _keys[n]!, optional: n != 'gemini', onRemove: () => _removeKey(n)),
         Row(
           children: [
-            PushButton(
+            AppButton(
               key: const Key('save-keys'),
               controlSize: ControlSize.regular,
               onPressed: () async {
                 await saveKeys(ref, _keys);
-                if (mounted) setState(() => _saved = 'Saved in the Keychain.');
+                if (mounted) setState(() => _saved = 'Saved in the ${PlatformWords.keyStore}.');
               },
               child: const Text('Save keys'),
             ),
@@ -314,7 +320,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ),
             const SizedBox(width: 10),
-            PushButton(
+            AppButton(
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: () async {
@@ -373,7 +379,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               height: 8,
               decoration: BoxDecoration(
                 color: status?.isRunning == true
-                    ? CupertinoColors.systemGreen
+                    ? CupertinoColors.systemGrey
                     : status?.phase == EnginePhase.failed
                     ? CupertinoColors.systemRed
                     : CupertinoColors.systemOrange,
@@ -388,7 +394,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 style: t.body,
               ),
             ),
-            PushButton(
+            AppButton(
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: () => ref.read(engineSupervisorProvider).restart(),
@@ -422,12 +428,26 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           _pathRow(t, 'Engine folder', _engineDir, EngineLaunch.findEngineDir(prefs.engineDir) ?? 'not found'),
           _pathRow(t, 'uv', _uv, EngineLaunch.findUv(prefs.uvPath) ?? 'not found'),
           _info(t, 'Port', status?.connection != null ? '127.0.0.1:${status!.connection!.port}' : '-'),
-          _info(t, 'Engine log', '~/Library/Application Support/Kodama/logs/engine.log'),
+          _info(t, 'Engine log', _home(p.join(appSupportDir(), 'logs', 'engine.log'))),
           _savedVoices(t),
+          if (ref.watch(runtimePathsProvider) case final rt?) ...[
+            const SizedBox(height: 6),
+            _info(t, 'Kodama\'s tools', '${_home(rt.root)} · ${rt.installedVersion?['app'] ?? 'not installed'}'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AppButton(
+                key: const Key('reinstall-tools'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => ref.read(engineSupervisorProvider).reinstall(),
+                child: const Text('Reinstall Kodama\'s tools'),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
-            child: PushButton(
+            child: AppButton(
               controlSize: ControlSize.regular,
               onPressed: () async {
                 await ref.read(prefsProvider.notifier).setEngine(engineDir: _engineDir.text, uvPath: _uv.text);
@@ -457,7 +477,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 6),
         Row(
           children: [
-            PushButton(
+            AppButton(
               key: const Key('cleanup'),
               controlSize: ControlSize.regular,
               onPressed: _clean.isEmpty ? null : () => _cleanup(items),
@@ -532,6 +552,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     ),
   );
 
+  static String _home(String path) {
+    final h = Platform.environment['HOME'];
+    return h != null && h.isNotEmpty && path.startsWith(h) ? '~${path.substring(h.length)}' : path;
+  }
+
   Widget _savedVoices(MacosTypography t) {
     final total = (_series ?? const <SeriesInfo>[]).fold<int>(0, (a, s) => a + s.sizeBytes);
     return Padding(
@@ -543,7 +568,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           Text(_series == null ? 'Saved character voices: -' : 'Saved character voices: ${bytesText(total)}',
               key: const Key('saved-voices'), style: t.body),
           Text('·', style: t.body),
-          PushButton(
+          AppButton(
             key: const Key('clear-voices'),
             controlSize: ControlSize.small,
             secondary: true,
@@ -648,7 +673,7 @@ class _GpuOrder extends ConsumerWidget {
                           if (order.contains(p))
                             Badge(
                               i == 0 ? 'Default' : 'Fallback $i',
-                              i == 0 ? Brand.vermilion : CupertinoColors.systemGrey,
+                              CupertinoColors.systemGrey,
                               key: Key('gpu-role-$p'),
                             )
                           else
@@ -690,11 +715,10 @@ class _GpuOrder extends ConsumerWidget {
         ? (null, null)
         : (scan.status == 'ready', scan.status == 'ready' ? (scan.quota ?? scan.note ?? 'Ready') : (scan.message ?? 'Not set up'));
     if (text == null) return const SizedBox.shrink();
-    final color = ok! ? CupertinoColors.systemGreen : CupertinoColors.systemOrange;
     return Padding(
       key: key,
       padding: const EdgeInsets.only(top: 3),
-      child: Text('${ok ? '✓' : '!'} $text', style: t.caption1.copyWith(color: color)),
+      child: ok! ? OkLine(text) : WarningLine(text),
     );
   }
 }

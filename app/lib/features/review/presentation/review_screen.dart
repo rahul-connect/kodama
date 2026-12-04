@@ -300,7 +300,7 @@ class _RedubBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Brand.vermilion.withValues(alpha: 0.08),
+        color: Brand.strong(context).withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

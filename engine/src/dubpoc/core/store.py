@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import sqlite3
 import threading
 import time
@@ -88,6 +89,17 @@ def _iso(t: float) -> str:
 def _alive(pid: int | None) -> bool:
     if not pid:
         return False
+    if sys.platform == "win32":  # os.kill(pid, 0) would send Ctrl-C there (signal 0 is CTRL_C_EVENT)
+        import ctypes  # noqa: PLC0415
+
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

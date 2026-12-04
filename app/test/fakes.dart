@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:aidub_studio/core/platform/hardware.dart';
 import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
@@ -706,3 +707,7 @@ Map<String, dynamic> sourceJson({
       'plan': {'mode': mode, 'audio_track': 1, 'sub_track': null, 'language': 'ja', 'summary': summary, 'note': note,
                'can_dub': canDub, 'can_subtitle': canSubtitle, 'reason': reason},
     };
+
+/// An Apple-silicon Mac that meets every minimum.
+const fakeHardware = HardwareFacts(
+    kind: ComputerKind.appleSilicon, osName: 'macOS', osVersion: '15.6.1', chip: 'Apple M1', ramGb: 8, freeDiskGb: 40);

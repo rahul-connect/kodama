@@ -1,8 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import 'package:macos_ui/macos_ui.dart';
 
-/// Kodama's brand (docs/brand/BRAND.md): ink and vermilion. The accent is vermilion; errors are never shown by
-/// colour alone (vermilion and red are close): always an icon and words ([ErrorLine], [ErrorPanel]).
+/// Kodama's brand (docs/brand/BRAND.md): ink and vermilion.
+/// - Primary buttons are ink ([AppButton] in app_button.dart), not vermilion: red reads as "delete".
+/// - Vermilion only as an accent: the mark, the selected sidebar item (icon + a subtle tint), progress bars,
+///   focus rings and the drop zone while dragging.
+/// - Normal / OK states are neutral: grey text with a small check ([OkLine]), neutral badges.
+/// - Colour only for problems: [warning] orange, [error] red, always with an icon and words.
 abstract final class Brand {
   static const name = 'Kodama';
   static const descriptor = 'Emotion-aware video dubbing';
@@ -14,10 +18,24 @@ abstract final class Brand {
   static const paper = Color(0xFFF3ECE2);
   static const inkRaised = Color(0xFF1E2537); // cards on ink
 
-  static MacosThemeData light() => MacosThemeData.light(accentColor: AccentColor.red).copyWith(primaryColor: vermilion);
+  // macos_ui's own accent (popup highlights, dialog buttons, switches) is graphite: neutral, never red.
+  static MacosThemeData light() =>
+      MacosThemeData.light(accentColor: AccentColor.graphite).copyWith(primaryColor: vermilion);
 
   static MacosThemeData dark() =>
-      MacosThemeData.dark(accentColor: AccentColor.red).copyWith(primaryColor: vermilion, canvasColor: ink);
+      MacosThemeData.dark(accentColor: AccentColor.graphite).copyWith(primaryColor: vermilion, canvasColor: ink);
+
+  /// The selected sidebar item: a subtle vermilion tint (opaque, so macos_ui picks dark text on light, light on dark).
+  static const sidebarTint = CupertinoDynamicColor.withBrightness(color: Color(0xFFF6DDD7), darkColor: Color(0xFF4A2A26));
+
+  /// Neutral text for normal states (signed in, saved, works).
+  static const okText = CupertinoColors.secondaryLabel;
+
+  /// Neutral "this item" emphasis (current line, selected card): ink in light, paper in dark.
+  static Color strong(BuildContext context) => MacosTheme.of(context).brightness.isDark ? paper : ink;
+
+  /// Warnings: orange with an icon.
+  static const warning = CupertinoColors.systemOrange;
 
   /// A card's background (job tiles, line rows).
   static Color card(BuildContext context) =>
@@ -123,4 +141,45 @@ class _MarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// A normal / OK state: a small grey check + grey text (colour is kept for problems).
+class OkLine extends StatelessWidget {
+  const OkLine(this.text, {super.key, this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = style ?? MacosTheme.of(context).typography.caption1;
+    final c = CupertinoDynamicColor.resolve(Brand.okText, context);
+    return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 1, right: 4),
+        child: MacosIcon(CupertinoIcons.checkmark_alt, color: c, size: (s.fontSize ?? 12) + 1),
+      ),
+      Flexible(child: Text(text, style: s.copyWith(color: c))),
+    ]);
+  }
+}
+
+/// A warning: ⚠ in orange + the text (problems get colour, always with an icon).
+class WarningLine extends StatelessWidget {
+  const WarningLine(this.text, {super.key, this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = style ?? MacosTheme.of(context).typography.caption1;
+    return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 1, right: 4),
+        child: MacosIcon(Brand.errorIcon, color: Brand.warning, size: (s.fontSize ?? 12) - 1),
+      ),
+      Flexible(child: Text(text, style: s.copyWith(color: Brand.warning))),
+    ]);
+  }
 }

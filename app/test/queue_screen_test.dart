@@ -1,3 +1,6 @@
+import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:aidub_studio/core/platform/hardware.dart';
+import 'package:aidub_studio/features/setup/presentation/runtime_install.dart';
 import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/engine/engine_providers.dart';
@@ -25,6 +28,7 @@ Future<List<Override>> fakeScope({
   FakeKeysStore? keys,
   EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
   Map<String, Object> prefs = const {},
+  HardwareFacts hardware = fakeHardware,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -36,6 +40,8 @@ Future<List<Override>> fakeScope({
     engineEventsProvider.overrideWithValue(running ? (events ?? FakeEvents()) : null),
     desktopProvider.overrideWithValue(desktop ?? FakeDesktop()),
     keysStoreProvider.overrideWithValue(keys ?? FakeKeysStore()),
+    hardwareProvider.overrideWith((ref) async => hardware),
+    runtimePathsProvider.overrideWithValue(null),
   ];
 }
 
@@ -271,6 +277,6 @@ void main() {
     expect(find.text('The engine is starting…'), findsOneWidget);
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
-    expect(tester.widget<PushButton>(find.byKey(const Key('dub'))).onPressed, isNull);
+    expect(tester.widget<AppButton>(find.byKey(const Key('dub'))).onPressed, isNull);
   });
 }

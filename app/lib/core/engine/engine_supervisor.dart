@@ -6,17 +6,21 @@ import 'package:dio/dio.dart';
 
 import '../api/engine_api.dart';
 import 'engine_launch.dart';
+import 'runtime.dart';
 
-enum EnginePhase { starting, running, restarting, failed, stopping, stopped }
+/// `needsInstall`: a release build whose runtime is not installed yet (the setup wizard asks first);
+/// `installing`: installing or updating it ([EngineStatus.progress]).
+enum EnginePhase { starting, running, restarting, failed, stopping, stopped, needsInstall, installing }
 
 class EngineStatus {
-  const EngineStatus(this.phase, {this.connection, this.message = '', this.action, this.detail});
+  const EngineStatus(this.phase, {this.connection, this.message = '', this.action, this.detail, this.progress});
 
   final EnginePhase phase;
   final EngineConnection? connection;
   final String message;
   final String? action; // a plain sentence: what the user can do
   final String? detail; // last lines of the engine's output, for "could not start"
+  final InstallProgress? progress; // while installing
 
   bool get isRunning => phase == EnginePhase.running && connection != null;
 }
@@ -30,7 +34,11 @@ class EngineSupervisor {
     this.rememberPid,
     this.healthEvery = const Duration(seconds: 10),
     this.startTimeout = const Duration(minutes: 3),
-  });
+    RuntimeInstaller Function(RuntimePaths)? installer,
+  }) : installer = installer ?? RuntimeInstaller.new;
+
+  /// Installs the runtime of a release build; replaceable in tests.
+  final RuntimeInstaller Function(RuntimePaths) installer;
 
   final EngineLaunch Function() launch;
   final int? previousPid; // the engine pid this app started last time (to stop an orphan on quit)
@@ -71,10 +79,24 @@ class EngineSupervisor {
       return _up(existing);
     }
 
-    // 2. Start one: `uv run engine serve` in the repo root.
+    // 2. Start one. A release build (no repo, a bundled engine): the installed runtime.
     final l = launch();
-    final uv = EngineLaunch.findUv(l.uv);
     final dir = EngineLaunch.findEngineDir(l.engineDir);
+    final rt = dir == null ? l.runtime : null;
+    if (rt != null) {
+      if (!rt.ready) {
+        // A new app version updates its runtime by itself; the first install waits for the user (setup wizard).
+        if (!rt.outdated) {
+          return _set(const EngineStatus(EnginePhase.needsInstall,
+              message: 'Kodama needs to finish setting up.',
+              action: 'Open the setup and press Install. It downloads Python, the speech tools and ffmpeg (under 1 GB).'));
+        }
+        if (!await _install(rt, update: true)) return;
+      }
+      return _spawn(rt.engineExe, const ['serve'], rt.engineSrc, rt.environment(),
+          'Press Restart engine. If it happens again, press Install again in Settings → Advanced.');
+    }
+    final uv = EngineLaunch.findUv(l.uv);
     if (uv == null) {
       return _fail('uv was not found.',
           'Install uv (docs.astral.sh/uv) or set its path in Settings → Engine, then press Restart engine.');
@@ -83,13 +105,50 @@ class EngineSupervisor {
       return _fail('The engine folder was not found.',
           'Set the engine folder (the repo root with engine/pyproject.toml) in Settings → Engine, then press Restart engine.');
     }
+    return _spawn(uv, l.args, dir, EngineLaunch.environment(), 'Check the uv path in Settings → Engine.');
+  }
+
+  /// Install (or update) the runtime of a release build, with progress in the status. True when it worked.
+  Future<bool> _install(RuntimePaths rt, {bool update = false}) async {
+    final what = update ? 'Updating Kodama\'s engine' : 'Installing Kodama\'s engine';
+    try {
+      await for (final p in installer(rt).install()) {
+        _set(EngineStatus(EnginePhase.installing, message: '$what: ${p.label}…', detail: p.detail, progress: p));
+      }
+      return true;
+    } on InstallError catch (e) {
+      _fail(e.message, e.action);
+    } catch (e) {
+      _fail('$what did not finish: $e', 'Press Try again. If it happens again, Show log has the details.');
+    }
+    return false;
+  }
+
+  /// The user agreed to install the runtime (setup wizard, or Try again): install, then start the engine.
+  Future<void> install() async {
+    final rt = launch().runtime;
+    if (rt == null || _current.phase == EnginePhase.installing) return;
+    _stopping = false;
+    if (await _install(rt)) await start();
+  }
+
+  /// Settings → Advanced: install the runtime again from scratch (e.g. a tool went missing).
+  Future<void> reinstall() async {
+    final rt = launch().runtime;
+    if (rt == null) return;
+    await stop();
+    if (rt.versionFile.existsSync()) rt.versionFile.deleteSync();
+    await install();
+  }
+
+  Future<void> _spawn(String exe, List<String> args, String dir, Map<String, String> env, String startAction) async {
     final spawned = DateTime.now();
     _tail.clear();
     final Process proc;
     try {
-      proc = await Process.start(uv, l.args, workingDirectory: dir, environment: EngineLaunch.environment());
+      proc = await Process.start(exe, args, workingDirectory: dir, environment: env);
     } on ProcessException catch (e) {
-      return _fail('The engine could not be started: ${e.message}', 'Check the uv path in Settings → Engine.');
+      return _fail('The engine could not be started: ${e.message}', startAction);
     }
     _proc = proc;
     _owned = true;
@@ -212,11 +271,17 @@ class EngineSupervisor {
     }
     // Local steps are paused cleanly by the engine (it may wait for a step to stop); then signals.
     if (!await _gone(proc, c?.pid, const Duration(seconds: 20))) {
-      if (c?.pid != null) Process.killPid(c!.pid!, ProcessSignal.sigterm);
-      proc?.kill(ProcessSignal.sigterm);
-      if (!await _gone(proc, c?.pid, const Duration(seconds: 5))) {
-        if (c?.pid != null) Process.killPid(c!.pid!, ProcessSignal.sigkill);
-        proc?.kill(ProcessSignal.sigkill);
+      if (Platform.isWindows) {
+        // No signals on Windows: end the engine and the steps it started (the whole tree), so nothing is orphaned.
+        final pid = c?.pid ?? proc?.pid;
+        if (pid != null) await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
+      } else {
+        if (c?.pid != null) Process.killPid(c!.pid!, ProcessSignal.sigterm);
+        proc?.kill(ProcessSignal.sigterm);
+        if (!await _gone(proc, c?.pid, const Duration(seconds: 5))) {
+          if (c?.pid != null) Process.killPid(c!.pid!, ProcessSignal.sigkill);
+          proc?.kill(ProcessSignal.sigkill);
+        }
       }
     }
     _proc = null;
@@ -241,7 +306,13 @@ class EngineSupervisor {
     return false;
   }
 
-  static Future<bool> _alive(int pid) async => (await Process.run('kill', ['-0', '$pid'])).exitCode == 0;
+  static Future<bool> _alive(int pid) async {
+    if (Platform.isWindows) {
+      final r = await Process.run('tasklist', ['/FI', 'PID eq $pid', '/NH']);
+      return '${r.stdout}'.contains(' $pid ');
+    }
+    return (await Process.run('kill', ['-0', '$pid'])).exitCode == 0;
+  }
 
   static Future<EngineConnection?> _readStateFile() async {
     try {

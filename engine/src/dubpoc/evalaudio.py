@@ -3,7 +3,7 @@
 - decode tracks from the MKV with ffmpeg (16 kHz mono float32)
 - Silero VAD (ONNX) for voice start/end
 - loudness, Japanese-bleed correlation
-- mlx-whisper transcription + language ID, word error rate
+- Whisper transcription + language ID (`stt`: mlx-whisper or faster-whisper by platform), word error rate
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import os
 import re
 import subprocess
 import sys
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -156,31 +155,18 @@ def proper_nouns(texts: list[str]) -> list[str]:
 
 
 # ------------------------------------------------------------------ whisper
-@lru_cache(maxsize=1)
-def _whisper_model(repo: str):
-    from mlx_whisper import load_models  # noqa: PLC0415
-
-    return load_models.load_model(repo)
-
-
 def transcribe_words(x: np.ndarray, repo: str = WHISPER_REPO, names: list[str] | None = None) -> list[dict]:
-    """Word list [{word, start, end}] for the whole track (English forced)."""
-    import mlx_whisper  # noqa: PLC0415
+    """Word list [{word, start, end}] for the whole track (English forced). Whisper by platform (`stt`)."""
+    from . import stt  # noqa: PLC0415
 
     prompt = ("Anime dub. Names: " + ", ".join(names) + ".") if names else None
-    r = mlx_whisper.transcribe(x, path_or_hf_repo=repo, language="en", word_timestamps=True,
-                               condition_on_previous_text=False, initial_prompt=prompt, verbose=None)
+    r = stt.transcribe(x, "en", repo=repo, word_timestamps=True, initial_prompt=prompt)
     return [{"word": w["word"].strip(), "start": float(w["start"]), "end": float(w["end"])}
             for s in r["segments"] for w in s.get("words", [])]
 
 
 def language_probs(x: np.ndarray, repo: str = WHISPER_REPO) -> dict[str, float]:
     """Whisper language-ID probabilities for a short clip."""
-    import mlx.core as mx  # noqa: PLC0415
-    from mlx_whisper import audio, decoding  # noqa: PLC0415
+    from . import stt  # noqa: PLC0415
 
-    m = _whisper_model(repo)
-    mel = audio.log_mel_spectrogram(x.astype(np.float32), n_mels=m.dims.n_mels)
-    mel = audio.pad_or_trim(mel, audio.N_FRAMES, axis=-2).astype(mx.float16)
-    _, probs = decoding.detect_language(m, mel)
-    return probs if isinstance(probs, dict) else probs[0]
+    return stt.language_probs(x, repo)

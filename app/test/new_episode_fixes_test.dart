@@ -1,3 +1,4 @@
+import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:aidub_studio/app/window.dart';
 import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,22 +29,22 @@ void main() {
     expect(text(tester, 'ainote-2-0'), "The AI thinks the words may be unclear — heard 'Four times, Erky.'");
     expect(find.text('The AI thinks the line may start or end at the wrong moment.'), findsOneWidget);
     expect(find.text('The AI thinks the voice may not sound like Ippo.'), findsOneWidget); // two checks, one note
-    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
-    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
+    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
+    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
     await tapKey(tester, 'fixmenu-2-wrong_words');
     expect(find.text('Refine · Wrong words · line 2'), findsOneWidget);
     await tapKey(tester, 'quick-cancel');
 
     // line 3: too long → "Too fast" preselected
     await tapKey(tester, 'fix-3');
-    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-3-too_fast'))).secondary, isFalse);
+    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-3-too_fast'))).secondary, isFalse);
     await tapKey(tester, 'fix-3');
 
     // line 1: only a minor hint → the AI noticed nothing worth saying, nothing preselected
     await tapKey(tester, 'fix-1');
     expect(find.byKey(const Key('ainote-1-0')), findsNothing);
     for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion']) {
-      expect(tester.widget<PushButton>(find.byKey(Key('fixmenu-1-$k'))).secondary, isTrue, reason: k);
+      expect(tester.widget<AppButton>(find.byKey(Key('fixmenu-1-$k'))).secondary, isTrue, reason: k);
     }
   });
 

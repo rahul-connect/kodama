@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:aidub_studio/core/platform/words.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
@@ -20,8 +22,8 @@ class KeyBadge extends ConsumerWidget {
     final sources = ref.watch(keyHandoverProvider);
     final src = sources.value?[name];
     final (label, color) = switch (src) {
-      'app' => ('Keychain', CupertinoColors.systemGreen),
-      'env' => ('.env', CupertinoColors.systemTeal),
+      'app' => (PlatformWords.keyStore, CupertinoColors.systemGrey),
+      'env' => ('.env', CupertinoColors.systemGrey),
       _ when sources.value == null => ('…', CupertinoColors.systemGrey),
       _ => ('Missing', CupertinoColors.systemOrange),
     };
@@ -43,7 +45,7 @@ class Badge extends StatelessWidget {
       );
 }
 
-/// A "Test" button for one provider and its last result (✓ / ✗ + what to do).
+/// A "Test" button for one provider and its last result (a grey check, or ⚠ + what to do).
 class TestButton extends ConsumerStatefulWidget {
   const TestButton(this.providerId, {super.key, this.beforeTest});
 
@@ -75,7 +77,7 @@ class _TestButtonState extends ConsumerState<TestButton> {
   }
 
   @override
-  Widget build(BuildContext context) => PushButton(
+  Widget build(BuildContext context) => AppButton(
         key: Key('test-${widget.providerId}'),
         controlSize: ControlSize.regular,
         secondary: true,
@@ -104,12 +106,11 @@ class TestResultLine extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final r = ref.watch(testResultsProvider)[providerId];
     if (r == null) return const SizedBox.shrink();
-    final t = MacosTheme.of(context).typography;
     return Padding(
       key: Key('result-$providerId'),
       padding: const EdgeInsets.only(top: 4),
       child: r.ok
-          ? Text('✓ ${r.message}', style: t.caption1.copyWith(color: CupertinoColors.systemGreen))
+          ? OkLine(r.message)
           : ErrorLine('${r.message}${(r.action ?? '').isEmpty ? '' : '  ${r.action}'}'),
     );
   }
@@ -147,7 +148,7 @@ class KeyRow extends ConsumerWidget {
       const SizedBox(width: 8),
       if (onRemove != null && src == 'app') ...[
         MacosTooltip(
-          message: 'Remove this key from the Keychain',
+          message: 'Remove this key from the ${PlatformWords.keyStore}',
           child: MacosIconButton(
             key: Key('remove-key-$name'),
             icon: const MacosIcon(CupertinoIcons.trash, size: 14),
@@ -305,9 +306,9 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(width: KeyRow.labelWidth - 8, child: Text('Colab', style: t.body)),
         if (signedIn) ...[
-          Text(s!.account == null ? 'Signed in' : 'Signed in as ${s.account}',
-              key: const Key('colab-signed-in'), style: t.body.copyWith(color: CupertinoColors.systemGreen)),
-          PushButton(
+          OkLine(s!.account == null ? 'Signed in' : 'Signed in as ${s.account}',
+              key: const Key('colab-signed-in'), style: t.body),
+          AppButton(
             key: const Key('colab-signout'),
             controlSize: ControlSize.regular,
             secondary: true,
@@ -317,7 +318,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
         ] else if (_checking && s == null)
           Text('Checking…', style: t.body.copyWith(color: MacosColors.secondaryLabelColor))
         else
-          PushButton(
+          AppButton(
             key: const Key('colab-signin'),
             controlSize: ControlSize.regular,
             onPressed: _busy ? null : () => _go(),
@@ -332,7 +333,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           SizedBox(width: 300, child: MacosTextField(key: const Key('colab-code'), controller: _code, placeholder: 'code')),
-          PushButton(
+          AppButton(
             key: const Key('colab-code-ok'),
             controlSize: ControlSize.regular,
             onPressed: _busy ? null : () => _go(code: _code.text),

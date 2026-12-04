@@ -1,0 +1,57 @@
+# CI on every push and pull request: engine tests + Flutter analyze/test, on macOS and Windows.
+# Windows is experimental (M7b): its jobs may fail without failing the run until it has been tested.
+name: CI
+on:
+  push:
+  pull_request:
+
+env:
+  FLUTTER_VERSION: "3.47.2"
+  UV_VERSION: "0.12.3"
+
+jobs:
+  engine:
+    name: Engine tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, experimental: false }
+          - { os: windows-latest, experimental: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: ffmpeg
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install ffmpeg; else choco install ffmpeg -y --no-progress; fi
+      - run: uv sync
+      - run: uv run pytest -q
+
+  app:
+    name: App analyze + tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, experimental: false }
+          - { os: windows-latest, experimental: true }
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

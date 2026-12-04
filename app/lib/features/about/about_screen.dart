@@ -1,21 +1,27 @@
 import 'package:flutter/cupertino.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../core/app_version.dart';
 import '../../core/ui/brand.dart';
 
 /// Same as `version:` in pubspec.yaml (test/brand_test.dart checks it).
-const appVersion = '1.0.0';
+export '../../core/app_version.dart';
 
 /// What Kodama is built on and under which licence (checked 2026-12-04 on each project's own page).
 const credits = [
   ('IndexTTS2', 'bilibili Index team', 'Makes the English voices', 'bilibili Model Use License Agreement'),
   ('Whisper', 'OpenAI', 'Checks the English speech (on the GPU)', 'MIT'),
-  ('mlx-whisper', 'Apple MLX', 'Listens to videos without subtitles (on this Mac)', 'MIT'),
+  ('mlx-whisper', 'Apple MLX', 'Listens to videos without subtitles (Apple silicon Macs)', 'MIT'),
+  ('faster-whisper', 'SYSTRAN', 'Listens to videos without subtitles (Intel Macs and Windows)', 'MIT'),
   ('audio-separator', 'nomadkaraoke', 'Separates voices from music and effects', 'MIT'),
   ('BS-RoFormer separation model', 'viperx', 'The model audio-separator uses', 'not stated by its author'),
   ('WeSpeaker ResNet34 voice model', 'WeSpeaker', 'Tells the characters\' voices apart', 'CC BY 4.0'),
   ('Silero VAD', 'Silero Team', 'Finds where speech starts and ends', 'MIT'),
-  ('FFmpeg', 'FFmpeg developers', 'Reads and writes videos', 'LGPL / GPL (your own install)'),
+  ('FFmpeg', 'FFmpeg developers',
+      'Reads and writes videos (downloaded during setup: builds by Martin Riedl for macOS, Gyan Doshi for Windows)',
+      'GPL-3.0'),
+  ('Python and uv', 'Python Software Foundation, Astral', 'Run Kodama\'s engine (installed during setup)',
+      'PSF License / MIT or Apache-2.0'),
   ('mpv and media_kit', 'mpv developers, media_kit', 'The player', 'LGPL 2.1+ / MIT'),
   ('Flutter and macos_ui', 'Google, macos_ui', 'The app', 'BSD-3-Clause / MIT'),
   ('Gemini and Groq', 'Google, Groq', 'Translation and line adaptation (your own keys)', 'their terms of service'),

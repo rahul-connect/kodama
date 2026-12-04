@@ -26,6 +26,7 @@ quit() {  # $1 = app folder name, $2 = bundle id
   fi
 }
 quit "$OLD_NAME" com.aidubstudio.aidubStudio
+quit "$NAME" io.github.your-username.kodama  # the M7a build before the GitHub user name was set
 quit "$NAME" "$BUNDLE_ID"
 mkdir -p "$DEST"
 rm -rf "${DEST:?}/$OLD_NAME" "${DEST:?}/$NAME"

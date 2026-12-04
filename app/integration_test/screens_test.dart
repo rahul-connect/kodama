@@ -6,6 +6,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:aidub_studio/core/engine/engine_supervisor.dart';
+import 'package:aidub_studio/core/engine/runtime.dart';
 import 'package:aidub_studio/core/ui/brand.dart';
 import 'package:aidub_studio/app/router.dart';
 import 'package:aidub_studio/app/window.dart';
@@ -20,7 +22,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../test/fakes.dart';
-import '../test/queue_screen_test.dart' show fakeScope;
+import '../test/queue_screen_test.dart' show conn, fakeScope;
 
 final _shot = GlobalKey();
 
@@ -55,8 +57,10 @@ Future<GoRouter> pumpApp(
   FakeEngineApi? api,
   bool setupDone = true,
   bool dark = false,
+  EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
 }) async {
   final scope = await fakeScope(
+    status: status,
     api: api ?? demoApi(),
     desktop: FakeDesktop(picked: [
       '/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv',
@@ -250,4 +254,25 @@ void main() {
     await tester.tap(find.byKey(const Key('advanced')));
     await capture(tester, 'min_settings_all');
   });
+
+  // M7b: the first run of a release build: the setup asks before installing, then shows the steps.
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('screens: first run ($label)', (tester) async {
+      final router = await pumpApp(tester, AppWindow.minSize,
+          dark: dark, setupDone: false, status: const EngineStatus(EnginePhase.needsInstall));
+      router.go('/setup');
+      await capture(tester, '${label}_setup_install');
+    });
+    testWidgets('screens: installing ($label)', (tester) async {
+      final router = await pumpApp(tester, AppWindow.minSize,
+          dark: dark,
+          setupDone: false,
+          status: const EngineStatus(EnginePhase.installing,
+              message: 'Installing Kodama\'s engine: Installing speech and audio tools (the longest step)…',
+              progress: InstallProgress(3, 'Installing speech and audio tools (the longest step)',
+                  detail: 'Prepared 61 packages in 2m 12s')));
+      router.go('/setup');
+      await capture(tester, '${label}_setup_installing');
+    });
+  }
 }

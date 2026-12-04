@@ -5,6 +5,7 @@ import '../api/engine_events.dart';
 import '../prefs/app_prefs.dart';
 import 'engine_launch.dart';
 import 'engine_supervisor.dart';
+import 'runtime.dart';
 
 part 'engine_providers.g.dart';
 
@@ -15,7 +16,7 @@ EngineSupervisor engineSupervisor(Ref ref) {
   final s = EngineSupervisor(
     launch: () {
       final p = ref.read(prefsProvider);
-      return EngineLaunch(engineDir: p.engineDir, uv: p.uvPath);
+      return EngineLaunch(engineDir: p.engineDir, uv: p.uvPath, runtime: RuntimePaths.bundled());
     },
     previousPid: prefs.lastEnginePid,
     rememberPid: prefs.rememberEnginePid,

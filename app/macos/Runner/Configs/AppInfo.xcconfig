@@ -8,10 +8,10 @@
 PRODUCT_NAME = Kodama
 
 // The application's bundle identifier
-// io.github.<GitHub username>.kodama. git config has no GitHub username yet: replace your-username
-// (also in Runner.xcodeproj RunnerTests and tool/install_dev_app.sh). Settings and keys of the old
-// com.aidubstudio.aidubStudio build are copied over on the first start (MainFlutterWindow.swift, keys_store.dart).
-PRODUCT_BUNDLE_IDENTIFIER = io.github.your-username.kodama
+// io.github.<GitHub username>.kodama (also in Runner.xcodeproj for RunnerTests). Settings and keys of the
+// old builds (com.aidubstudio.aidubStudio, io.github.your-username.kodama) are copied over on the first
+// start (MainFlutterWindow.swift PrefsMigration, keys_store.dart).
+PRODUCT_BUNDLE_IDENTIFIER = io.github.rahul-connect.kodama
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 Rahul Agarwal

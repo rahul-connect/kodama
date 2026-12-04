@@ -855,9 +855,15 @@ async def patch_series_names(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(seriesmod.set_series_names, seriesmod.sid(name), b.get("names")))
 
 
+STOP: asyncio.Event | None = None  # set by serve(); the shutdown endpoint sets it (no signals: Windows has none)
+
+
 @routes.post(f"/{API}/shutdown")
 async def shutdown(request: web.Request) -> web.Response:
-    asyncio.get_running_loop().call_later(0.2, os.kill, os.getpid(), signal.SIGINT)
+    if STOP is not None:
+        asyncio.get_running_loop().call_later(0.2, STOP.set)
+    else:
+        asyncio.get_running_loop().call_later(0.2, os.kill, os.getpid(), signal.SIGINT)
     return web.json_response({"ok": True, "message": "shutting down"})
 
 
@@ -988,10 +994,14 @@ def serve(host: str = "127.0.0.1", port: int = 0) -> None:
         print(json.dumps(info), flush=True)
         if again := engine.reattach_remote():
             log.info("re-attached to remote runs of %s", ", ".join(again))
-        stop = asyncio.Event()
+        global STOP
+        stop = STOP = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except NotImplementedError:  # Windows: plain handlers (Ctrl-C; the app uses /v1/shutdown)
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
         await stop.wait()
         print(json.dumps({"event": "stopping"}), flush=True)
         await runner.cleanup()  # on_shutdown: pauses local steps, leaves remote runs going

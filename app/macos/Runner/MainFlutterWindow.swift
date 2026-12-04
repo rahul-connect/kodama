@@ -24,7 +24,8 @@ class MainFlutterWindow: NSWindow {
 /// Copy them over once, before Flutter reads them. The output folder is left at the new default (~/Movies/Kodama)
 /// when it was the old default; files already in ~/Movies/AI Dub Studio stay where they are.
 enum PrefsMigration {
-  static let oldDomains = ["com.aidubstudio.aidubStudio"]
+  // Newest first: the M7a build used a placeholder id before the GitHub user name was set.
+  static let oldDomains = ["io.github.your-username.kodama", "com.aidubstudio.aidubStudio"]
   static let doneKey = "flutter.migrated_from_ai_dub_studio"
 
   static func run() {
@@ -33,7 +34,7 @@ enum PrefsMigration {
     let oldOutput = NSHomeDirectory() + "/Movies/AI Dub Studio"
     for name in oldDomains {
       guard let old = d.persistentDomain(forName: name), !old.isEmpty else { continue }
-      for (k, v) in old where k.hasPrefix("flutter.") && d.object(forKey: k) == nil {
+      for (k, v) in old where k.hasPrefix("flutter.") && k != doneKey && d.object(forKey: k) == nil {
         if k == "flutter.output_dir", (v as? String) == oldOutput { continue }
         d.set(v, forKey: k)
       }

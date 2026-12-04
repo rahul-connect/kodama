@@ -2,6 +2,7 @@ import '../../../core/ui/brand.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/prefs/app_prefs.dart';
@@ -123,7 +124,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
             label: Text('Lines the AI suggests checking (${s.flaggedCount})', style: t.caption1),
           ),
         if (s.lines.dubbed && widget.describe == null)
-          PushButton(
+          AppButton(
             key: const Key('describe-open'),
             controlSize: ControlSize.small,
             secondary: true,
@@ -248,10 +249,10 @@ class _LineTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: current
-            ? theme.primaryColor.withValues(alpha: 0.12)
+            ? Brand.strong(context).withValues(alpha: 0.07)
             : Brand.card(context),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: current ? theme.primaryColor : theme.dividerColor),
+        border: Border.all(color: current ? Brand.strong(context).withValues(alpha: 0.5) : theme.dividerColor),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         MouseRegion(
@@ -267,7 +268,7 @@ class _LineTile extends StatelessWidget {
                   Text(clock(l.start), style: t.caption1.copyWith(color: dim, fontFeatures: const [FontFeature.tabularFigures()])),
                   Text(l.character ?? 'Unknown', key: Key('char-${l.id}'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
                   if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
-                  if (l.pending) Badge('Fix waiting', Brand.vermilion, key: Key('pending-${l.id}')),
+                  if (l.pending) Badge('Fix waiting', CupertinoColors.systemGrey, key: Key('pending-${l.id}')),
                   if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
                   if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
                 ]),
@@ -284,7 +285,7 @@ class _LineTile extends StatelessWidget {
                         if (l.take != null) l.take!.text,
                       ].join(', ')}',
                       key: Key('take-${l.id}'),
-                      style: t.caption1.copyWith(color: Brand.vermilion),
+                      style: t.caption1.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
               ]),
@@ -308,7 +309,7 @@ class _LineTile extends StatelessWidget {
     );
   }
 
-  static Widget _small(String label, VoidCallback onPressed, Key key) => PushButton(
+  static Widget _small(String label, VoidCallback onPressed, Key key) => AppButton(
         key: key,
         controlSize: ControlSize.small,
         secondary: true,
@@ -330,7 +331,7 @@ class _FixMenu extends StatelessWidget {
     final t = MacosTheme.of(context).typography;
     final notes = aiNotes(original);
     final chosen = preselect ?? aiFix(original);
-    Widget b(String key, String label) => PushButton(
+    Widget b(String key, String label) => AppButton(
           key: Key('fixmenu-${line.id}-$key'),
           controlSize: ControlSize.small,
           secondary: chosen != key,
@@ -508,7 +509,7 @@ class _EditorState extends State<_Editor> {
             ),
             Text(n.setByYou ? 'set by you, whole series' : 'for the whole series', style: t.caption1),
             if (n.setByYou || widget.state.nameFixes[n.name] != null)
-              PushButton(
+              AppButton(
                 key: Key('edit-say-auto-${n.name}'),
                 controlSize: ControlSize.small,
                 secondary: true,
@@ -522,9 +523,9 @@ class _EditorState extends State<_Editor> {
         ],
         const SizedBox(height: 10),
         Wrap(spacing: 8, children: [
-          PushButton(key: const Key('edit-save'), controlSize: ControlSize.regular, onPressed: _save, child: const Text('Add fix')),
+          AppButton(key: const Key('edit-save'), controlSize: ControlSize.regular, onPressed: _save, child: const Text('Add fix')),
           if (widget.state.fixes.containsKey(widget.line.id))
-            PushButton(
+            AppButton(
               key: const Key('edit-undo'),
               controlSize: ControlSize.regular,
               secondary: true,
@@ -535,7 +536,7 @@ class _EditorState extends State<_Editor> {
               },
               child: const Text('Undo fix'),
             ),
-          PushButton(controlSize: ControlSize.regular, secondary: true, onPressed: widget.onDone, child: const Text('Cancel')),
+          AppButton(controlSize: ControlSize.regular, secondary: true, onPressed: widget.onDone, child: const Text('Cancel')),
         ]),
       ]),
     );
@@ -561,9 +562,9 @@ class _ApplyBar extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Brand.vermilion.withValues(alpha: 0.08),
+        color: Brand.strong(context).withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Brand.vermilion.withValues(alpha: 0.35)),
+        border: Border.all(color: Brand.strong(context).withValues(alpha: 0.2)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (n > 0) ...[
@@ -588,14 +589,14 @@ class _ApplyBar extends StatelessWidget {
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [
             if (n > 0)
-            PushButton(
+            AppButton(
               key: const Key('apply'),
               controlSize: ControlSize.regular,
               onPressed: busy || state.applying ? null : controller.apply,
               child: Text(state.applying ? 'Starting…' : 'Apply fixes'),
             ),
             if (state.undo.isNotEmpty)
-              PushButton(
+              AppButton(
                 key: const Key('undo'),
                 controlSize: ControlSize.regular,
                 secondary: true,
@@ -603,7 +604,7 @@ class _ApplyBar extends StatelessWidget {
                 child: const Text('Undo'),
               ),
             if (state.fixes.isNotEmpty || state.nameFixes.isNotEmpty)
-              PushButton(
+              AppButton(
                 key: const Key('discard'),
                 controlSize: ControlSize.regular,
                 secondary: true,

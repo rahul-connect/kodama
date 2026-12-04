@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../../core/api/engine_api.dart';
@@ -138,14 +139,13 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
 
   Widget _box({Key? key, required Widget child, bool selected = false}) => Builder(
         builder: (context) {
-          final theme = MacosTheme.of(context);
           return Container(
             key: key,
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: selected ? theme.primaryColor : CupertinoColors.systemGrey4),
+              border: Border.all(color: selected ? Brand.strong(context) : CupertinoColors.systemGrey4),
             ),
             child: child,
           );
@@ -192,14 +192,14 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              PushButton(
+              AppButton(
                 key: Key('sample-${c.name}'),
                 controlSize: ControlSize.regular,
                 secondary: true,
                 onPressed: r.quality == 'none' ? null : () => _play((api) => api.voiceSample(widget.seriesId, c.name)),
                 child: const Text('▶ Sample'),
               ),
-              PushButton(
+              AppButton(
                 key: Key('rename-${c.name}'),
                 controlSize: ControlSize.regular,
                 secondary: true,
@@ -207,7 +207,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
                 child: const Text('Rename'),
               ),
               if (others.isNotEmpty)
-                PushButton(
+                AppButton(
                   key: Key('merge-${c.name}'),
                   controlSize: ControlSize.regular,
                   secondary: true,
@@ -215,7 +215,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
                   child: const Text('Merge'),
                 ),
               if (c.candidates.isNotEmpty)
-                PushButton(
+                AppButton(
                   key: Key('reference-${c.name}'),
                   controlSize: ControlSize.regular,
                   secondary: true,
@@ -240,7 +240,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(width: 220, child: MacosTextField(key: const Key('rename-field'), controller: _rename)),
-            PushButton(
+            AppButton(
               key: const Key('rename-save'),
               controlSize: ControlSize.regular,
               onPressed: _busy
@@ -270,7 +270,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
               onChanged: (v) => setState(() => _mergeInto = v),
               items: [for (final n in others) MacosPopupMenuItem(value: n, child: Text(n))],
             ),
-            PushButton(
+            AppButton(
               key: const Key('merge-go'),
               controlSize: ControlSize.regular,
               onPressed: _busy || _mergeInto == null ? null : () => _patch({'merge': {'from': c.name, 'into': _mergeInto}}),
@@ -314,7 +314,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                PushButton(
+                AppButton(
                   key: const Key('ref-use'),
                   controlSize: ControlSize.regular,
                   onPressed: _busy || _picked.isEmpty
@@ -325,7 +325,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
                           ]}}),
                   child: Text('Use ${_picked.length} clip${_picked.length == 1 ? '' : 's'}'),
                 ),
-                PushButton(
+                AppButton(
                   key: const Key('ref-auto'),
                   controlSize: ControlSize.regular,
                   secondary: true,

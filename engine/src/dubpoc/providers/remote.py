@@ -57,10 +57,13 @@ def tool(name: str, install: str) -> str:
     if os.environ.get("AIDUB_NO_REMOTE_TOOLS"):  # tests: never reach a real GPU account
         exe = None
     else:
-        exe = shutil.which(name) or (str(LOCAL_BIN / name) if (LOCAL_BIN / name).exists() else None)
+        local = [LOCAL_BIN / n for n in (name, f"{name}.exe")]  # Windows: colab.exe, kaggle.exe
+        exe = shutil.which(name) or next((str(p) for p in local if p.exists()), None)
     if not exe:
-        raise GPUProviderError(ErrorInfo(f"{name}_cli_missing", f"The {name} command-line tool is not installed.",
-                                         f"Install it once: `{install}`, then start the job again."))
+        # A release app installs these tools itself (AIDUB_TOOLS_BIN = its runtime folder): no command for the user.
+        action = ("Reinstall Kodama's tools (Settings → Advanced), then start the job again."
+                  if os.environ.get("AIDUB_TOOLS_BIN") else f"Install it once: `{install}`, then start the job again.")
+        raise GPUProviderError(ErrorInfo(f"{name}_cli_missing", f"The {name} command-line tool is not installed.", action))
     return exe
 
 

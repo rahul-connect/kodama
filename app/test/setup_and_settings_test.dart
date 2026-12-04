@@ -41,7 +41,9 @@ void main() {
     expect(find.text('Any language → English for now'), findsOneWidget);
 
     // 1. scan
-    expect(text(tester, 'scan-Mac'), 'Apple M1, 8 GB memory, macOS 15.6.1');
+    expect(text(tester, 'scan-Mac'), 'Apple silicon (Apple M1), macOS 15.6.1');
+    expect(text(tester, 'scan-Memory'), '8 GB');
+    expect(text(tester, 'scan-Free disk space'), '40 GB');
     expect(text(tester, 'scan-Graphics'), contains('cloud GPU'));
     expect(text(tester, 'scan-Video tools'), 'ffmpeg 7.0 found');
     await next(tester);
@@ -74,7 +76,7 @@ void main() {
 
     // 4. check: Gemini + the chosen GPU
     expect(api.calls, containsAll(['test gemini', 'test colab']));
-    expect(find.text('✓ gemini works.'), findsOneWidget);
+    expect(find.text('gemini works.'), findsOneWidget); // an OK result: grey check + words
     await tester.tap(find.byKey(const Key('finish')));
     await settle(tester);
     expect(find.text('LIBRARY'), findsOneWidget);
@@ -153,7 +155,7 @@ void main() {
       child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
     ));
     await settle(tester);
-    expect(text(tester, 'colab-signed-in'), 'Signed in as me@example.com');
+    expect(find.descendant(of: find.byKey(const Key('colab-signed-in')), matching: find.text('Signed in as me@example.com')), findsOneWidget);
     expect(find.byKey(const Key('colab-signin')), findsNothing);
     expect(find.textContaining('compute units'), findsOneWidget); // Colab's quota, once
     expect(find.textContaining('not tracked here'), findsOneWidget); // Manual: a plain note

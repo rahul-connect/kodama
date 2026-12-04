@@ -17,7 +17,7 @@ class TickBox extends StatelessWidget {
     final theme = MacosTheme.of(context);
     final dark = theme.brightness.isDark;
     final enabled = onChanged != null;
-    final accent = theme.primaryColor.withValues(alpha: enabled ? 1 : 0.4);
+    final accent = (dark ? const Color(0xFFF3ECE2) : const Color(0xFF141A28)).withValues(alpha: enabled ? 1 : 0.4); // ink / paper, like primary buttons
     final box = Container(
       width: 16,
       height: 16,
@@ -26,7 +26,7 @@ class TickBox extends StatelessWidget {
         border: value ? null : Border.all(color: dark ? const Color(0x73FFFFFF) : const Color(0x59000000)),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: value ? const MacosIcon(CupertinoIcons.checkmark_alt, size: 13, color: CupertinoColors.white) : null,
+      child: value ? MacosIcon(CupertinoIcons.checkmark_alt, size: 13, color: dark ? const Color(0xFF141A28) : CupertinoColors.white) : null,
     );
     return Semantics(
       checked: value,

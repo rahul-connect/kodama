@@ -1,3 +1,4 @@
+import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:aidub_studio/app/window.dart';
 import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/ui/tick_box.dart';
@@ -22,7 +23,7 @@ void main() {
     return api;
   }
 
-  PushButton dubButton(WidgetTester tester) => tester.widget<PushButton>(find.byKey(const Key('dub')));
+  AppButton dubButton(WidgetTester tester) => tester.widget<AppButton>(find.byKey(const Key('dub')));
 
   group('the add-video card says what each video is dubbed from', () {
     testWidgets('English subtitles, translated subtitles, made from the speech', (tester) async {

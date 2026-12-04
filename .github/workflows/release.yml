@@ -1,0 +1,80 @@
+# Release on a tag v* (e.g. v1.0.0): the universal macOS dmg and the Windows installer, attached to the GitHub
+# Release with fixed names, so these links always give the newest version:
+#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-mac.dmg
+#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-Setup-windows.exe
+# No secrets: the builds are ad-hoc / unsigned and the release uses the workflow's own GITHUB_TOKEN.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: "3.47.2"
+  UV_VERSION: "0.12.3"
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: app/tool/build_release_mac.sh
+        env:
+          UV_VERSION: ${{ env.UV_VERSION }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kodama-mac.dmg
+          path: app/build/dist/Kodama-mac.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - run: pwsh app/tool/build_release_windows.ps1
+        env:
+          UV_VERSION: ${{ env.UV_VERSION }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kodama-Setup-windows.exe
+          path: app/build/dist/Kodama-Setup-windows.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the asset names
+        run: ls -l dist && test -f dist/Kodama-mac.dmg && test -f dist/Kodama-Setup-windows.exe
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Kodama ${{ github.ref_name }}
+          files: |
+            dist/Kodama-mac.dmg
+            dist/Kodama-Setup-windows.exe
+          fail_on_unmatched_files: true
+          generate_release_notes: true

@@ -55,7 +55,7 @@ final class ReviewProvider extends $AsyncNotifierProvider<Review, ReviewState> {
   }
 }
 
-String _$reviewHash() => r'74c14c25a4ab2b5eca2eb361cdd1d04450b9491e';
+String _$reviewHash() => r'a30c5d059dab10ed88297920e6f101f31277c860';
 
 /// The review screen of one job: video info, lines, names, the pending fixes and "Apply fixes"
 /// (one re-dub of only those lines in one GPU run).

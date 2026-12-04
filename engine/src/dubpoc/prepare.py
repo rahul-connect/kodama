@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 from .paths import COLAB_DIR, DATA_ROOT
-from . import glossary, mux, songs, subtitles
+from . import glossary, mux, songs, stt, subtitles
 from .clips import clip_dir, clip_id
 from .drive import drive_dir
 from . import characters, llm, speaker_resolve
@@ -130,7 +130,7 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
         print(f"Translating the {source.lang_name(sub_lang)} subtitles to English (timing kept)...")
         return source.translate_subs(sub, sub_lang, start, dur, cdir / "english_ai.ass", cache, known), info
     # no usable text subtitles: transcribe on this Mac
-    print(f"No text subtitles: transcribing the {source.lang_name(lang)} speech on this Mac (mlx-whisper)...")
+    print(f"No text subtitles: transcribing the {source.lang_name(lang)} speech on this computer ({stt.label()})...")
     x = audio16k(video, start, dur, track)
     vocals = cdir / "results" / "vocals.flac"
     old = json.loads((cdir / "job_meta.json").read_text()) if (cdir / "job_meta.json").exists() else {}

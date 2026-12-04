@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../voices/presentation/voice_tools.dart';
@@ -46,7 +47,7 @@ class QuickMenu extends StatelessWidget {
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
       decoration: BoxDecoration(
-        color: Brand.vermilion.withValues(alpha: 0.08),
+        color: Brand.strong(context).withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -56,7 +57,7 @@ class QuickMenu extends StatelessWidget {
             Text('$what:', key: const Key('quick-what'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
             if (ids.isNotEmpty)
               for (final k in quickKinds)
-                PushButton(
+                AppButton(
                   key: Key('quick-$k'),
                   controlSize: ControlSize.small,
                   secondary: true,
@@ -64,7 +65,7 @@ class QuickMenu extends StatelessWidget {
                   child: Text(fixKindText(k)),
                 ),
             if (onDescribe != null)
-              PushButton(
+              AppButton(
                 key: const Key('quick-describe'),
                 controlSize: ControlSize.small,
                 secondary: true,
@@ -204,7 +205,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
             const SizedBox(height: 3),
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final v in m)
-                PushButton(
+                AppButton(
                   key: Key('voice-${v.character}'),
                   controlSize: ControlSize.regular,
                   onPressed: () => _voice(v.character),
@@ -217,7 +218,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
           const SizedBox(height: 3),
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final c in chars)
-              PushButton(
+              AppButton(
                 key: Key('char-pick-$c'),
                 controlSize: ControlSize.small,
                 secondary: true,
@@ -227,7 +228,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
           ]),
           if (widget.state.lines.seriesId != null && lines.firstOrNull?.character != null) ...[
             const SizedBox(height: 8),
-            PushButton(
+            AppButton(
               key: const Key('voice-tools-open'),
               controlSize: ControlSize.small,
               secondary: true,
@@ -259,7 +260,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
                 enabled: !_busy.contains(l.id)),
             const SizedBox(height: 3),
             Wrap(spacing: 6, children: [
-              PushButton(
+              AppButton(
                 key: Key('readapt-${l.id}'),
                 controlSize: ControlSize.small,
                 secondary: true,
@@ -267,7 +268,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
                 child: Text(_busy.contains(l.id) ? 'Writing…' : 'Re-adapt from subtitle'),
               ),
               if (widget.kind == 'too_fast')
-                PushButton(
+                AppButton(
                   key: Key('shorter-${l.id}'),
                   controlSize: ControlSize.small,
                   secondary: true,
@@ -314,9 +315,9 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Brand.vermilion.withValues(alpha: 0.06),
+        color: Brand.strong(context).withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Brand.vermilion.withValues(alpha: 0.3)),
+        border: Border.all(color: Brand.strong(context).withValues(alpha: 0.2)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: t.headline),
@@ -330,13 +331,13 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
           if (needsSave)
-            PushButton(
+            AppButton(
               key: const Key('quick-save'),
               controlSize: ControlSize.regular,
               onPressed: _busy.isNotEmpty ? null : _save,
               child: const Text('Add fix'),
             ),
-          PushButton(
+          AppButton(
             key: const Key('quick-cancel'),
             controlSize: ControlSize.regular,
             secondary: true,
@@ -470,13 +471,13 @@ class _DescribeBoxState extends ConsumerState<DescribeBox> {
         ),
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          PushButton(
+          AppButton(
             key: const Key('describe-go'),
             controlSize: ControlSize.regular,
             onPressed: _busy ? null : _ask,
             child: Text(_busy ? 'Thinking…' : 'Suggest fixes'),
           ),
-          PushButton(
+          AppButton(
             key: const Key('describe-close'),
             controlSize: ControlSize.regular,
             secondary: true,
@@ -523,13 +524,13 @@ class _DescribeBoxState extends ConsumerState<DescribeBox> {
           if (d.fixes.isNotEmpty || d.names.isNotEmpty) ...[
             const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
-              PushButton(
+              AppButton(
                 key: const Key('describe-add'),
                 controlSize: ControlSize.regular,
                 onPressed: chosen == 0 ? null : _add,
                 child: Text('Add $chosen fix${chosen == 1 ? '' : 'es'}'),
               ),
-              PushButton(
+              AppButton(
                 key: const Key('describe-dismiss'),
                 controlSize: ControlSize.regular,
                 secondary: true,
@@ -609,14 +610,14 @@ class _LineVersionsState extends ConsumerState<LineVersions> {
                 style: t.caption1,
               ),
               if (x.audio)
-                PushButton(
+                AppButton(
                   key: Key('vplay-$id-${x.version}'),
                   controlSize: ControlSize.mini,
                   secondary: true,
                   onPressed: () => _play(x),
                   child: const Text('▶'),
                 ),
-              PushButton(
+              AppButton(
                 key: Key('revert-$id-${x.version}'),
                 controlSize: ControlSize.mini,
                 secondary: true,

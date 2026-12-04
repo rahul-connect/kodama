@@ -1,6 +1,6 @@
 [project]
 name = "dubpoc"
-version = "0.1.0"
+version = "1.0.0"
 description = "Kodama engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,9 @@ dependencies = [
     "numpy>=2.0",
     "soundfile>=0.12",
     "onnxruntime>=1.20",
-    "mlx-whisper>=0.4",
+    # speech-to-text on this computer (dubpoc.stt): mlx-whisper on Apple Silicon, faster-whisper (CPU) elsewhere
+    "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "faster-whisper>=1.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "aiohttp>=3.9",
 ]
 

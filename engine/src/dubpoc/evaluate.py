@@ -1,7 +1,7 @@
 """`uv run evaluate A.mkv B.mkv ...` — compare dub versions line by line against the
 original Japanese. Writes output/eval/report.html (+ summary.txt) and prints a summary.
 
-Per dubbed line: timing offsets vs. the Japanese voice (VAD), clarity (mlx-whisper
+Per dubbed line: timing offsets vs. the Japanese voice (VAD), clarity (Whisper,
 WER vs dub_text), leftover Japanese (whisper language ID + vocal-bleed correlation),
 voice match (speaker-embedding cosine), loudness vs original, and an advisory
 Gemini judge (emotion match, naturalness).
@@ -22,6 +22,8 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+
+from . import stt
 
 from .paths import COLAB_DIR, DATA_ROOT
 from . import evalaudio as ea
@@ -646,7 +648,7 @@ The Japanese baseline shows how consistent the real actor is (shouting, whisperi
 <li>Timing: Silero VAD on the separated original vocals (or the mixed Japanese track when no vocals are available) and on
 the English voice (English track minus the original background when vocals are available, else the English track).
 Flag if start or end differs by more than {TIMING_FLAG_MS} ms.</li>
-<li>Clarity: mlx-whisper ({html.escape(ea.WHISPER_REPO)}) transcription of the English track; words assigned to lines by
+<li>Clarity: Whisper ({html.escape(ea.WHISPER_REPO)}, {stt.label()}) transcription of the English track; words assigned to lines by
 time; WER vs dub_text after normalising case, punctuation, contractions and stammers. Character names are given to
 whisper as a hint.</li>
 <li>Leftover Japanese: whisper language-ID probability of Japanese in each dubbed line's window, plus (with separated

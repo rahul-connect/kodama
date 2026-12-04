@@ -4,6 +4,8 @@ import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:aidub_studio/core/platform/words.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
@@ -39,7 +41,7 @@ class JobTile extends ConsumerWidget {
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
       if (j.output != null && (j.state == JobState.done || j.state == JobState.partial) && !j.running) ...[
         _btn('Watch & review', () => GoRouter.of(context).go('/review/${j.id}'), key: Key('review-${j.id}')),
-        _btn('Show in Finder', () => ref.read(desktopProvider).showInFinder(j.output!),
+        _btn('Show in ${PlatformWords.fileManager}', () => ref.read(desktopProvider).showInFinder(j.output!),
             key: Key('finder-${j.id}'), secondary: true),
         _btn('Open in another player', () => ref.read(desktopProvider).open(j.output!),
             key: Key('open-${j.id}'), secondary: true),
@@ -105,8 +107,8 @@ class JobTile extends ConsumerWidget {
       return switch (j.state) {
         JobState.done => 'English subtitles added (no dub)',
         JobState.failed => 'Stopped',
-        JobState.queued => 'Waiting to start: English subtitles only, on this Mac',
-        _ => 'Making English subtitles on this Mac (no dub, no GPU)',
+        JobState.queued => 'Waiting to start: English subtitles only, on ${PlatformWords.thisComputer}',
+        _ => 'Making English subtitles on ${PlatformWords.thisComputer} (no dub, no GPU)',
       };
     }
     final p = providerName(j.gpuProvider);
@@ -119,7 +121,7 @@ class JobTile extends ConsumerWidget {
       JobState.queued => manual ? 'Waiting to start (you will run the notebook)' : 'Waiting to start on $p',
       JobState.paused => manual ? 'Resume continues where it stopped' : 'Resume continues on your $p',
       JobState.waitingGpu when manual => 'Waiting for you: run the notebook, then bring back the results',
-      _ => manual ? 'Preparing on this Mac' : 'Running on your $p',
+      _ => manual ? 'Preparing on ${PlatformWords.thisComputer}' : 'Running on your $p',
     };
   }
 
@@ -134,7 +136,7 @@ class JobTile extends ConsumerWidget {
         _ => false,
       };
 
-  static Widget _btn(String label, VoidCallback onPressed, {Key? key, bool secondary = false}) => PushButton(
+  static Widget _btn(String label, VoidCallback onPressed, {Key? key, bool secondary = false}) => AppButton(
         key: key,
         controlSize: ControlSize.regular,
         secondary: secondary,
@@ -212,7 +214,7 @@ class _StateBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = switch (state) {
       _ when cancelled => CupertinoColors.systemGrey,
-      JobState.done => CupertinoColors.systemGreen,
+      JobState.done => CupertinoColors.systemGrey,
       JobState.failed => CupertinoColors.systemRed,
       JobState.paused || JobState.partial => CupertinoColors.systemOrange,
       JobState.queued => CupertinoColors.systemGrey,
@@ -309,7 +311,7 @@ class _DetailsLink extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Text(open ? 'Hide details' : 'Details',
-              style: MacosTheme.of(context).typography.caption1.copyWith(color: MacosTheme.of(context).primaryColor)),
+              style: MacosTheme.of(context).typography.caption1.copyWith(color: Brand.strong(context), decoration: TextDecoration.underline)),
         ),
       );
 }
@@ -377,7 +379,7 @@ Future<void> showJobLog(BuildContext context, WidgetRef ref, Job j) async {
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerRight,
-            child: PushButton(
+            child: AppButton(
               key: const Key('log-close'),
               controlSize: ControlSize.large,
               onPressed: () => Navigator.of(ctx).pop(),

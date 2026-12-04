@@ -1,3 +1,4 @@
+import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
 import 'package:aidub_studio/features/voices/presentation/voice_tools.dart';
 import 'package:flutter/widgets.dart';
@@ -48,7 +49,7 @@ void main() {
     expect(text(tester, 'voice-ref-Ippo'), 'Reference: 4.4 s · usable · picked automatically');
     await pumpTools(tester, api, 'Itagaki');
     expect(text(tester, 'voice-warn-Itagaki'), startsWith('⚠ no good voice reference yet: only 1.7 s'));
-    expect(tester.widget<PushButton>(find.byKey(const Key('sample-Itagaki'))).onPressed, isNull);
+    expect(tester.widget<AppButton>(find.byKey(const Key('sample-Itagaki'))).onPressed, isNull);
     await pumpTools(tester, api, 'Nobody');
     expect(find.byKey(const Key('no-saved-voice')), findsOneWidget);
   });

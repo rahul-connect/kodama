@@ -34,13 +34,16 @@ uv run job import-results <id> <results.zip>                                    
 uv run job start <id> --gpu colab     # or kaggle: runs remotely, imports by itself (M2); start again re-attaches
 uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <app-data>/engine.json
 cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
-app/tool/install_dev_app.sh  # build the app into ~/Applications (dev, until the M7 installer)
+app/tool/install_dev_app.sh  # build the app into ~/Applications (dev: uses this repo's engine)
+app/tool/build_release_mac.sh  # M7b: universal Kodama-mac.dmg that works without this repo (app/build/dist/)
 uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
 ```
 
 - Engine changes must keep `uv run pytest` and the evaluator passing.
 - No PyTorch on the Mac (8 GB M1). It is blocked by the `override-dependencies` setting in the
-  root `pyproject.toml`. mlx-whisper and ONNX are fine.
+  root `pyproject.toml`. mlx-whisper, faster-whisper (CTranslate2) and ONNX are fine.
+- `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows) and the release on tags `v*`
+  (Kodama-mac.dmg + Kodama-Setup-windows.exe on the GitHub Release). Not pushed anywhere yet.
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) live in `.env` locally and in Colab Secrets. They
   never go into a job zip, a log or a commit.
 - Keep summaries short; put long outputs in files.

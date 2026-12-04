@@ -1,15 +1,21 @@
+import 'dart:io';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:aidub_studio/core/platform/words.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/hardware.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/brand.dart';
 import '../../settings/application/key_handover.dart';
 import '../../settings/presentation/provider_widgets.dart';
 import '../../shell/engine_banner.dart';
+import 'runtime_install.dart' show hardwareProvider;
 
 /// `GET /v1/system`, read once per wizard run.
 final systemInfoProvider = FutureProvider.autoDispose<SystemInfo?>((ref) async {
@@ -51,7 +57,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
   final _keys = {'gemini': TextEditingController(), 'groq': TextEditingController(), 'kaggle': TextEditingController()};
   bool _checking = false;
 
-  static const titles = ['Your Mac', 'How to dub', 'Keys and sign-in', 'Check'];
+  static final titles = [Platform.isWindows ? 'Your PC' : 'Your Mac', 'How to dub', 'Keys and sign-in', 'Check'];
 
   @override
   void dispose() {
@@ -112,7 +118,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                   ),
                 ] else
                   Expanded(child: Text('Set up ${Brand.name}', style: t.largeTitle, overflow: TextOverflow.ellipsis)),
-                PushButton(
+                AppButton(
                   key: const Key('skip-setup'),
                   controlSize: ControlSize.regular,
                   secondary: true,
@@ -132,12 +138,12 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                           color: i == _step ? null : CupertinoColors.systemGrey)),
               ]),
               const SizedBox(height: 16),
-              const EngineBanner(),
+              EngineBanner(allowInstall: !_blocked),
               Expanded(child: SingleChildScrollView(child: _body(t))),
               const SizedBox(height: 12),
               Row(children: [
                 if (_step > 0)
-                  PushButton(
+                  AppButton(
                     key: const Key('back'),
                     controlSize: ControlSize.large,
                     secondary: true,
@@ -146,14 +152,14 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                   ),
                 const Spacer(),
                 if (_step < titles.length - 1)
-                  PushButton(
+                  AppButton(
                     key: const Key('next'),
                     controlSize: ControlSize.large,
-                    onPressed: ref.watch(engineApiProvider) == null ? null : _next,
+                    onPressed: ref.watch(engineApiProvider) == null || _step == 0 && _blocked ? null : _next,
                     child: const Text('Continue'),
                   )
                 else
-                  PushButton(
+                  AppButton(
                     key: const Key('finish'),
                     controlSize: ControlSize.large,
                     onPressed: _checking ? null : _finish,
@@ -175,41 +181,70 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
       };
 
   Widget _scan(MacosTypography t) {
-    final sys = ref.watch(systemInfoProvider);
-    if (sys.isLoading || sys.value == null && !sys.hasError) {
-      return const Row(children: [ProgressCircle(radius: 8), SizedBox(width: 10), Text('Looking at this Mac…')]);
-    }
-    if (sys.hasError) return Text('Could not read the system: ${sys.error}', style: t.body);
-    final s = sys.value!;
-    final rows = <(String, String, bool)>[
-      ('Mac', '${s.chip}, ${s.ramGb ?? '?'} GB memory, ${s.os}', true),
-      ('Free disk space', '${s.diskFreeGb ?? '?'} GB${(s.diskFreeGb ?? 99) < 10 ? ' (a full episode needs about 5 GB)' : ''}',
-          (s.diskFreeGb ?? 99) >= 10),
-      (
-        'Graphics',
-        s.gpuKind == 'nvidia'
-            ? '${s.gpuName} (NVIDIA)'
-            : '${s.gpuName ?? 'No NVIDIA card'}: voices will be made on a cloud GPU (your own account)',
-        true
-      ),
-      ('Video tools', s.ffmpeg != null ? 'ffmpeg ${s.ffmpeg} found' : 'ffmpeg is missing (needed to read and write videos)',
-          s.ffmpeg != null),
+    final hw = ref.watch(hardwareProvider);
+    final status = ref.watch(engineStatusProvider).value;
+    final running = status?.isRunning ?? false;
+    final sys = running ? ref.watch(systemInfoProvider) : null;
+    final s = sys?.value;
+    final checks = hw.value == null ? <HardwareCheck>[] : assess(hw.value!);
+    final rows = <(String, String, CheckLevel)>[
+      for (final c in checks) (c.label, c.text, c.level),
+      if (s != null) ...[
+        (
+          'Graphics',
+          s.gpuKind == 'nvidia'
+              ? '${s.gpuName} (NVIDIA)'
+              : '${s.gpuName ?? 'No NVIDIA card'}: voices will be made on a cloud GPU (your own account)',
+          CheckLevel.ok
+        ),
+        (
+          'Video tools',
+          s.ffmpeg != null ? 'ffmpeg ${s.ffmpeg} found' : 'ffmpeg is missing (needed to read and write videos)',
+          s.ffmpeg != null ? CheckLevel.ok : CheckLevel.warning
+        ),
+      ],
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Let\'s set up ${Brand.name}. This is what it found on this Mac; nothing is downloaded without asking.', style: t.body),
+      Text('Let\'s set up ${Brand.name}. This is what it found on this $_computer; nothing is downloaded without asking.',
+          style: t.body),
       const SizedBox(height: 12),
-      for (final (k, v, ok) in rows)
+      if (hw.isLoading)
+        Row(children: [const ProgressCircle(radius: 8), const SizedBox(width: 10), Text('Looking at this $_computer…')]),
+      for (final (k, v, level) in rows)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MacosIcon(ok ? CupertinoIcons.check_mark_circled_solid : CupertinoIcons.exclamationmark_triangle_fill,
-                color: ok ? CupertinoColors.systemGreen : CupertinoColors.systemOrange, size: 16),
+            MacosIcon(
+                switch (level) {
+                  CheckLevel.ok => CupertinoIcons.checkmark_alt,
+                  CheckLevel.warning => CupertinoIcons.exclamationmark_triangle_fill,
+                  CheckLevel.blocker => Brand.errorIcon,
+                },
+                color: switch (level) {
+                  CheckLevel.ok => CupertinoColors.systemGrey,
+                  CheckLevel.warning => Brand.warning,
+                  CheckLevel.blocker => Brand.error,
+                },
+                size: 16),
             const SizedBox(width: 8),
             SizedBox(width: 130, child: Text(k, style: t.body.copyWith(fontWeight: FontWeight.w600))),
-            Expanded(child: Text(v, key: Key('scan-$k'), style: t.body)),
+            Expanded(
+                child: Text(v,
+                    key: Key('scan-$k'),
+                    style: level == CheckLevel.blocker ? t.body.copyWith(color: Brand.error) : t.body)),
           ]),
         ),
+      if (sys != null && sys.isLoading)
+        const Row(children: [ProgressCircle(radius: 8), SizedBox(width: 10), Text('Checking the video tools…')]),
     ]);
+  }
+
+  String get _computer => Platform.isWindows ? 'PC' : 'Mac';
+
+  /// A hardware blocker (too old a system, too little disk): Continue stays off.
+  bool get _blocked {
+    final f = ref.watch(hardwareProvider).value;
+    return f != null && assess(f).any((c) => c.level == CheckLevel.blocker);
   }
 
   Widget _plan(MacosTypography t) {
@@ -237,7 +272,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
     final gpu = ref.watch(prefsProvider).gpu;
     final order = ref.watch(prefsProvider).gpuOrder;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Keys are stored only in your Mac\'s Keychain.', style: t.body),
+      Text('Keys are stored only in ${PlatformWords.yourComputer}\'s ${PlatformWords.keyStore}.', style: t.body),
       const SizedBox(height: 14),
       Text('Script writing (needed)', style: t.headline),
       const SizedBox(height: 6),
@@ -284,7 +319,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
       if (!_checking && ids.any((id) => results[id]?.ok == false))
         Text('You can fix this now (Back) or later in Settings. Jobs show the same advice when they need it.',
             style: t.caption1),
-      PushButton(
+      AppButton(
         key: const Key('check-again'),
         controlSize: ControlSize.regular,
         secondary: true,
@@ -313,7 +348,7 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final accent = Brand.vermilion;
+    final accent = Brand.strong(context);
     return GestureDetector(
       key: Key('plan-${plan.id}'),
       onTap: enabled ? onTap : null,
@@ -335,7 +370,7 @@ class _PlanCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Text(plan.title, style: t.headline),
-                  if (recommended) ...[const SizedBox(width: 8), const Badge('Recommended', Brand.vermilion)],
+                  if (recommended) ...[const SizedBox(width: 8), const Badge('Recommended', CupertinoColors.systemGrey)],
                 ]),
                 const SizedBox(height: 2),
                 Text(plan.summary, style: t.body),

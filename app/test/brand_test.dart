@@ -2,13 +2,14 @@ import 'dart:io';
 
 import 'package:aidub_studio/app/shell.dart';
 import 'package:aidub_studio/app/window.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:aidub_studio/core/ui/brand.dart';
 import 'package:aidub_studio/features/about/about_screen.dart';
 import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
 import 'package:aidub_studio/features/settings/data/keys_store.dart';
 import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
 import 'package:flutter/material.dart' show ThemeMode;
-import 'package:flutter/widgets.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,8 +68,28 @@ class MemStorage implements FlutterSecureStorage {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> pumpThemed(WidgetTester tester, Widget child,
-    {required Size size, bool dark = false, FakeEngineApi? api}) async {
+/// A Keychain where writing silently does nothing (e.g. access denied).
+class _NoWrite extends MemStorage {
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {}
+}
+
+Future<void> pumpThemed(
+  WidgetTester tester,
+  Widget child, {
+  required Size size,
+  bool dark = false,
+  FakeEngineApi? api,
+}) async {
   await tester.binding.setSurfaceSize(size);
   await tester.pumpWidget(
     ProviderScope(
@@ -109,10 +130,19 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Library cards ($mode, 1000×680): Failed with an icon, Cancelled in grey, both removable', (tester) async {
+    testWidgets('Library cards ($mode, 1000×680): Failed with an icon, Cancelled in grey, both removable', (
+      tester,
+    ) async {
       final api = FakeEngineApi([
-        jobJson('j_f', 'failed', error: {'code': 'no_internet', 'message': 'There is no internet connection.',
-            'action': 'Check your Wi-Fi, then press Try again.'}),
+        jobJson(
+          'j_f',
+          'failed',
+          error: {
+            'code': 'no_internet',
+            'message': 'There is no internet connection.',
+            'action': 'Check your Wi-Fi, then press Try again.',
+          },
+        ),
         jobJson('j_c', 'failed', error: {'code': 'cancelled', 'message': 'You cancelled this job.', 'action': ''}),
       ]);
       await pumpThemed(tester, const QueueView(), size: AppWindow.minSize, dark: dark, api: api);
@@ -159,7 +189,29 @@ void main() {
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Voices'), findsNothing);
+    // a quiet header: the mark + "Kodama" above Library
+    expect(find.descendant(of: find.byKey(const Key('sidebar-header')), matching: find.byType(KodamaMark)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('sidebar-header')), matching: find.text('Kodama')), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const Key('sidebar-header'))).dy, lessThan(tester.getTopLeft(find.text('Library')).dy));
+    // vermilion only on the selected item's icon
+    final icons = tester.widgetList<MacosIcon>(find.descendant(of: find.byType(SidebarItems), matching: find.byType(MacosIcon)));
+    expect(icons.map((i) => i.color).toList(), [Brand.vermilion, CupertinoColors.systemGrey]);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('primary buttons are ${dark ? 'paper' : 'ink'}, never the accent (${dark ? 'dark' : 'light'})', (tester) async {
+      await pumpThemed(
+        tester,
+        Center(child: AppButton(key: const Key('b'), controlSize: ControlSize.large, onPressed: () {}, child: const Text('Dub'))),
+        size: AppWindow.minSize,
+        dark: dark,
+      );
+      final box = tester.widget<DecoratedBox>(find.descendant(of: find.byKey(const Key('b')), matching: find.byType(DecoratedBox)).first);
+      expect((box.decoration as BoxDecoration).color, dark ? Brand.paper : Brand.ink);
+      final style = tester.widget<DefaultTextStyle>(find.ancestor(of: find.text('Dub'), matching: find.byType(DefaultTextStyle)).first).style;
+      expect(style.color, dark ? Brand.ink : CupertinoColors.white);
+    });
+  }
 
   testWidgets('Settings → Advanced: saved character voices with their size; Clear after confirming', (tester) async {
     final api = voicesApi();
@@ -191,6 +243,14 @@ void main() {
     expect(await store.readAll(), {'gemini': 'g-old', 'groq': null, 'kaggle': 'k-old'});
     expect(old.values, isEmpty);
     await store.write('gemini', 'g-new');
-    expect((await KeysStore(now, MemStorage({'key.gemini': 'stale'})).readAll())['gemini'], 'g-new'); // new wins
+    final stale = MemStorage({'key.gemini': 'stale'});
+    expect((await KeysStore(now, stale).readAll())['gemini'], 'g-new'); // new wins
+    expect(stale.values, isEmpty); // the old item goes once the new one reads back
+  });
+
+  test('an old Keychain item stays when the new one cannot be read back', () async {
+    final now = _NoWrite(), old = MemStorage({'key.groq': 'q-old'});
+    await KeysStore(now, old).readAll();
+    expect(old.values, {'key.groq': 'q-old'});
   });
 }

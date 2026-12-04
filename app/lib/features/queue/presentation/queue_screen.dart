@@ -4,6 +4,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/ui/brand.dart';
@@ -228,7 +229,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                   ),
                 ),
               ),
-              PushButton(
+              AppButton(
                 key: const Key('choose-output'),
                 controlSize: ControlSize.regular,
                 secondary: true,
@@ -268,7 +269,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               key: const Key('section-finished'),
               trailing: finished.isEmpty
                   ? null
-                  : PushButton(
+                  : AppButton(
                       key: const Key('clear-finished'),
                       controlSize: ControlSize.small,
                       secondary: true,
@@ -363,7 +364,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
             const SizedBox(height: 6),
             Text('Drop videos here', style: t.headline),
             const SizedBox(height: 4),
-            PushButton(
+            AppButton(
               key: const Key('add-videos'),
               controlSize: ControlSize.regular,
               secondary: true,
@@ -472,7 +473,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               ),
             ),
             const SizedBox(width: 12),
-            PushButton(
+            AppButton(
               key: const Key('dub'),
               controlSize: ControlSize.large,
               onPressed: connected && !_busy && _staged.any(_usable) ? _dub : null,
@@ -541,7 +542,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
             style: t.caption1,
           ),
           if (g != null)
-            PushButton(
+            AppButton(
               key: Key('series-change-$i'),
               controlSize: ControlSize.small,
               secondary: true,
@@ -576,7 +577,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               width: 200,
               child: MacosTextField(key: const Key('series-new'), controller: _newSeries, placeholder: 'Series name'),
             ),
-          PushButton(
+          AppButton(
             key: const Key('series-ok'),
             controlSize: ControlSize.small,
             onPressed: () => _confirmEdit(f),
