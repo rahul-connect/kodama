@@ -63,23 +63,121 @@ def slug(series: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", series.lower()).strip("-")
 
 
-def path_for(stem: str) -> Path:
-    return GLOSSARY_DIR / f"{slug(series_name(stem))}.json"
+def _key(name: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
 
 
-def load(stem: str) -> dict:
-    p = path_for(stem)
+def known_series() -> list[dict]:
+    """Every series with a glossary file: {"name", "aliases", "path"} (M6: one series across seasons)."""
+    out = []
+    for p in sorted(GLOSSARY_DIR.glob("*.json")) if GLOSSARY_DIR.exists() else []:
+        try:
+            g = json.loads(p.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        out.append({"name": g.get("series") or p.stem, "aliases": list(g.get("aliases") or []), "path": p})
+    return out
+
+
+def find_series(name: str) -> str | None:
+    """A known series whose name or alias is `name` (case and punctuation ignored)."""
+    k = _key(name)
+    for s in known_series():
+        if k in {_key(s["name"]), *map(_key, s["aliases"])}:
+            return s["name"]
+    return None
+
+
+def series_for(stem: str) -> str:
+    """The series a file belongs to, without an LLM: a known name or alias (exact), else the known series
+    whose name starts the file's own series name ("Hajime no Ippo" for "Hajime no Ippo New Challenger",
+    "... Rising", S03 files), else the file's own series name (a new series)."""
+    raw = series_name(stem)
+    hit = find_series(raw)
+    if hit:
+        return hit
+    words = _key(raw).split()
+    best = None
+    for s in known_series():
+        for n in (s["name"], *s["aliases"]):
+            w = _key(n).split()
+            if w and words[:len(w)] == w and (best is None or len(w) > best[0]):
+                best = (len(w), s["name"])
+    return best[1] if best else raw
+
+
+def use_series(stem: str, name: str) -> str:
+    """The user's choice when adding a video: a known series (the file's own name becomes its alias) or a
+    new one (created now, so later files with this name join it). Returns the series name."""
+    name = " ".join(str(name).split())[:80]
+    raw = series_name(stem)
+    known = find_series(name)
+    target = known or name
+    g = load_series(target)
+    if _key(raw) != _key(target) and _key(raw) not in map(_key, g.get("aliases") or []) and find_series(raw) in (None, target):
+        g["aliases"] = sorted({*(g.get("aliases") or []), raw})
+    save_series(target, g)
+    return target
+
+
+def series_path(series: str) -> Path:
+    return GLOSSARY_DIR / f"{slug(series)}.json"
+
+
+def load_series(series: str) -> dict:
+    p = series_path(series)
     if p.exists():
         return json.loads(p.read_text())
-    return {"series": series_name(stem), "names": {}, "extracted": []}
+    return {"series": series, "names": {}, "extracted": []}
 
 
-def save(stem: str, g: dict) -> Path:
-    p = path_for(stem)
+def save_series(series: str, g: dict) -> Path:
+    p = series_path(series)
     p.parent.mkdir(exist_ok=True)
     g["names"] = dict(sorted(g["names"].items()))
     p.write_text(json.dumps(g, ensure_ascii=False, indent=2) + "\n")
     return p
+
+
+def path_for(stem: str) -> Path:
+    return series_path(series_for(stem))
+
+
+def load(stem: str) -> dict:
+    return load_series(series_for(stem))
+
+
+def save(stem: str, g: dict) -> Path:
+    return save_series(series_for(stem), g)
+
+
+_RANK = {"user": 3, "respelled": 2, "ok": 2}
+
+
+def _rank(e: dict) -> int:
+    r = _RANK.get(e.get("status"), 0)
+    return r if r != 2 or e.get("checked") or e.get("votes") else 1
+
+
+def merge(src: dict, dst: dict) -> dict:
+    """Fold one series glossary into another: per name the better-tested entry wins (the user's spelling >
+    checked by the GPU > unverified; dst on a tie); names, extracted digests, stammers and aliases are unioned."""
+    out = json.loads(json.dumps(dst))
+    for n, e in src.get("names", {}).items():
+        d = out["names"].get(n)
+        if d is None or _rank(e) > _rank(d):
+            out["names"][n] = e
+    out["extracted"] = sorted({*out.get("extracted", []), *src.get("extracted", [])})
+    st = {**src.get("stammers", {}), **out.get("stammers", {})}
+    if st:
+        out["stammers"] = st
+    al = {*(out.get("aliases") or []), *(src.get("aliases") or [])}
+    if _key(src.get("series", "")) != _key(out.get("series", "")):
+        al.add(src["series"])
+    al.discard(out.get("series"))
+    if al:
+        out["aliases"] = sorted(al)
+    return out
 
 
 def _sub_text(sub_path: Path) -> tuple[str, str]:

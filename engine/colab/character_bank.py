@@ -136,6 +136,7 @@ def build(lines: list[dict], feats: dict[int, dict], embs: dict[int, np.ndarray 
                      "bank_lines": sorted(chosen) if clean_s >= MIN_BANK_S else [], "bank_warning": warning,
                      "excluded_noisy": noisy, "excluded_other_voice": other,
                      "bank_shouted": [i for _, _, i, sh in cand if sh and i in chosen],
+                     "clean_lines": [i for _, _, i, _ in cand],  # clean + confirmed: the voice library's candidates
                      "voice_match": {l["id"]: round(float(unit[l["id"]] @ cents[name]), 3) for l in ms
                                      if l["id"] in unit and name in cents}})
         vm = list(info[-1]["voice_match"].values())

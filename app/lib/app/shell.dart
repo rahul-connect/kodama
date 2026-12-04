@@ -4,14 +4,14 @@ import 'package:macos_ui/macos_ui.dart';
 
 import '../features/shell/engine_banner.dart';
 
-/// The window: a sidebar (Library, Settings, engine status) and the current page.
+/// The window: a sidebar (Library, Voices, Settings, engine status) and the current page.
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.location, required this.child});
 
   final String location;
   final Widget child;
 
-  static const pages = ['/library', '/settings'];
+  static const pages = ['/library', '/voices', '/settings'];
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +25,7 @@ class AppShell extends StatelessWidget {
           onChanged: (i) => context.go(pages[i]),
           items: const [
             SidebarItem(leading: MacosIcon(CupertinoIcons.square_stack_3d_down_right), label: Text('Library')),
+            SidebarItem(leading: MacosIcon(CupertinoIcons.person_2), label: Text('Voices')),
             SidebarItem(leading: MacosIcon(CupertinoIcons.gear), label: Text('Settings')),
           ],
         ),

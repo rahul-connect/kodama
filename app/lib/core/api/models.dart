@@ -3,6 +3,7 @@
 library;
 
 export 'review_models.dart';
+export 'series_models.dart';
 
 /// `{"error": {"code", "message", "action"}}`: every engine error, in a response or an event.
 class ApiError implements Exception {
@@ -225,7 +226,7 @@ class EngineEvent {
 
 /// Options for `POST /v1/jobs` (all optional).
 class JobOptions {
-  const JobOptions({this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const []});
+  const JobOptions({this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const [], this.series});
 
   /// `manual | colab | kaggle`.
   final String? gpu;
@@ -240,7 +241,14 @@ class JobOptions {
   /// Other GPU providers to try, in order, when [gpu] cannot run the job at all.
   final List<String> gpuFallback;
 
+  /// The series the user confirmed or typed (M6); null: recognised from the file name.
+  final String? series;
+
+  JobOptions withSeries(String? s) =>
+      JobOptions(gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: s);
+
   Map<String, dynamic> toJson() => {
+        if (series != null && series!.isNotEmpty) 'series': series,
         if (gpu != null) 'gpu': gpu,
         if (quality != null) 'quality': quality,
         if (gpuFallback.isNotEmpty) 'gpu_fallback': gpuFallback,

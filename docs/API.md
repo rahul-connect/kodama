@@ -120,6 +120,7 @@ Create one job per file. `options` are all optional:
 - `keep_original`: e.g. `["21:30-23:00"]`.
 - `evaluate`: default `true`.
 - `sub_track`, `subs`.
+- `series`: the series the video belongs to (see Series); default: recognised from the file name.
 
 `"start": true` at the top level starts the jobs at once.
 ```json
@@ -222,6 +223,7 @@ one speaker given most lines of a scene by a guess); the app shows it, never hid
 `voices` lists each character's voice reference from the GPU run: `reference` = the original lines it was cut from
 (clean lines only: little music/noise left after separation, at least 3 s, each line's audio confirmed as that
 character and not another one), or `null` with a `warning` (its lines then use their own clip as the voice).
+`reference.source` is `clip` (made from this clip) or `library` (from the series' voice library, M6).
 `[]` before the first GPU run.
 ```json
 {"job": "j_6ada80", "dubbed": true, "evaluated": true,
@@ -229,7 +231,7 @@ character and not another one), or `null` with a `warning` (its lines then use t
  "characters": ["Kamogawa", "Ippo", "Yagi"],
  "speakers": {"source": "language model", "model": "gemini-2.5-flash", "unknown": 0, "from_subtitles": 0,
               "warning": null},
- "voices": [{"character": "Kamogawa", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2},
+ "voices": [{"character": "Kamogawa", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2, "source": "clip"},
              "warning": null},
             {"character": "Yagi", "lines": 2, "reference": null,
              "warning": "no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice"}],
@@ -359,10 +361,63 @@ The Google login of the Colab tool. The code and tokens are never logged or retu
 - `DELETE` → `{"state": "signed_out"}`: removes this Mac's Colab login (the token in the macOS Keychain). Running
   Colab jobs are not stopped; the next Colab job needs a new sign-in.
 
-### `GET /v1/series` · `PATCH|DELETE /v1/series/{id}`
-Read-only until M6:
-`{"series": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo", "names": 15, "keep": null, "last_used": "2026-12-03T15:16:07Z"}], "note": "read-only until milestone M6"}`
-PATCH and DELETE → `501 not_implemented`.
+### Series (M6): `GET /v1/series` · `POST /v1/series/guess` · `PATCH|DELETE /v1/series/{id}`
+A series is one show across all its seasons ("Hajime no Ippo", "… New Challenger", "… Rising", "… S03E02" files are
+all `s_hajime-no-ippo`). It owns the name pronunciations (`glossary/<series>.json`, kept in git) and the **voice
+library** (below, on this Mac only). A file is matched to a series by its name: the series name the file name
+starts with, or a remembered alias (every confirmed file name is remembered); only `guess` also asks the LLM.
+```json
+{"series": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo", "aliases": ["Hajime no Ippo New Challenger"],
+  "names": 37, "characters": 12, "size_bytes": 2400000, "last_used": "2026-12-04T15:16:07Z",
+  "keep": false, "expires_at": "2027-01-15T15:16:07Z"}]}
+```
+- **guess** — which series a video belongs to, for the confirm/change control when adding it. Body
+  `{"file": "/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv"}` →
+  `{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"}, "source": "known", "new": false,
+  "from_file": "Hajime no Ippo Rising", "known": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"}]}`.
+  `source`: `known` (the file name matches a series or alias), `language model` (the LLM said it is a season of a
+  known series, or named a new one), `file name` (a new series named after the file; also when no LLM answers).
+- Job option **`series`** (`POST /v1/jobs`): the series name the user confirmed or typed. A known name joins that
+  series (the file's own series name becomes an alias); a new name starts a new series. Without it the series is
+  recognised from the file name (no LLM).
+- **PATCH** `{"keep": true}` keeps the voice library forever (no automatic cleanup); `false` gives it back to the
+  cleanup. → the series.
+- **DELETE** deletes the series' voice library (the name pronunciations stay) → `{"deleted_bytes": 2400000}`.
+- **Automatic cleanup**: a voice library whose series was not used by any job for 6 weeks is deleted, unless
+  `keep`. `expires_at` says when (`null` with `keep` or without a library). "Used" = a job of the series prepared or
+  dubbed. The engine checks when it starts and every 6 hours.
+- Errors: `404 series_not_found`.
+
+### Voice library (M6): `GET|PATCH /v1/series/{id}/voices` · `…/voices/{character}/sample` · `…/clips/{clip}/audio` · `GET|PATCH /v1/series/{id}/names`
+Per series, each character's best clean original lines (short mono clips + a speaker embedding each, not whole
+stems), collected **after every dub** (and built once from the jobs that existed before M6). Clips follow the
+voice-reference rules (`voices` of `/lines`): little music/noise left in the separated voice, the audio confirmed
+as that character and not another one; at most 40 s per character (the best are kept).
+- A character's **reference** is chosen from all its clips, across episodes (6–10 s, the best first; at least 3 s,
+  else `null` and a `warning`). `auto: true` unless the user picked the clips.
+- **New dubs use it**: the job takes the series' references along; on the GPU a character whose own clean speech in
+  the clip is short (under 4 s) gets the library reference, and a voice group no subtitle or LLM named is named
+  after the library character it clearly sounds like. `/lines` `voices[].reference.source` says `clip` or `library`.
+```json
+{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
+ "characters": [{"name": "Takamura", "aliases": [], "clips": 9, "episodes": 2, "seconds": 18.4,
+   "reference": {"clips": ["c_3f2a91", "c_08b1c4"], "seconds": 6.2, "quality": "good", "auto": true},
+   "warning": null,
+   "candidates": [{"id": "c_3f2a91", "seconds": 3.1, "text": "Who did it?", "episode": "Hajime_no_Ippo_sample_full",
+                   "score": 0.92, "in_reference": true, "full_rate": false}]}]}
+```
+  `quality`: `good` (≥ 6 s), `usable` (3–6 s), `none` (no reference: `warning` says why). `candidates`: the
+  character's clips, best first (at most 12). `full_rate: false` = cut from the 16 kHz voice the Mac keeps (jobs
+  before M6); newer dubs bring full-quality clips.
+- **PATCH** one change per request → the voices (like GET):
+  `{"rename": {"from": "Announcer", "to": "Commentator"}}` (the old name becomes an alias, so later dubs that say
+  "Announcer" use the same voice), `{"merge": {"from": "Ippo (young)", "into": "Ippo"}}` (clips and aliases move),
+  `{"reference": {"character": "Takamura", "clips": ["c_3f2a91"]}}` (`"clips": null` = automatic again).
+  Errors: `404 character_not_found`, `404 clip_not_found`, `400 bad_request`.
+- **sample**: the character's reference as heard by the voice model (`audio/wav`, up to 10 s; `404` without one).
+  **clips/{clip}/audio**: one clip (`audio/wav`).
+- **names**: the series' name pronunciations, as `GET /v1/jobs/{id}/names` but every name of the series (no
+  `lines`); PATCH the same body. Errors as there.
 
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).

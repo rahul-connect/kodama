@@ -31,6 +31,8 @@ def pack(res: Path, out: Path) -> Path | None:
             zf.write(res / "chunks" / c["mix"], f"results/chunks/{c['mix']}")
         if (res / "vocals.flac").exists():
             zf.write(res / "vocals.flac", "results/vocals.flac")
+        for f in sorted((res / "library").glob("*.flac")) if (res / "library").exists() else []:
+            zf.write(f, f"results/library/{f.name}")  # clean lines for the series' voice library (M6)
         for sub in ("voices", "names_test", "tts_bench"):
             for f in sorted((res / sub).glob("*.wav")) if (res / sub).exists() else []:
                 zf.write(f, f"results/{sub}/{f.name}", compress_type=zipfile.ZIP_DEFLATED)

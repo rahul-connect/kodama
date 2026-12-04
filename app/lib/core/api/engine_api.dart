@@ -89,6 +89,22 @@ abstract class EngineApi {
 
   /// That version's settings become the line's pending fix → the lines.
   Future<LinesInfo> revertLine(String id, int line, int version);
+
+  // M6: series and the voice library
+  Future<List<SeriesInfo>> listSeries();
+  Future<SeriesGuess> guessSeries(String file);
+  Future<SeriesInfo> setSeriesKeep(String id, bool keep);
+
+  /// Deletes the voice library only (the name pronunciations stay) → bytes freed.
+  Future<int> deleteSeries(String id);
+  Future<SeriesVoices> seriesVoices(String id);
+
+  /// One change: `{"rename": {...}}`, `{"merge": {...}}` or `{"reference": {...}}`.
+  Future<SeriesVoices> patchVoices(String id, Map<String, Object?> change);
+  Future<Uint8List> voiceSample(String id, String character);
+  Future<Uint8List> clipAudio(String id, String clip);
+  Future<List<SeriesName>> seriesNames(String id);
+  Future<List<SeriesName>> setSeriesNames(String id, Map<String, String?> say);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -260,6 +276,53 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<Job> redub(String id, List<int> lineIds) =>
       _call(() => _dio.post('/jobs/$id/redub', data: {'line_ids': lineIds}), (d) => Job.fromJson(_map(d)));
+
+  Future<Uint8List> _bytes(String path) => _call(
+      () => _dio.get<List<int>>(path, options: Options(responseType: ResponseType.bytes)),
+      (d) => Uint8List.fromList(d as List<int>));
+  static List<SeriesName> _seriesNames(dynamic d) =>
+      [for (final n in (_map(d)['names'] as List?) ?? const []) SeriesName.fromJson(_map(n))];
+
+  @override
+  Future<List<SeriesInfo>> listSeries() => _call(() => _dio.get('/series'),
+      (d) => [for (final s in (_map(d)['series'] as List?) ?? const []) SeriesInfo.fromJson(_map(s))]);
+
+  @override
+  Future<SeriesGuess> guessSeries(String file) =>
+      _call(() => _dio.post('/series/guess', data: {'file': file}), (d) => SeriesGuess.fromJson(_map(d)));
+
+  @override
+  Future<SeriesInfo> setSeriesKeep(String id, bool keep) =>
+      _call(() => _dio.patch('/series/$id', data: {'keep': keep}), (d) => SeriesInfo.fromJson(_map(d)));
+
+  @override
+  Future<int> deleteSeries(String id) =>
+      _call(() => _dio.delete('/series/$id'), (d) => (_map(d)['deleted_bytes'] as num).toInt());
+
+  @override
+  Future<SeriesVoices> seriesVoices(String id) =>
+      _call(() => _dio.get('/series/$id/voices'), (d) => SeriesVoices.fromJson(_map(d)));
+
+  @override
+  Future<SeriesVoices> patchVoices(String id, Map<String, Object?> change) =>
+      _call(() => _dio.patch('/series/$id/voices', data: change), (d) => SeriesVoices.fromJson(_map(d)));
+
+  @override
+  Future<Uint8List> voiceSample(String id, String character) =>
+      _bytes('/series/$id/voices/${Uri.encodeComponent(character)}/sample');
+
+  @override
+  Future<Uint8List> clipAudio(String id, String clip) => _bytes('/series/$id/clips/$clip/audio');
+
+  @override
+  Future<List<SeriesName>> seriesNames(String id) => _call(() => _dio.get('/series/$id/names'), _seriesNames);
+
+  @override
+  Future<List<SeriesName>> setSeriesNames(String id, Map<String, String?> say) => _call(
+      () => _dio.patch('/series/$id/names', data: {
+            'names': [for (final e in say.entries) {'name': e.key, 'say': e.value}]
+          }),
+      _seriesNames);
 
   @override
   Future<int> cleanup(List<String> items) => _call(() => _dio.post('/storage/cleanup', data: {'items': items}),

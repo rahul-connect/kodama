@@ -7,6 +7,7 @@ import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
@@ -47,20 +48,59 @@ class _QueueViewState extends ConsumerState<QueueView> {
   bool _showActive = true;
   bool _showFinished = true;
   String? _note;
+  // M6: the series of each staged file (guessed by the engine; the user can change it)
+  final Map<String, SeriesGuess> _guess = {};
+  final Map<String, String> _chosen = {};
+  String? _editing;
+  String? _seriesPick;
+  final _newSeries = TextEditingController();
 
   @override
   void dispose() {
     _start.dispose();
     _duration.dispose();
+    _newSeries.dispose();
     super.dispose();
   }
+
+  Future<void> _guessSeries(String file) async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    try {
+      final g = await api.guessSeries(file);
+      if (mounted) setState(() => _guess[file] = g);
+    } on ApiError {
+      // no guess: the engine recognises the series from the file name by itself
+    }
+  }
+
+  String? _seriesOf(String f) => _chosen[f] ?? _guess[f]?.series.name;
+
+  static const _newChoice = '\u0000new';
+
+  void _startEdit(String f) => setState(() {
+        _editing = _editing == f ? null : f;
+        final known = _guess[f]?.known.map((k) => k.name).toList() ?? const <String>[];
+        final cur = _seriesOf(f);
+        _seriesPick = cur != null && known.contains(cur) ? cur : _newChoice;
+        _newSeries.text = _seriesPick == _newChoice ? (cur ?? '') : '';
+      });
+
+  void _confirmEdit(String f) => setState(() {
+        final name = _seriesPick == _newChoice ? _newSeries.text.trim() : _seriesPick;
+        if (name != null && name.isNotEmpty) _chosen[f] = name;
+        _editing = null;
+      });
 
   void _stage(Iterable<String> paths) {
     final videos = paths.where((f) => videoExtensions.contains(p.extension(f).toLowerCase())).toList();
     final skipped = paths.length - videos.length;
     setState(() {
       for (final v in videos) {
-        if (!_staged.contains(v)) _staged.add(v);
+        if (!_staged.contains(v)) {
+          _staged.add(v);
+          _guessSeries(v);
+        }
       }
       _note = skipped > 0 ? '$skipped file(s) skipped: not a video.' : null;
     });
@@ -86,23 +126,34 @@ class _QueueViewState extends ConsumerState<QueueView> {
       }
     }
     setState(() => _busy = true);
-    final ok = await ref
-        .read(queueProvider.notifier)
-        .addFiles(
-          List.of(_staged),
-          outputDir: prefs.outputDir,
-          options: JobOptions(
-            gpu: prefs.gpu,
-            gpuFallback: prefs.fallback,
-            quality: prefs.quality,
-            start: _clip ? _start.text.trim() : null,
-            duration: duration,
-          ),
-        );
+    final options = JobOptions(
+      gpu: prefs.gpu,
+      gpuFallback: prefs.fallback,
+      quality: prefs.quality,
+      start: _clip ? _start.text.trim() : null,
+      duration: duration,
+    );
+    final groups = <String?, List<String>>{};
+    for (final f in _staged) {
+      groups.putIfAbsent(_seriesOf(f), () => []).add(f); // one request per series
+    }
+    final done = <String>[];
+    for (final e in groups.entries) {
+      final ok = await ref
+          .read(queueProvider.notifier)
+          .addFiles(e.value, outputDir: prefs.outputDir, options: options.withSeries(e.key));
+      if (!ok) break;
+      done.addAll(e.value);
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (ok) _staged.clear();
+      _staged.removeWhere(done.contains);
+      for (final f in done) {
+        _guess.remove(f);
+        _chosen.remove(f);
+      }
+      if (_editing != null && done.contains(_editing)) _editing = null;
     });
   }
 
@@ -306,7 +357,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final f in _staged)
+        for (final (i, f) in _staged.indexed) ...[
           Row(
             children: [
               Expanded(
@@ -318,6 +369,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
               ),
             ],
           ),
+          _seriesLine(t, i, f),
+          if (_editing == f) _seriesEditor(t, f),
+        ],
         const SizedBox(height: 8),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -388,6 +442,70 @@ class _QueueViewState extends ConsumerState<QueueView> {
       ],
     ),
   );
+
+  Widget _seriesLine(MacosTypography t, int i, String f) {
+    final g = _guess[f];
+    final name = _seriesOf(f);
+    final how = _chosen.containsKey(f)
+        ? (g?.known.any((k) => k.name == name) ?? false ? 'chosen by you' : 'a new series')
+        : g?.how ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 4),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            name == null ? 'Series: recognised when the dub starts' : 'Series: $name${how.isEmpty ? '' : ' · $how'}',
+            key: Key('series-$i'),
+            style: t.caption1,
+          ),
+          if (g != null)
+            PushButton(
+              key: Key('series-change-$i'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => _startEdit(f),
+              child: const Text('Change'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _seriesEditor(MacosTypography t, String f) {
+    final known = _guess[f]?.known ?? const <SeriesRef>[];
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          MacosPopupButton<String>(
+            key: const Key('series-pick'),
+            value: _seriesPick,
+            onChanged: (v) => setState(() => _seriesPick = v),
+            items: [
+              for (final k in known) MacosPopupMenuItem(value: k.name, child: Text(k.name)),
+              const MacosPopupMenuItem(value: _newChoice, child: Text('New series')),
+            ],
+          ),
+          if (_seriesPick == _newChoice)
+            SizedBox(
+              width: 200,
+              child: MacosTextField(key: const Key('series-new'), controller: _newSeries, placeholder: 'Series name'),
+            ),
+          PushButton(
+            key: const Key('series-ok'),
+            controlSize: ControlSize.small,
+            onPressed: () => _confirmEdit(f),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _requestError(MacosTypography t, ApiError e) => Container(
     key: const Key('request-error'),

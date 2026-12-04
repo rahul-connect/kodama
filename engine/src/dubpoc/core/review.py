@@ -199,7 +199,10 @@ def stem(j) -> str:
 
 
 def series(j) -> dict:
-    name = glossary.series_name(stem(j))
+    """The job's series: the one chosen when adding the video (job option "series"), else recognised from
+    the file name (glossary.series_for: known names, aliases, "Hajime no Ippo" for "... New Challenger")."""
+    want = (j.options or {}).get("series")
+    name = (glossary.find_series(want) or want) if want else glossary.series_for(stem(j))
     return {"id": f"s_{glossary.slug(name)}", "name": name}
 
 
@@ -222,19 +225,26 @@ def names(j, rows: list[dict]) -> dict:
 def set_names(j, rows: list[dict], changes: list) -> None:
     """Save spellings chosen by the user (status "user": prepare's spelling vote and the GPU name checks
     leave them alone). `say: None` gives the name back to the automatic checks."""
+    known = {n["name"] for n in names(j, rows)["names"]}
+    st = stem(j)
+    g = glossary.load(st)
+    apply_name_changes(g, changes, known, "job")
+    glossary.save(st, g)
+
+
+def apply_name_changes(g: dict, changes: list, known: set[str], where: str = "series") -> None:
     from .service import BadRequest  # noqa: PLC0415 - service imports this module
 
-    known = {n["name"] for n in names(j, rows)["names"]}
     if not isinstance(changes, list) or not changes:
         raise BadRequest("bad_request", "Send {\"names\": [{\"name\": \"Aoki\", \"say\": \"Ah-oh-kee\"}]}.",
                          "List the names to change.")
-    st = stem(j)
-    g = glossary.load(st)
     for c in changes:
         name = c.get("name") if isinstance(c, dict) else None
         say = c.get("say") if isinstance(c, dict) else None
         if name not in known:
-            raise BadRequest("bad_name", f"\"{name}\" is not a name in this job.", "Use the names from GET /v1/jobs/{id}/names.")
+            raise BadRequest("bad_name", f"\"{name}\" is not a name in this {where}.",
+                             "Use the names from GET /v1/jobs/{id}/names." if where == "job" else
+                             "Use the names from GET /v1/series/{id}/names.")
         if say is not None and (not isinstance(say, str) or not say.strip() or len(say) > 60 or "\n" in say):
             raise BadRequest("bad_name", f"How to say \"{name}\" must be a short spelling.", "Type it as it should sound, e.g. Ah-oh-kee.")
         e = g["names"][name]
@@ -247,7 +257,6 @@ def set_names(j, rows: list[dict], changes: list) -> None:
             if e.get("status") != "user":
                 e["auto_tts"], e["auto_status"] = e.get("tts") or name, e.get("status") or "unverified"
             e.update({"tts": say.strip(), "status": "user", "retry": False})
-    glossary.save(st, g)
 
 
 def name_pending(j, report_lines: list[dict]) -> set[int]:

@@ -161,7 +161,7 @@ void main() {
     expect(api.lastCreate, {
       'files': ['/v/A.mkv', '/v/B.mp4'],
       'output_dir': '/Users/me/Dubbed',
-      'options': {'gpu': 'kaggle', 'quality': 'high', 'gpu_fallback': ['colab']},
+      'options': {'series': 'New Show', 'gpu': 'kaggle', 'quality': 'high', 'gpu_fallback': ['colab']},
       'start': true,
     });
     expect(find.byKey(const Key('job-j_new0')), findsOneWidget);

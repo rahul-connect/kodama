@@ -210,10 +210,13 @@ def main() -> None:
     ap.add_argument("--video", help="video path (default: the only video in input/)")
     ap.add_argument("--sub-track", type=int, help="ffprobe stream index of the subtitle track")
     ap.add_argument("--subs", help="external subtitle file (overrides auto-discovery)")
+    ap.add_argument("--series", help="the series this video belongs to (default: recognised from the file name)")
     args = ap.parse_args()
 
     require_ffmpeg()
     video = find_video(args.video)
+    if args.series:
+        print(f"Series: {glossary.use_series(video.stem, args.series)}")
     if args.full:
         start, dur = 0.0, media_duration(video)
         cid = f"{video.stem}_full"
@@ -389,11 +392,21 @@ def main() -> None:
     for f in ("colab_worker.py", "speaker_embed.py", "vad.py", "asr.py", "names_check.py", "tts_text.py", "gemini_rest.py", "pack_results.py", "character_bank.py", "placement.py",
               "groq_rest.py", "runtime_cache.py", "setup_runtime.sh", "remote_job.sh"):
         shutil.copy2(COLAB_DIR / f, job / f)
+    from .core import voicelib  # noqa: PLC0415
+
+    try:
+        if n_ref := voicelib.ship(g["series"], job):
+            print(f"Voice library ({g['series']}): {n_ref} character reference(s) go along for characters with little clean speech")
+    except Exception as e:  # noqa: BLE001 - the dub works without the library
+        print(f"WARNING: the series' voice library could not be added ({e}); every character uses its own lines")
 
     zip_path = OUTPUT / f"{cid}_job.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(job.iterdir()):
-            zf.write(f, f"job/{f.name}", compress_type=zipfile.ZIP_STORED if f.suffix == ".flac" else None)
+            if f.is_file():
+                zf.write(f, f"job/{f.name}", compress_type=zipfile.ZIP_STORED if f.suffix == ".flac" else None)
+        for f in sorted((job / "library").glob("*")) if (job / "library").exists() else []:
+            zf.write(f, f"job/library/{f.name}")
     size_mb = zip_path.stat().st_size / 1e6
     n_dub = sum(not l["skip"] for l in lines)
     print("\nLLM requests this run (step: provider x times): " + ("; ".join(llm.summary()) or "none, everything was cached"))

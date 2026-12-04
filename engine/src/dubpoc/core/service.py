@@ -52,7 +52,8 @@ def duration(file: str) -> float | None:
 def create_job(store: Store, file: str, *, start: str | None = None, duration_s: float | None = None,
                keep_original: list[str] | None = None, sub_track: int | None = None, subs: str | None = None,
                gpu: str = "manual", gpu_type: str = preflight.DEFAULT_GPU, output_dir: str | None = None,
-               evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None) -> Job:
+               evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None,
+               series: str | None = None) -> Job:
     p = Path(file).expanduser().resolve()
     if not p.exists():
         raise BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
@@ -75,6 +76,10 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
         opts.update(start=start, duration=float(duration_s))
     else:
         opts["duration"] = duration(str(p))
+    if series is not None:
+        if not isinstance(series, str) or not series.strip() or len(series) > 80 or "\n" in series:
+            raise BadRequest("bad_option", "series must be a short name.", "Pick a known series or type a new name.")
+        opts["series"] = " ".join(series.split())
     if sub_track is not None:
         opts["sub_track"] = sub_track
     if subs:
@@ -191,7 +196,8 @@ def voices_info(report: dict, rows: list[dict]) -> list[dict]:
             continue
         b = s.get("bank")
         out.append({"character": s["name"], "lines": len(s.get("lines") or []),
-                    "reference": {"lines": b.get("lines") or [], "seconds": b.get("seconds"), "snr_db": b.get("snr_db")}
+                    "reference": {"lines": b.get("lines") or [], "seconds": b.get("seconds"), "snr_db": b.get("snr_db"),
+                                  "source": "library" if b.get("source") == "library" else "clip"}
                     if b else None,
                     "warning": None if b else (s.get("warning") or s.get("note")
                                                or "no good voice reference; its lines keep their own clip as the voice")})

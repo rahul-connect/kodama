@@ -31,7 +31,8 @@ from aiohttp import WSMsgType, web
 from .core import colab_account, quickfix
 from .core import versions as lineversions
 from .core import keys as appkeys
-from .core import preflight, review, service, storage
+from .core import preflight, review, service, storage, voicelib
+from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
 from .core.appdata import app_dir, logs_dir
@@ -45,6 +46,7 @@ from .providers import gpu as gpus
 
 API = "v1"
 ENGINE = web.AppKey("engine", object)
+CLEANUP = web.AppKey("cleanup", asyncio.Task)
 S = State
 log = logging.getLogger("dubpoc.server")
 
@@ -244,7 +246,7 @@ async def create_jobs(request: web.Request) -> web.Response:
                     sub_track=o.get("sub_track"), subs=o.get("subs"), gpu=o.get("gpu", "manual"),
                     gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
                     evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"),
-                    gpu_fallback=o.get("gpu_fallback"))
+                    gpu_fallback=o.get("gpu_fallback"), series=o.get("series"))
             finally:
                 st.close()
 
@@ -555,24 +557,127 @@ async def colab_signin(request: web.Request) -> web.Response:
     return web.json_response(r)
 
 
+def _series(request: web.Request) -> str:
+    try:
+        return seriesmod.by_id(request.match_info["id"])
+    except seriesmod.SeriesNotFound:
+        raise service.NotFound("series_not_found", f"There is no series {request.match_info['id']}.",
+                               "List the series with GET /v1/series.") from None
+
+
+def _lib_error(e: voicelib.NotFound) -> service.BadRequest:
+    if e.code == "clip_not_found":
+        return service.NotFound("clip_not_found", f"There is no clip {e.what} of this character.",
+                                "Use a clip id from the character's candidates (GET /v1/series/{id}/voices).")
+    return service.NotFound("character_not_found", f"There is no character {e.what!r} in this series.",
+                            "Use a name from GET /v1/series/{id}/voices.")
+
+
 @routes.get(f"/{API}/series")
 async def list_series(request: web.Request) -> web.Response:
-    out = []
-    for p in sorted((DATA_ROOT / "glossary").glob("*.json")):
-        try:
-            g = json.loads(p.read_text())
-        except (OSError, json.JSONDecodeError):
-            continue
-        out.append({"id": f"s_{p.stem}", "name": g.get("series") or p.stem.replace("-", " ").title(),
-                    "names": len(g.get("names") or {}), "keep": None,
-                    "last_used": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.stat().st_mtime))})
-    return web.json_response({"series": out, "note": "read-only until milestone M6"})
+    return web.json_response({"series": await in_thread(seriesmod.listing)})
 
 
-@routes.route("*", f"/{API}/series/{{id}}")
-async def series_item(request: web.Request) -> web.Response:
-    return err(501, "not_implemented", "Editing and deleting a series comes in milestone M6.",
-               "Edit glossary/<series>.json by hand for now.")
+@routes.post(f"/{API}/series/guess")
+async def guess_series(request: web.Request) -> web.Response:
+    b = await body(request)
+    f = b.get("file")
+    if not isinstance(f, str) or not f.strip():
+        raise service.BadRequest("bad_request", "\"file\" must be a video path.",
+                                 "Example: {\"file\": \"/Users/me/Videos/Episode 01.mkv\"}.")
+    return web.json_response(await in_thread(seriesmod.guess, f))
+
+
+@routes.patch(f"/{API}/series/{{id}}")
+async def patch_series(request: web.Request) -> web.Response:
+    name = _series(request)
+    b = await body(request)
+    if not isinstance(b.get("keep"), bool):
+        raise service.BadRequest("bad_request", "Send {\"keep\": true} or {\"keep\": false}.", "keep must be true or false.")
+    return web.json_response(await in_thread(seriesmod.keep, seriesmod.sid(name), b["keep"]))
+
+
+@routes.delete(f"/{API}/series/{{id}}")
+async def delete_series(request: web.Request) -> web.Response:
+    name = _series(request)
+    return web.json_response({"deleted_bytes": await in_thread(voicelib.delete, name)})
+
+
+def _voices(name: str) -> dict:
+    return {"series": {"id": seriesmod.sid(name), "name": name}, "characters": voicelib.voices(name)}
+
+
+@routes.get(f"/{API}/series/{{id}}/voices")
+async def get_voices(request: web.Request) -> web.Response:
+    name = _series(request)
+    return web.json_response(await in_thread(_voices, name))
+
+
+@routes.patch(f"/{API}/series/{{id}}/voices")
+async def patch_voices(request: web.Request) -> web.Response:
+    name = _series(request)
+    b = await body(request)
+    bad = service.BadRequest("bad_request", "Send one change: {\"rename\": {\"from\", \"to\"}}, "
+                             "{\"merge\": {\"from\", \"into\"}} or {\"reference\": {\"character\", \"clips\"}}.",
+                             "See docs/API.md, Voice library.")
+    keys = [k for k in ("rename", "merge", "reference") if k in b]
+    if len(keys) != 1 or not isinstance(b[keys[0]], dict):
+        raise bad
+    c = b[keys[0]]
+    try:
+        if keys[0] == "rename":
+            if not isinstance(c.get("from"), str) or not isinstance(c.get("to"), str):
+                raise bad
+            await in_thread(voicelib.rename, name, c["from"], c["to"])
+        elif keys[0] == "merge":
+            if not isinstance(c.get("from"), str) or not isinstance(c.get("into"), str):
+                raise bad
+            await in_thread(voicelib.merge, name, c["from"], c["into"])
+        else:
+            if not isinstance(c.get("character"), str) or "clips" not in c:
+                raise bad
+            await in_thread(voicelib.set_reference, name, c["character"], c["clips"])
+    except voicelib.NotFound as e:
+        raise _lib_error(e) from None
+    except ValueError as e:
+        raise service.BadRequest("bad_request", str(e), "See docs/API.md, Voice library.") from None
+    return web.json_response(await in_thread(_voices, name))
+
+
+@routes.get(f"/{API}/series/{{id}}/voices/{{character}}/sample")
+async def voice_sample(request: web.Request) -> web.Response:
+    name = _series(request)
+    try:
+        y = await in_thread(voicelib.reference_audio, name, request.match_info["character"])
+    except voicelib.NotFound as e:
+        raise _lib_error(e) from None
+    if y is None:
+        raise service.NotFound("no_reference", f"{request.match_info['character']} has no voice reference yet.",
+                               "Dub more episodes of the series, or pick clips with \"Use a different reference\".")
+    return web.Response(body=voicelib.wav_bytes(y, voicelib.REF_SR), content_type="audio/wav")
+
+
+@routes.get(f"/{API}/series/{{id}}/clips/{{clip}}/audio")
+async def clip_audio(request: web.Request) -> web.Response:
+    name = _series(request)
+    p = await in_thread(voicelib.clip_path, name, request.match_info["clip"])
+    if not p or not p.exists():
+        raise _lib_error(voicelib.NotFound("clip_not_found", request.match_info["clip"]))
+    y = await in_thread(voicelib.load_audio, p, 44100)
+    return web.Response(body=voicelib.wav_bytes(y, 44100), content_type="audio/wav")
+
+
+@routes.get(f"/{API}/series/{{id}}/names")
+async def get_series_names(request: web.Request) -> web.Response:
+    name = _series(request)
+    return web.json_response(await in_thread(seriesmod.series_names, seriesmod.sid(name)))
+
+
+@routes.patch(f"/{API}/series/{{id}}/names")
+async def patch_series_names(request: web.Request) -> web.Response:
+    name = _series(request)
+    b = await body(request)
+    return web.json_response(await in_thread(seriesmod.set_series_names, seriesmod.sid(name), b.get("names")))
 
 
 @routes.post(f"/{API}/shutdown")
@@ -640,7 +745,21 @@ def make_app(engine: Engine) -> web.Application:
     async def on_startup(app: web.Application) -> None:
         engine.loop = asyncio.get_running_loop()
 
+        async def cleanup() -> None:  # unused voice libraries (docs/API.md "Automatic cleanup")
+            while True:
+                try:
+                    gone = await asyncio.get_running_loop().run_in_executor(None, voicelib.cleanup)
+                    for g in gone:
+                        log.info("voice library of %s deleted: not used for %d days", g, voicelib.UNUSED_DAYS)
+                except Exception:  # noqa: BLE001
+                    log.exception("voice library cleanup")
+                await asyncio.sleep(6 * 3600)
+
+        app[CLEANUP] = asyncio.create_task(cleanup())
+
     async def on_shutdown(app: web.Application) -> None:
+        if CLEANUP in app:
+            app[CLEANUP].cancel()
         for q in list(engine.clients):
             q.put_nowait({"type": "shutdown", "job": None, "ts": round(time.time(), 3)})
         await asyncio.sleep(0.2)  # let the handlers send it

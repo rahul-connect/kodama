@@ -122,11 +122,11 @@ def test_full_job_over_the_api(api):
                        if l["id"] == first["id"])
             assert row["dub_text"] == "Changed by the app." and not row.get("pending")
 
-            # list, series stub
+            # list, unknown series
             assert [x["id"] for x in (await (await c.get("/v1/jobs", headers=H)).json())["jobs"]] == [jid]
             assert "series" in await (await c.get("/v1/series", headers=H)).json()
             r = await c.delete("/v1/series/s_x", headers=H)
-            assert r.status == 501 and (await r.json())["error"]["code"] == "not_implemented"
+            assert r.status == 404 and (await r.json())["error"]["code"] == "series_not_found"
             await ws.close()
         finally:
             await c.close()

@@ -7,6 +7,7 @@ import '../features/queue/presentation/queue_screen.dart';
 import '../features/review/presentation/review_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/setup/presentation/setup_wizard.dart';
+import '../features/voices/presentation/voices_screen.dart';
 import 'shell.dart';
 
 part 'router.g.dart';
@@ -21,6 +22,7 @@ GoRouter router(Ref ref) => GoRouter(
           builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
           routes: [
             GoRoute(path: '/library', pageBuilder: (c, s) => const NoTransitionPage(child: QueueScreen())),
+            GoRoute(path: '/voices', pageBuilder: (c, s) => const NoTransitionPage(child: VoicesScreen())),
             GoRoute(path: '/settings', pageBuilder: (c, s) => const NoTransitionPage(child: SettingsScreen())),
             GoRoute(
               path: '/review/:id',

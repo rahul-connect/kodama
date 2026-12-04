@@ -324,6 +324,154 @@ class FakeEngineApi implements EngineApi {
       ..['eta'] = {'percent': 0, 'eta_s': 540, 'stage': 'queued'};
     return Job.fromJson(j);
   }
+
+  // ---- M6: series + voice library (in memory, shaped like docs/API.md)
+  List<Map<String, dynamic>> seriesJson = [];
+  Map<String, Map<String, dynamic>> libVoices = {}; // series id -> GET …/voices body
+  Map<String, List<Map<String, dynamic>>> namesJson = {};
+  Map<String, Map<String, dynamic>> guesses = {}; // file -> guess body
+  final List<Map<String, Object?>> voicePatches = [];
+  final List<String> played = [];
+
+  Map<String, dynamic> _series(String id) =>
+      seriesJson.firstWhere((s) => s['id'] == id, orElse: () => throw ApiError('series_not_found', 'There is no series $id.', ''));
+
+  @override
+  Future<List<SeriesInfo>> listSeries() async {
+    calls.add('series');
+    return [for (final s in seriesJson) SeriesInfo.fromJson(s)];
+  }
+
+  @override
+  Future<SeriesGuess> guessSeries(String file) async {
+    calls.add('guess $file');
+    final known = [for (final s in seriesJson) {'id': s['id'], 'name': s['name']}];
+    return SeriesGuess.fromJson(guesses[file] ??
+        (known.isEmpty
+            ? {'series': {'id': 's_new', 'name': 'New Show'}, 'source': 'file name', 'new': true, 'from_file': 'New Show', 'known': known}
+            : {'series': known.first, 'source': 'known', 'new': false, 'from_file': 'x', 'known': known}));
+  }
+
+  @override
+  Future<SeriesInfo> setSeriesKeep(String id, bool keep) async {
+    calls.add('keep $id $keep');
+    final s = _series(id)..['keep'] = keep;
+    s['expires_at'] = keep ? null : '2027-01-15T15:16:07Z';
+    return SeriesInfo.fromJson(s);
+  }
+
+  @override
+  Future<int> deleteSeries(String id) async {
+    calls.add('delete series $id');
+    final s = _series(id);
+    final n = s['size_bytes'] as int;
+    s.addAll({'size_bytes': 0, 'characters': 0, 'expires_at': null, 'last_used': null});
+    libVoices[id] = {'series': {'id': id, 'name': s['name']}, 'characters': []};
+    return n;
+  }
+
+  @override
+  Future<SeriesVoices> seriesVoices(String id) async {
+    calls.add('voices $id');
+    return SeriesVoices.fromJson(libVoices[id] ?? {'series': {'id': id, 'name': _series(id)['name']}, 'characters': []});
+  }
+
+  @override
+  Future<SeriesVoices> patchVoices(String id, Map<String, Object?> change) async {
+    voicePatches.add(change);
+    final v = libVoices[id]!;
+    final chars = (v['characters'] as List).cast<Map<String, dynamic>>();
+    Map<String, dynamic> find(String n) => chars.firstWhere((c) => c['name'] == n);
+    if (change['rename'] case final Map r) {
+      final c = find(r['from'] as String);
+      c['aliases'] = [...(c['aliases'] as List), r['from']];
+      c['name'] = r['to'];
+    } else if (change['merge'] case final Map m) {
+      final a = find(m['from'] as String), b = find(m['into'] as String);
+      chars.remove(a);
+      b['clips'] = (b['clips'] as int) + (a['clips'] as int);
+      b['aliases'] = [...(b['aliases'] as List), a['name']];
+    } else if (change['reference'] case final Map r) {
+      final c = find(r['character'] as String);
+      final clips = (r['clips'] as List?)?.cast<String>();
+      final cands = (c['candidates'] as List).cast<Map<String, dynamic>>();
+      final pick = clips ?? [for (final x in cands.take(2)) x['id'] as String];
+      for (final x in cands) {
+        x['in_reference'] = pick.contains(x['id']);
+      }
+      final secs = cands.where((x) => pick.contains(x['id'])).fold<double>(0, (a, x) => a + (x['seconds'] as num));
+      c['reference'] = {'clips': pick, 'seconds': secs, 'quality': secs >= 6 ? 'good' : secs >= 3 ? 'usable' : 'none', 'auto': clips == null};
+    }
+    return SeriesVoices.fromJson(v);
+  }
+
+  @override
+  Future<Uint8List> voiceSample(String id, String character) async {
+    played.add('sample $character');
+    return Uint8List.fromList([1, 2, 3]);
+  }
+
+  @override
+  Future<Uint8List> clipAudio(String id, String clip) async {
+    played.add('clip $clip');
+    return Uint8List.fromList([4, 5, 6]);
+  }
+
+  @override
+  Future<List<SeriesName>> seriesNames(String id) async =>
+      [for (final n in namesJson[id] ?? const <Map<String, dynamic>>[]) SeriesName.fromJson(n)];
+
+  @override
+  Future<List<SeriesName>> setSeriesNames(String id, Map<String, String?> say) async {
+    calls.add('series names $id ${say.entries.map((e) => '${e.key}=${e.value}').join(',')}');
+    for (final n in namesJson[id] ?? const <Map<String, dynamic>>[]) {
+      if (say.containsKey(n['name'])) {
+        n['say'] = say[n['name']] ?? n['name'];
+        n['set_by'] = say[n['name']] == null ? 'auto' : 'you';
+      }
+    }
+    return seriesNames(id);
+  }
+}
+
+/// A series with a voice library: Takamura good, Ippo usable, Itagaki without a reference.
+FakeEngineApi voicesApi([FakeEngineApi? base]) {
+  final api = base ?? FakeEngineApi([]);
+  Map<String, dynamic> clip(String id, double s, String text, {bool inRef = false, double score = 0.9}) =>
+      {'id': id, 'seconds': s, 'text': text, 'episode': 'Hajime_no_Ippo_sample_full', 'score': score, 'in_reference': inRef, 'full_rate': false};
+  api.seriesJson = [
+    {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo', 'aliases': ['Hajime no Ippo New Challenger'], 'names': 3,
+     'characters': 3, 'size_bytes': 7078730, 'last_used': '2026-12-04T10:00:00Z', 'keep': false,
+     'expires_at': '2027-01-15T10:00:00Z'},
+    {'id': 's_naruto', 'name': 'Naruto', 'aliases': [], 'names': 0, 'characters': 0, 'size_bytes': 0,
+     'last_used': null, 'keep': false, 'expires_at': null},
+  ];
+  api.libVoices = {
+    's_hajime-no-ippo': {
+      'series': {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo'},
+      'characters': [
+        {'name': 'Takamura', 'aliases': [], 'clips': 18, 'episodes': 1, 'seconds': 39.6,
+         'reference': {'clips': ['c_t1', 'c_t2', 'c_t3'], 'seconds': 9.0, 'quality': 'good', 'auto': true}, 'warning': null,
+         'candidates': [clip('c_t1', 3.1, 'Who did it?', inRef: true, score: 1.0), clip('c_t2', 3.0, 'Listen up.', inRef: true),
+                        clip('c_t3', 2.9, 'Not bad.', inRef: true), clip('c_t4', 2.5, 'Again!', score: 0.7)]},
+        {'name': 'Ippo', 'aliases': ['Makunouchi'], 'clips': 6, 'episodes': 2, 'seconds': 14.0,
+         'reference': {'clips': ['c_i1', 'c_i2'], 'seconds': 4.4, 'quality': 'usable', 'auto': true}, 'warning': null,
+         'candidates': [clip('c_i1', 2.3, 'Yes!', inRef: true), clip('c_i2', 2.1, 'I will.', inRef: true), clip('c_i3', 1.8, 'Okay.')]},
+        {'name': 'Itagaki', 'aliases': [], 'clips': 1, 'episodes': 1, 'seconds': 1.7,
+         'reference': {'clips': [], 'seconds': 0, 'quality': 'none', 'auto': true},
+         'warning': 'no good voice reference yet: only 1.7 s of clean speech in 1 episode(s); its lines keep their own clip as the voice until more episodes are dubbed',
+         'candidates': [clip('c_g1', 1.7, 'Eh?')]},
+      ],
+    },
+  };
+  api.namesJson = {
+    's_hajime-no-ippo': [
+      {'name': 'Aoki', 'say': 'Aohki', 'set_by': 'auto'},
+      {'name': 'Ippo', 'say': 'Ippoh', 'set_by': 'auto'},
+      {'name': 'Takamura', 'say': 'Takamura', 'set_by': 'auto'},
+    ],
+  };
+  return api;
 }
 
 Map<String, dynamic> demoMedia() => {

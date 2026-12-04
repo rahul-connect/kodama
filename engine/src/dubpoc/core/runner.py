@@ -63,6 +63,8 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--sub-track", str(o["sub_track"])]
     if o.get("subs"):
         a += ["--subs", o["subs"]]
+    if o.get("series"):
+        a += ["--series", o["series"]]
     return a
 
 
@@ -448,6 +450,18 @@ class Runner:
         except Exception as e:  # noqa: BLE001 - only the estimate depends on it
             self.say(f"  (run times not saved: {e})")
 
+    def add_to_library(self, j: Job) -> None:
+        """The series' voice library gets this dub's clean lines (core/voicelib.py; no GPU)."""
+        from . import review, voicelib  # noqa: PLC0415
+
+        try:
+            name = review.series(j)["name"]
+            added = voicelib.add_clip(DATA_ROOT / "work" / "clips" / (j.clip_id or "-"), name)
+            if added:
+                self.say(f"Voice library ({name}): " + ", ".join(f"{c} +{s:.1f} s" for c, s in added.items()))
+        except Exception as e:  # noqa: BLE001 - the dub is done either way
+            self.say(f"  (voice library not updated: {e})")
+
     def deliver(self, j: Job, mkv: Path) -> str:
         """Copy to the job's output folder as '<name> [EN dub].mkv' (PRODUCT_SPEC §5.2)."""
         d = Path(j.output_dir)
@@ -470,5 +484,6 @@ class Runner:
                 self.store.bus.warning(j.id, "evaluate_failed", self.step_error("evaluate", code, out, j).message)
         self.move(self.store.get(j.id), S.DONE, S.EVALUATING, owner_pid=None)
         self.record_timings(self.store.get(j.id))
+        self.add_to_library(self.store.get(j.id))
         self.store.bus.finished(j.id, j.output)
         self.say(f"Done: {j.output}")

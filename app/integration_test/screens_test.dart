@@ -122,6 +122,7 @@ void main() {
           {'character': 'Aoki', 'lines': 2, 'reference': null,
            'warning': 'no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice'},
         ];
+      voicesApi(api); // M6: a series with a voice library
       final router = await pumpApp(tester, size, dark: dark, api: api);
       await capture(tester, '${label}_library');
       await tester.tap(find.byKey(const Key('add-videos')));
@@ -130,6 +131,15 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byKey(const Key('clip-start')), '1:45');
       await capture(tester, '${label}_library_clip');
+      await tester.tap(find.byKey(const Key('series-change-0')));
+      await tester.pump();
+      await capture(tester, '${label}_library_series');
+      router.go('/voices');
+      await capture(tester, '${label}_voices');
+      await tester.ensureVisible(find.byKey(const Key('reference-Takamura')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('reference-Takamura')));
+      await capture(tester, '${label}_voices_reference');
       router.go('/library');
       router.go('/settings');
       await capture(tester, '${label}_settings');

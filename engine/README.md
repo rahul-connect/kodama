@@ -414,14 +414,28 @@ start makes it early.
   (`--all` shows them all). Then run `uv run prepare --full`: only the lines whose
   character changed get a new voice. Each character keeps its voice reference as long
   as the lines it was built from still belong to that character.
+- **Series voice library (M6).** After every dub the Mac adds each character's clean,
+  audio-confirmed lines (same rules as above) to the series' library in the app-data folder
+  (`voices/<series>/`: short mono clips + a speaker embedding each, at most 40 s per character,
+  the best kept; computed from `results/vocals.flac`, no GPU). `prepare` ships the series'
+  references in the job (`job/library/`); on the GPU a character with under 4 s of its own clean
+  speech in the clip uses the library reference (`bank.source: "library"`), and a line nobody named
+  that clearly sounds like a library character (similarity ≥ 0.6, 0.1 ahead of the next) gets that
+  name. Newer workers also export the clean lines at full rate (`results/library/`). Without a
+  library the worker's cache keys are as before. A library not used for 6 weeks is deleted unless
+  kept (the app's Voices screen, `PATCH /v1/series/{id}`).
 - **Unnamed minor speakers** ("Spectator 1", any name ending in a number) are grouped by voice.
 - If only the weak Gemini model was available, all lines are grouped by voice instead.
 
 ## Names (automatic, per series)
 
 - **Finding names.** prepare asks Gemini, once per subtitle file, for the Japanese
-  names spoken in the episode. They go into `glossary/<series>.json`; the series name
-  comes from the file name (for example `glossary/hajime-no-ippo.json`).
+  names spoken in the episode. They go into `glossary/<series>.json`; the series is one show
+  across its seasons: the file name is matched to a known series name or alias, or to the
+  known series its name starts with ("Hajime no Ippo New Challenger 24", "… Rising 02" and
+  "… S03E02" are all `glossary/hajime-no-ippo.json`). When adding a video the app asks the
+  engine (`POST /v1/series/guess`, which also asks the LLM) and the user can confirm or change
+  it (`prepare --series`); a confirmed name is remembered as an alias.
 - **Checking them.** On Colab, Whisper transcribes each generated line that contains
   a name not yet checked for the series.
   - Heard correctly → `ok`. The name stays as written.

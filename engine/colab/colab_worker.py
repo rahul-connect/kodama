@@ -543,6 +543,49 @@ SHOUT_DB = 5.0  # lines this much louder than the speaker's median are "shouting
 MIN_SNR_DB = 3.0  # vocals vs background in the line span; below = music bleed, avoid for timbre
 
 
+LIB_OWN_S = 4.0  # a character with less clean speech of its own in the clip uses the series' library reference
+LIB_NAME_SIM, LIB_NAME_MARGIN, LIB_NAME_MIN_S = 0.6, 0.1, 1.0  # naming an unnamed voice after a library character
+
+
+def load_library(job: Path) -> dict:
+    """The series' voice library shipped by prepare (job/library/index.json, M6); {} without one."""
+    p = job / "library" / "index.json"
+    if not p.exists():
+        return {}
+    lib = json.loads(p.read_text())
+    alias = {}
+    for name, c in lib.get("characters", {}).items():
+        for n in (name, *c.get("aliases", [])):
+            alias[n.strip().lower()] = name
+    lib["alias"] = alias
+    return lib
+
+
+def library_char(lib: dict, name: str) -> tuple[str, dict] | None:
+    n = lib.get("alias", {}).get((name or "").strip().lower())
+    return (n, lib["characters"][n]) if n else None
+
+
+def name_by_library(lines: list[dict], embs: dict, lib: dict) -> None:
+    """Lines no subtitle or LLM named get the library character they clearly sound like."""
+    cents = {n: np.array(c["centroid"]) for n, c in lib.get("characters", {}).items() if c.get("centroid")}
+    if not cents:
+        return
+    import character_bank as cb  # noqa: PLC0415
+
+    for ln in lines:
+        e = embs.get(ln["id"])
+        if cb.is_character(ln["voice_of"]) or ln.get("character_override") or e is None \
+                or ln["place_end"] - ln["place"] < LIB_NAME_MIN_S:
+            continue
+        u = e / (np.linalg.norm(e) + 1e-9)
+        sims = sorted(((float(u @ c), n) for n, c in cents.items()), reverse=True)
+        if sims[0][0] >= LIB_NAME_SIM and (len(sims) == 1 or sims[0][0] - sims[1][0] >= LIB_NAME_MARGIN):
+            ln["voice_of"] = ln["character"] = sims[0][1]
+            ln["character_confidence"] = "voice library"
+            log("spk", f"#{ln['id']}: sounds like {sims[0][1]} (voice library, {sims[0][0]:.2f})")
+
+
 def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Path, job: Path, sep_cli: str,
                  sep_key: str, threshold: float | None = None, trust: bool = True) -> list[dict]:
     """One voice per character: lines grouped by Gemini's character name share one 6-10 s
@@ -552,8 +595,10 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     import character_bank as cb  # noqa: PLC0415
 
     cache_p = res / "voicebank.json"
+    lib = load_library(job)
     ident = hashlib.sha1(json.dumps([CACHE_VERSION, cb.VERSION, threshold, trust, *[[l["id"], l["place"], l["place_end"], l["skip"],
-                         l.get("character"), l.get("speaker_like"), l.get("character_override")] for l in lines]]).encode()).hexdigest()
+                         l.get("character"), l.get("speaker_like"), l.get("character_override")] for l in lines],
+                         *([lib["digest"]] if lib.get("digest") else [])]).encode()).hexdigest()  # no library: ident as before M6
     if cache_p.exists() and (c := json.loads(cache_p.read_text()))["ident"] == ident + sep_key:
         for ln in lines:
             ln.update(c["lines"].get(str(ln["id"]), {}))
@@ -587,6 +632,10 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     vdir.mkdir(exist_ok=True)
     for old in vdir.glob("*.wav"):  # references of an earlier grouping
         old.unlink()
+    ldir = res / "library"  # clean, confirmed lines at full rate, for the series' voice library on the Mac
+    ldir.mkdir(exist_ok=True)
+    for old in ldir.glob("*.flac"):
+        old.unlink()
     for ln in dubbed:
         for k in ("speaker", "spk_ref", "spk_ref_hash", "spk_bank"):
             ln.pop(k, None)
@@ -598,6 +647,7 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                 seen.add(t["id"])
                 t = by_all[t["speaker_like"]]
             ln["voice_of"] = t.get("character") or "unknown"
+        name_by_library(dubbed, embs, lib)
         mine = [ln for ln in dubbed if cb.is_character(ln["voice_of"])]
         feats = {}
         for ln in mine:
@@ -620,14 +670,28 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
         for k, c in enumerate(chars):
             ms = [by_all[i] for i in c["lines"]]
             bank = None
-            if c["bank_lines"]:
+            for i in c.get("clean_lines", []):
+                a, b = int(by_all[i]["place"] * SR), int(by_all[i]["place_end"] * SR)
+                save_flac(ldir / f"{i}.flac", vocals[a:b].mean(axis=1))
+            own_s = sum(feats[i]["dur"] for i in c["bank_lines"])
+            lc = library_char(lib, c["name"]) if own_s < LIB_OWN_S else None
+            if lc and lc[1].get("file") and (job / "library" / lc[1]["file"]).exists():
+                f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}_library.wav"
+                shutil.copy2(job / "library" / lc[1]["file"], f)
+                bank = {"file": f"voices/{f.name}", "seconds": round(dur_of(f), 2), "lines": [], "shouted": [],
+                        "snr_db": lc[1].get("snr_db"), "source": "library", "library_character": lc[0],
+                        "library_clips": lc[1].get("clips", []), "own_clean_s": round(own_s, 2),
+                        "excluded_noisy": c.get("excluded_noisy", []), "excluded_other_voice": c.get("excluded_other_voice", [])}
+                log("spk", f"{c['name']}: {own_s:.1f} s of its own clean speech: the series' library reference ({bank['seconds']} s)")
+                h = file_hash(f)
+            elif c["bank_lines"]:
                 f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}.wav"
                 save(f, cb.assemble_bank([vocals[int(by_all[i]["place"] * SR) : int(by_all[i]["place_end"] * SR)]
                                           for i in c["bank_lines"]], SR))
                 bank = {"file": f"voices/{f.name}", "seconds": round(dur_of(f), 2), "lines": c["bank_lines"],
                         "shouted": c["bank_shouted"],
                         "snr_db": round(float(np.mean([feats[i]["snr_db"] for i in c["bank_lines"]])), 1),
-                        "source": [f"#{i} {by_all[i]['sub_text']}" for i in c["bank_lines"]],
+                        "source": "clip", "from_lines": [f"#{i} {by_all[i]['sub_text']}" for i in c["bank_lines"]],
                         "excluded_noisy": c.get("excluded_noisy", []), "excluded_other_voice": c.get("excluded_other_voice", [])}
                 h = file_hash(f)
             for ln in ms:
@@ -735,6 +799,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     dubbed = everyone
     write_json(cache_p, {"ident": ident + sep_key, "info": info, "disagreements": DISAGREEMENTS,
                          "lines": {ln["id"]: {k: ln[k] for k in ("speaker", "spk_ref_hash", "spk_bank") if k in ln}
+                                   | ({"character": ln["character"], "character_confidence": "voice library"}
+                                      if ln.get("character_confidence") == "voice library" else {})
                                    for ln in dubbed}})
     for spk in info:
         b = spk.get("bank")
