@@ -119,7 +119,13 @@ Create one job per file. `options` are all optional:
   each switch sends a `warning` event with code `gpu_fallback` and sets the job's `notice`.
   **Colab busy with this app** is not a reason to fall back (M6b): the job waits (`waiting_gpu`, `notice`
   "Waiting for Colab: another dub is using it") and then runs on the **same Colab session** (setup once). A
-  finishing Colab run hands its session to the next waiting Colab job instead of closing it.
+  finishing Colab run hands its session to the next waiting Colab job instead of closing it. Waiting Colab jobs run
+  first come, first served.
+- `kaggle_parallel`: default `true` (Settings → "Use Kaggle in parallel when the queue is long"). While the job waits
+  for the shared Colab session and its expected wait is over 30 min, `kaggle` is in `gpu_fallback`, Kaggle is set up
+  and no other job of this app is on Kaggle, the job runs on Kaggle at the same time (`notice` "Colab is busy for
+  about 45 min, so this one runs on Kaggle at the same time."). Short clips (under 5 min of video) keep waiting
+  for Colab.
 - `mode`: `dub` (default) or `subtitles` — only the English subtitle track, no voices, no GPU: the MKV keeps
   every original track and gets "English (AI)" (M6b).
 - `audio_track`: the ffprobe index of the audio to dub from (default: from `POST /v1/source`'s plan).
@@ -151,6 +157,11 @@ Create one job per file. `options` are all optional:
 - `running`: the engine is working on the job now (a step or watching its GPU run).
 - `waiting`: `true` while the job waits for a GPU on any provider (allocation, a provider's queue, Colab busy with
   another job, setup): show "Waiting", no percent and no bar (M6b).
+- `queue`: `null`, or while the job waits for the shared Colab session behind other jobs of this app:
+  `{"provider": "colab", "place": 1, "label": "Next on Colab", "wait_s": 1500}` — `place` 1 runs next ("Next on
+  Colab"), then "2nd in queue", "3rd in queue", …; `wait_s` is the expected wait in seconds or `null`.
+- `run_order`: the order the engine works through unfinished jobs (`0` first: the ones running now, then the
+  waiting ones by `queue.place`, then the rest by creation); `null` for finished jobs. Show "In progress" in this order.
 - `notice`: `null` or `{"message": "Colab was busy, so this runs on Kaggle.", "details": "…the provider's full
   text…"}` — one short line, the long text only behind "Details".
 - `move_to`: `"colab"` when the job has waited in the Kaggle queue for more than 15 min and Colab is free:
@@ -373,6 +384,21 @@ regenerates only lines whose text, voice or keep-original changed; the rest come
 copy of each job's cache). The new video replaces the old one at the same path when it is ready (the old file
 is not changed in place, so a player that has it open keeps working). `job.eta` counts with the re-dub estimate's `stages`.
 → `202` with the job. While the job is running → `409 job_busy`.
+
+### GPU settings (M6c): `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/warmup`
+Optional ways to skip the Colab setup wait. Both are **off by default**: an idle GPU still uses Colab units.
+```json
+{"keep_after_min": 0, "warmup_on_fix": false, "idle_units_per_10min": 0.3}
+```
+- `keep_after_min`: `0` or `10`. After a Colab job or re-dub, keep its session (set up) for this long; the next
+  Colab job or re-dub within that time starts at once. Closed by itself afterwards.
+- `warmup_on_fix`: the app calls `POST /v1/gpu/warmup` when the first fix of a review is added.
+- `idle_units_per_10min`: what 10 idle minutes cost on Colab (from `limits.json`); read-only.
+`PUT` takes any of the first two and answers like `GET`. Errors: `400 bad_option`.
+
+`POST /v1/gpu/warmup` `{"gpu": "colab"}` → `202 {"status": "warming" | "ready" | "busy" | "unavailable"}`: starts a
+Colab session and runs only its setup (no job); it is kept like `keep_after_min` (at least 10 min) and taken by the
+next Colab job or re-dub. `busy`: a job of this app already holds Colab; `ready`: a set-up session is waiting.
 
 ### `GET /v1/storage` · `POST /v1/storage/cleanup`
 Disk space the engine uses. Only items with `can_clean` can be cleaned; nothing of an unfinished job is touched,

@@ -182,6 +182,28 @@ class FakeEngineApi implements EngineApi {
     return 76000000;
   }
 
+  GpuSettings gpu = const GpuSettings(idleUnitsPer10Min: 0.3);
+  int warmups = 0;
+
+  @override
+  Future<GpuSettings> gpuSettings() async => gpu;
+
+  @override
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix}) async {
+    calls.add('gpu settings ${keepAfterMin ?? '-'} ${warmupOnFix ?? '-'}');
+    return gpu = GpuSettings(
+        keepAfterMin: keepAfterMin ?? gpu.keepAfterMin,
+        warmupOnFix: warmupOnFix ?? gpu.warmupOnFix,
+        idleUnitsPer10Min: gpu.idleUnitsPer10Min);
+  }
+
+  @override
+  Future<String> warmup() async {
+    warmups++;
+    calls.add('warmup');
+    return 'warming';
+  }
+
   // ---- M5 review
   Map<String, dynamic>? mediaJson = demoMedia();
   List<Map<String, dynamic>> lineJson = demoLines();

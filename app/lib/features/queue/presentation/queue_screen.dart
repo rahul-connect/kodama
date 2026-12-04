@@ -157,6 +157,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
       start: _clip ? _start.text.trim() : null,
       duration: duration,
       subtitlesOnly: _subsOnly,
+      kaggleParallel: prefs.kaggleParallel,
     );
     final groups = <String?, List<String>>{};
     for (final f in _staged.where(_usable)) {

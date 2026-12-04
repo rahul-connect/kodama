@@ -202,15 +202,52 @@ def _colab_ready() -> bool:
         return False
 
 
-def job_out(eng: Engine, jid: str) -> dict:
+UNFINISHED_OUT = (S.DONE, S.FAILED, S.PARTIAL)
+
+
+def run_orders(eng: Engine) -> dict[str, int]:
+    """docs/API.md job.run_order: working now, then the Colab line by place, other waiting jobs, then the rest."""
+    hold, wait = colab_share.line(eng.store)
+    place = {j.id: k for k, j in enumerate(wait)}
+    held = {j.id for j in hold}
+    working = {S.PREPARING, S.DUBBING, S.ASSEMBLING, S.EVALUATING}
+
+    def key(j) -> tuple:
+        if j.id in held or (j.state in working and not (j.state == S.DUBBING and j.id in place)):
+            return (0, 0, j.created_at)
+        if j.id in place:
+            return (1, place[j.id], j.created_at)
+        if j.state == S.WAITING_GPU:
+            return (2, 0, j.created_at)
+        return (3, 0, j.created_at)
+
+    todo = sorted((j for j in eng.store.list() if j.state not in UNFINISHED_OUT), key=key)
+    return {j.id: k for k, j in enumerate(todo)}
+
+
+def queue_out(eng: Engine, j) -> dict | None:
+    q = colab_share.place(eng.store, j)
+    if q is None:
+        return None
+    try:
+        w = Runner(eng.store, echo=False).colab_wait_s(j)  # GPU estimates are cached per job
+    except Exception:  # noqa: BLE001 - the place matters more than the wait
+        w = None
+    return {**q, "wait_s": round(w) if w is not None else None}
+
+
+def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict:
     j = eng.store.get(jid)
+    if orders is None:
+        orders = run_orders(eng)
     r = j.progress.get("remote") or {}
     waiting = j.state == S.WAITING_GPU or (j.state == S.DUBBING and r.get("remote_state") in ("queued", "starting", "setup"))
     move_to = colab_share.move_offer(j, True, eng.store) if j.gpu_provider == "kaggle" else None
     if move_to and not _colab_ready():
         move_to = None
     return {**j.to_dict(), "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
-            "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source")}
+            "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
+            "queue": queue_out(eng, j), "run_order": orders.get(j.id)}
 
 
 async def in_thread(fn, *args):
@@ -260,7 +297,7 @@ async def create_jobs(request: web.Request) -> web.Response:
                     gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
                     evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"),
                     gpu_fallback=o.get("gpu_fallback"), series=o.get("series"), mode=o.get("mode", "dub"),
-                    audio_track=o.get("audio_track"))
+                    audio_track=o.get("audio_track"), kaggle_parallel=o.get("kaggle_parallel", True))
             finally:
                 st.close()
 
@@ -274,7 +311,8 @@ async def create_jobs(request: web.Request) -> web.Response:
 @routes.get(f"/{API}/jobs")
 async def list_jobs(request: web.Request) -> web.Response:
     eng: Engine = request.app[ENGINE]
-    return web.json_response({"jobs": [job_out(eng, j.id) for j in eng.store.list()]})
+    orders = run_orders(eng)
+    return web.json_response({"jobs": [job_out(eng, j.id, orders) for j in eng.store.list()]})
 
 
 @routes.get(f"/{API}/jobs/{{id}}")
@@ -525,6 +563,67 @@ async def redub(request: web.Request) -> web.Response:
                          progress={"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}, output=None)
     eng.run_job(j.id)
     return web.json_response(job_out(eng, j.id), status=202)
+
+
+# ---------------------------------------------------------------------- GPU settings + warm-up (M6c)
+def _gpu_settings() -> dict:
+    per_h = Meter().units_per_hour("colab", preflight.DEFAULT_GPU)
+    return {**colab_share.settings(), "idle_units_per_10min": round(per_h / 6, 2)}
+
+
+@routes.get(f"/{API}/gpu/settings")
+async def get_gpu_settings(request: web.Request) -> web.Response:
+    return web.json_response(await in_thread(_gpu_settings))
+
+
+@routes.put(f"/{API}/gpu/settings")
+async def put_gpu_settings(request: web.Request) -> web.Response:
+    b = await body(request)
+    try:
+        colab_share.save_settings({k: b[k] for k in ("keep_after_min", "warmup_on_fix") if k in b})
+    except ValueError as e:
+        raise service.BadRequest("bad_option", f"{e}.", "keep_after_min: 0 or 10; warmup_on_fix: true or false.") from e
+    return web.json_response(await in_thread(_gpu_settings))
+
+
+WARMUP_MAX_S = 1800.0
+
+
+def start_warmup(eng: Engine, gpu: str = "T4") -> str:
+    """docs/API.md `POST /v1/gpu/warmup`: a set-up Colab session for the next job, in the background."""
+    with colab_share.LOCK:
+        st = colab_share.warm_state()
+        if st:
+            return st
+        hold, wait = colab_share.line(eng.store)
+        if hold or wait:
+            return "busy"
+        if not _colab_ready():
+            return "unavailable"
+        colab_share.put_warm(gpus.get("colab").WARM, gpu, keep_s=WARMUP_MAX_S, state="warming")
+
+    def work() -> None:
+        prov = gpus.get("colab")
+        try:
+            name = prov.warmup(gpu)
+            keep = max(10, colab_share.settings()["keep_after_min"]) * 60
+            colab_share.put_warm(name, gpu, keep_s=keep)
+            log.info("warm-up: Colab session %s is set up (kept %d min)", name, keep // 60)
+        except Exception:  # noqa: BLE001 - a warm-up is only a head start
+            log.exception("warm-up")
+            colab_share.drop_warm(prov.WARM)
+
+    threading.Thread(target=work, daemon=True).start()
+    return "warming"
+
+
+@routes.post(f"/{API}/gpu/warmup")
+async def gpu_warmup(request: web.Request) -> web.Response:
+    b = await body(request)
+    if b.get("gpu", "colab") != "colab":
+        raise service.BadRequest("bad_request", "Only Colab can be warmed up.", "Send {\"gpu\": \"colab\"}.")
+    eng: Engine = request.app[ENGINE]
+    return web.json_response({"status": await in_thread(start_warmup, eng)}, status=202)
 
 
 @routes.get(f"/{API}/storage")

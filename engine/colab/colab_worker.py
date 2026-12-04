@@ -376,6 +376,11 @@ def separate(job: Path, res: Path, sep_cli: str, model_dir: str, choice: str | N
     pieces = sep_pieces(total, keep)
     vocals, bg = np.zeros_like(orig), orig.copy()
     todo = [p for p in pieces if not all((sdir / f"{p[0]:.3f}_{p[1]:.3f}_{x}.flac").exists() for x in "vb")]
+    if todo and not (sep_cli and Path(sep_cli).exists()):  # setup skipped it (re-dub), but the cache was not enough
+        log("sep", "the separation is not all cached after all: installing audio-separator now")
+        subprocess.run(["bash", str(job / "setup_runtime.sh")], env={**os.environ, "SETUP_SKIP_SEPARATOR": "0"},
+                       check=True)
+        sep_cli = shutil.which("audio-separator") or sep_cli
     DEVICES["separation"] = probe_separator_device(sep_cli) if todo else "cached"
     log("sep", f"{variant}: {len(pieces)} piece(s), {len(pieces) - len(todo)} already done; device {DEVICES['separation']}")
     done_s, t0 = 0.0, time.time()

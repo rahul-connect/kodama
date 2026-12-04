@@ -249,29 +249,33 @@ class _Lines(BaseModel):
 
 
 TRANSLATE_SYSTEM = ("You translate anime subtitles into natural English subtitles. Keep each line's meaning, tone "
-                    "and length; keep character and place names as they are (romanised); do not merge or split "
-                    "lines; return every id once.")
+                    "and length; keep character and place names as they are (romanised), spelled exactly as in the "
+                    "series' name list when one is given; do not merge or split lines; return every id once.")
 
 
-def translate(texts: list[dict], language: str | None, cache_dir: Path) -> dict[int, str]:
-    """[{id, text, speaker?}] -> {id: English}. Cached per text list."""
+def translate(texts: list[dict], language: str | None, cache_dir: Path, names: list[str] | None = None) -> dict[int, str]:
+    """[{id, text, speaker?}] -> {id: English}. Cached per text list. `names`: the series glossary's spellings
+    (in the prompt, and fixed afterwards by `glossary.fix_spellings`)."""
+    from . import glossary  # noqa: PLC0415
     from . import llm  # noqa: PLC0415
 
     if not texts:
         return {}
-    key = hashlib.sha1(json.dumps([language, [(t["text"], t.get("speaker")) for t in texts]], ensure_ascii=False)
+    names = sorted(set(names or []))
+    key = hashlib.sha1(json.dumps([language, [(t["text"], t.get("speaker")) for t in texts], names], ensure_ascii=False)
                        .encode()).hexdigest()[:20]
     cp = cache_dir / f"translate_{key}.json"
     if cp.exists():
-        return {int(k): v for k, v in json.loads(cp.read_text()).items()}
+        return {int(k): glossary.fix_spellings(v, names) for k, v in json.loads(cp.read_text()).items()}
+    known = (f"Names in this series (write them exactly like this): {', '.join(names)}\n") if names else ""
 
     def render(items: list) -> str:
-        return (f"Source language: {lang_name(language)}\n" + "\n".join(
+        return (f"Source language: {lang_name(language)}\n{known}" + "\n".join(
             json.dumps({"id": t["id"], "text": t["text"], **({"speaker": t["speaker"]} if t.get("speaker") else {})},
                        ensure_ascii=False) for t in items))
 
     out, model = llm.ask("translate subtitles", texts, render, _Lines, system=TRANSLATE_SYSTEM, out_per_item=40)
-    got = {x.id: " ".join(x.english.split()) for x in out.lines if x.english.strip()}
+    got = {x.id: glossary.fix_spellings(" ".join(x.english.split()), names) for x in out.lines if x.english.strip()}
     missing = [t["id"] for t in texts if t["id"] not in got]
     if len(missing) > 0.2 * len(texts):
         raise RuntimeError(f"the translation ({model}) left out {len(missing)} of {len(texts)} lines")
@@ -281,7 +285,8 @@ def translate(texts: list[dict], language: str | None, cache_dir: Path) -> dict[
     return got
 
 
-def translate_subs(sub_path: Path, language: str | None, start: float, dur: float, dest: Path, cache_dir: Path) -> Path:
+def translate_subs(sub_path: Path, language: str | None, start: float, dur: float, dest: Path, cache_dir: Path,
+                   names: list[str] | None = None) -> Path:
     """Other-language text subtitles -> English (timing, styles and speaker names kept) for the window
     [start - 80 s, start + dur + 30 s]."""
     import pysubs2  # noqa: PLC0415
@@ -291,7 +296,7 @@ def translate_subs(sub_path: Path, language: str | None, start: float, dur: floa
     keep = [e for e in subs.events if not e.is_comment and e.end > a and e.start < b and e.plaintext.strip()]
     items = [{"id": i, "text": e.plaintext.replace("\n", " ").strip(), "speaker": e.name or None}
              for i, e in enumerate(keep)]
-    eng = translate(items, language, cache_dir)
+    eng = translate(items, language, cache_dir, names)
     out = pysubs2.SSAFile()
     out.styles = subs.styles
     out.info = subs.info
@@ -342,7 +347,7 @@ TRANSCRIBE = whisper_segments  # tests replace it
 
 
 def transcribe(audio16k: np.ndarray, language: str | None, start: float, dest: Path, cache_dir: Path,
-               names: dict | None = None) -> Path:
+               names: dict | None = None, glossary_names: list[str] | None = None) -> Path:
     """Speech -> source-language segments -> English; writes an ASS file with absolute times (start + t).
     `names`: speaker names by segment start (from the voice library), written to the Name field."""
     import pysubs2  # noqa: PLC0415
@@ -361,7 +366,8 @@ def transcribe(audio16k: np.ndarray, language: str | None, start: float, dest: P
     print(f"Transcribed {len(segs)} segment(s) of {lang_name(language)} speech on this Mac (mlx-whisper)")
     names = names if names is not None else {}
     items = [{"id": i, "text": s["text"], "speaker": names.get(i)} for i, s in enumerate(segs)]
-    eng = translate(items, language, cache_dir) if language != "en" else {i: s["text"] for i, s in enumerate(segs)}
+    eng = translate(items, language, cache_dir, glossary_names) if language != "en" else \
+        {i: s["text"] for i, s in enumerate(segs)}
     out = pysubs2.SSAFile()
     for i, s in enumerate(segs):
         if eng.get(i):

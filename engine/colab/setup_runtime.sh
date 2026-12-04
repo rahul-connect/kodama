@@ -52,9 +52,18 @@ if [ "$MODE" != off ]; then
 fi
 
 # ---------------------------------------------------------------- start downloads that need nothing else
+# IndexTTS2's code first (seconds): its helper-weight download runs with Colab's python, next to the venv build
+[ -f $TTS/pyproject.toml ] || { rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS; }
+python3 -c "import hf_xet" 2>/dev/null || uv pip install -q --system --break-system-packages hf_xet >/dev/null 2>&1 || true
+helpers_sys() {  # w2v-bert, codec, CAMPPlus, BigVGAN into checkpoints_2/hf_cache (the venv repeats it if this fails)
+  # the real folder, not the checkpoints_2 link: through the link IndexTTS2 copies a file onto itself (SameFileError)
+  cd $TTS && PYTHONPATH=. python3 -c "from indextts.utils.model_download import ensure_models_available as e; e('$CKPT')" \
+    && touch $CKPT/.helpers_ok
+}
 PIDS=()
 if [ ! -f $CKPT/config.yaml ]; then
-  part indextts2_weights "download" python3 -c "from huggingface_hub import snapshot_download as s; s('IndexTeam/IndexTTS-2', local_dir='$CKPT')" &
+  { part indextts2_weights "download (hf_xet, 16 at a time)" python3 -c "from huggingface_hub import snapshot_download as s; s('IndexTeam/IndexTTS-2', local_dir='$CKPT', max_workers=16)" \
+      && part indextts2_helper_weights "download (next to the venv)" helpers_sys; } &
   PIDS+=($!)
 fi
 [ -f /root/.cache/dubpoc/models/voxceleb_resnet34_LM.onnx ] && skip speaker_model "already here" || {
@@ -62,18 +71,28 @@ fi
 
 # ---------------------------------------------------------------- system packages (in parallel with the venv)
 # audio-separator[gpu] + Whisper into Colab's python, keeping Colab's torch (constraint file)
-sys_ok() { python3 -c "import audio_separator, whisper, onnxruntime as o, sys; sys.exit('CUDAExecutionProvider' not in o.get_available_providers())" 2>/dev/null; }
+NOSEP=${SETUP_SKIP_SEPARATOR:-0}   # 1: a re-dub with the separation cached (remote_job.sh): no audio-separator
+SYS_PKGS='"audio-separator[gpu]" openai-whisper'; SYS_IMPORT="audio_separator, whisper"
+[ "$NOSEP" = 1 ] && { SYS_PKGS="onnxruntime-gpu openai-whisper"; SYS_IMPORT="whisper"; }
+sys_ok() { python3 -c "import $SYS_IMPORT, onnxruntime as o, sys; sys.exit('CUDAExecutionProvider' not in o.get_available_providers())" 2>/dev/null; }
 sysdeps() {
   python3 -c "import importlib.metadata as m
 for p in ('torch', 'torchaudio', 'torchvision'):
     try: print(f'{p}=={m.version(p)}')
     except m.PackageNotFoundError: pass" > /content/torch_pin.txt
   pip uninstall -y -q onnxruntime 2>/dev/null || true   # the CPU build would shadow onnxruntime-gpu
-  pip install -q -c /content/torch_pin.txt "audio-separator[gpu]" openai-whisper && sys_ok
+  eval uv pip install -q --system --break-system-packages --override /content/no_torch.txt $SYS_PKGS && sys_ok && return 0
+  echo "uv could not install them; pip instead"
+  eval pip install -q -c /content/torch_pin.txt $SYS_PKGS && sys_ok
 }
+# "never" markers: uv leaves Colab's torch (a +cu local version it would not match) out of every resolution
+printf 'torch ; sys_platform == "never"\ntorchaudio ; sys_platform == "never"\ntorchvision ; sys_platform == "never"\n' > /content/no_torch.txt
 after_sysdeps() {  # weights that need audio-separator / whisper
-  [ -f /content/sep-models/model_bs_roformer_ep_317_sdr_12.9755.ckpt ] && skip separation_model "already here" || \
+  if [ "$NOSEP" = 1 ]; then skip separation_model "not needed (cached)"
+  elif [ -f /content/sep-models/model_bs_roformer_ep_317_sdr_12.9755.ckpt ]; then skip separation_model "already here"
+  else
     part separation_model "download" audio-separator --download_model_only --model_filename model_bs_roformer_ep_317_sdr_12.9755.ckpt --model_file_dir /content/sep-models
+  fi
   ls /root/.cache/whisper/*turbo*.pt >/dev/null 2>&1 && skip whisper_turbo "already here" || \
     part whisper_turbo "download" python3 -c "import whisper, os; whisper._download(whisper._MODELS['turbo'], os.path.expanduser('~/.cache/whisper'), False)"
 }
@@ -86,13 +105,16 @@ elif [ "$MODE" = full ] && part sysdeps_restore "Drive cache" $RC pip-restore sy
 else
   $RC pip-before
   SYS_SAVE=1
-  { part sysdeps "pip (Colab torch kept)" sysdeps && after_sysdeps; } & PIDS+=($!)
+  { part sysdeps "uv (Colab torch kept)" sysdeps && after_sysdeps; } & PIDS+=($!)
 fi
 
 # ---------------------------------------------------------------- IndexTTS2 venv
-tts_ok() { [ -f $TTS/.venv/.dubpoc_ok ] && $TTS/.venv/bin/python -c "import torch, indextts; assert torch.cuda.is_available()" 2>/dev/null; }
+tts_ok() { [ -f $TTS/.venv/.dubpoc_ok ] && PYTHONPATH=$TTS $TTS/.venv/bin/python -c "import torch, indextts; assert torch.cuda.is_available()" 2>/dev/null; }
 REUSE=0
 [[ "$PYV" =~ ^3\.1[01]$ && "$TORCHV" == 2.8.* ]] && REUSE=1
+# 1: try IndexTTS2 on Colab's own torch first. Off: measured 2026-12-04 it saves only ~20 s (the venv still installs
+# ~140 s of other packages) and the venv's protobuf breaks Colab's (ImportError runtime_version), so it falls back anyway.
+COLAB_TORCH=${SETUP_COLAB_TORCH:-0}
 REV=""
 if [ "$MODE" = full ]; then
   REV=$(git ls-remote https://github.com/index-tts/index-tts.git HEAD 2>/dev/null | cut -c1-12)
@@ -102,8 +124,27 @@ venv_reuse() {  # Colab's torch/CUDA via system site-packages; everything else f
   local skip_pk; skip_pk=$(grep -oE '^name = "(torch|torchaudio|torchvision|triton|nvidia-[a-z0-9-]+)"' uv.lock | cut -d'"' -f2 | sort -u | sed 's/^/--no-install-package /')
   uv venv -q --python "$SYSPY" --system-site-packages .venv && UV_PYTHON="$SYSPY" uv sync $skip_pk
 }
+venv_colab_torch() {  # Colab's torch via system site-packages; IndexTTS2's pinned deps (transformers 4.52 …) in the venv
+  python3 - > /content/tts_deps.txt <<'PY' || return 1
+import tomllib
+for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']:
+    print(d)
+PY
+  uv venv -q --python "$SYSPY" --system-site-packages .venv \
+    && uv pip install -q --python .venv/bin/python -r /content/tts_deps.txt --override /content/no_torch.txt
+}
+tts_import_ok() {  # the real import (transformers API) on the GPU, not only the package
+  PYTHONPATH=$TTS .venv/bin/python -c "import torch; assert torch.cuda.is_available(); import indextts.infer_v2" > $LOGS/tts_import.log 2>&1
+}
 install_tts() {
-  rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS && cd $TTS || return 1
+  [ -f $TTS/pyproject.toml ] || { rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS; }
+  cd $TTS || return 1
+  rm -rf .venv
+  if [ $REUSE = 0 ] && [ "$COLAB_TORCH" = 1 ] && part indextts_env "uv pip, Colab torch $TORCHV (python $PYV)" venv_colab_torch \
+       && tts_import_ok && touch .venv/.dubpoc_ok; then
+    return 0
+  fi
+  [ $REUSE = 0 ] && [ "$COLAB_TORCH" = 1 ] && { echo "IndexTTS2 on Colab's torch did not work ($(tail -1 $LOGS/tts_import.log 2>/dev/null)); its own torch instead."; rm -rf .venv; }
   if [ $REUSE = 1 ] && part indextts_env "uv sync, Colab torch $TORCHV reused" venv_reuse && touch .venv/.dubpoc_ok && tts_ok; then
     return 0
   fi
@@ -125,8 +166,8 @@ fi
 FAIL=0
 for p in "${PIDS[@]}"; do wait "$p" || FAIL=1; done
 ln -sfn $CKPT $TTS/checkpoints_2
-if [ -d $CKPT/hf_cache ] && [ -n "$(ls -A $CKPT/hf_cache 2>/dev/null)" ]; then skip indextts2_helper_weights "already here"
-else (cd $TTS && part indextts2_helper_weights "download" env PYTHONPATH=. .venv/bin/python -c "from indextts.utils.model_download import ensure_models_available as e; e('checkpoints_2')") || true
+if [ -f $CKPT/.helpers_ok ]; then skip indextts2_helper_weights "already here"
+else (cd $TTS && part indextts2_helper_weights "download" env PYTHONPATH=. .venv/bin/python -c "from indextts.utils.model_download import ensure_models_available as e; e('$CKPT')" && touch $CKPT/.helpers_ok) || true
 fi
 sys_ok || { echo "audio-separator / Whisper install FAILED (logs: $LOGS)"; exit 1; }
 tts_ok && [ -f $TTS/checkpoints_2/config.yaml ] || { echo "IndexTTS2 setup FAILED (logs: $LOGS)"; exit 1; }
@@ -134,6 +175,12 @@ w_ok || { echo "Some weights are missing (logs: $LOGS); the worker downloads wha
 [ $FAIL = 0 ] || echo "(a download failed: see above; the worker retries what it needs)"
 $TTS/.venv/bin/python -c "import torch; print('index-tts torch', torch.__version__, '| GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NONE (CPU!)')"
 python3 -c "import torch, onnxruntime as o; print('audio-separator torch', torch.__version__, '| GPU:', torch.cuda.is_available(), '| onnxruntime:', o.get_available_providers())"
+
+# ---------------------------------------------------------------- warm the model load (warm-up sessions only)
+# Only when nothing else runs (SETUP_PREWARM=1, set by a warm-up): measured 2026-12-04, doing it next to a job made the
+# first IndexTTS2 load slower on the 2-CPU VM (185 s against 133 s), because it competes for disk and CPU.
+[ "${SETUP_PREWARM:-0}" = 1 ] && setsid nohup bash -c "find $CKPT /root/.cache/whisper /content/sep-models -type f -size +1M -exec cat {} + > /dev/null 2>&1;
+  $TTS/.venv/bin/python -m compileall -q -j 2 $TTS/indextts $TTS/.venv/lib > /dev/null 2>&1" > /dev/null 2>&1 < /dev/null &
 
 # ---------------------------------------------------------------- report: time per part
 python3 - "$((SECONDS - T0))" <<'EOF'

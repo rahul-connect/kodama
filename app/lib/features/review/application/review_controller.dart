@@ -361,7 +361,24 @@ class Review extends _$Review {
     _estimate();
   }
 
+  bool _warmed = false;
+
+  /// Settings → "Get the GPU ready when I add the first fix": once per review, a Colab job only.
+  Future<void> _warmUp() async {
+    final s = _s, api = ref.read(engineApiProvider);
+    if (_warmed || s == null || api == null || s.redubIds.isEmpty) return;
+    final job = ref.read(queueProvider).jobs.where((v) => v.job.id == jobId).firstOrNull?.job;
+    if (job?.gpuProvider != 'colab') return;
+    _warmed = true;
+    try {
+      if ((await api.gpuSettings()).warmupOnFix) await api.warmup();
+    } on ApiError {
+      // only a head start: the re-dub sets the GPU up itself
+    }
+  }
+
   Future<void> _estimate() async {
+    unawaited(_warmUp());
     final run = ++_estimateRun;
     await Future<void>.delayed(const Duration(milliseconds: 250));
     final s = _s, api = ref.read(engineApiProvider);

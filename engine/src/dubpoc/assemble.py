@@ -39,6 +39,9 @@ def find_results_zip() -> Path | None:
     return z
 
 
+LENGTH_SLACK_S = 5.0  # a track this much shorter / longer than the clip is padded / cut, not an error
+
+
 def mmss(t: float) -> str:
     return f"{int(t // 60)}:{int(t % 60):02d}"
 
@@ -68,8 +71,25 @@ def build_track(res_dir: Path, report: dict, original: Path) -> Path:
             if p.wait():
                 sys.exit(f"Could not decode audio: {args[1]}")
         n = w.getnframes()
-    if abs(n - total) > 44100 * 0.5:
-        sys.exit(f"The joined English track is {n / 44100:.2f}s but the clip is {total / 44100:.2f}s")
+        if 0 < total - n <= 44100 * LENGTH_SLACK_S:  # short: the original audio (background, music), then silence
+            p = pcm("-i", str(original), "-af", f"atrim=start_sample={n}:end_sample={total},asetpts=PTS-STARTPTS")
+            while (block := p.stdout.read(1 << 20)) and w.getnframes() < total:
+                w.writeframes(block[:(total - w.getnframes()) * 4])
+            p.wait()
+            if (rest := total - w.getnframes()) > 0:
+                w.writeframes(b"\0" * rest * 4)
+            print(f"The joined English track was {(total - n) / 44100:.2f}s shorter than the clip "
+                  f"({n / 44100:.2f}s vs {total / 44100:.2f}s): the end is filled with the original audio.")
+    if abs(n - total) > 44100 * LENGTH_SLACK_S:
+        sys.exit(f"The joined English track is {n / 44100:.2f}s but the clip is {total / 44100:.2f}s: more than "
+                 f"{LENGTH_SLACK_S:.0f}s apart, so a chunk is probably missing. Run the GPU step again for this video.")
+    if n > total:  # longer: cut the end
+        with wave.open(str(out), "rb") as r:
+            params, frames = r.getparams(), r.readframes(total)
+        with wave.open(str(out), "wb") as w:
+            w.setparams(params)
+            w.writeframes(frames)
+        print(f"The joined English track was {(n - total) / 44100:.2f}s longer than the clip: the end is cut.")
     return out
 
 

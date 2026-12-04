@@ -45,7 +45,8 @@ Below are the English subtitles of one anime episode. List every Japanese proper
 name that a voice actor would have to pronounce: character names (given and family \
 names separately, e.g. "Ryuhei" and "Sawamura"), nicknames, places, gyms/teams/schools \
 written in romaji. Use the exact spelling from the subtitles, without honorifics \
-(-kun, -san...). Do NOT include English words, titles (Champion), or names that are \
+(-kun, -san...). Also list the name part of named special moves (e.g. "Dempsey" of "Dempsey Roll"). \
+Do NOT include English words, titles (Champion), or names that are \
 ordinary English words. Return each name once.
 """
 
@@ -103,6 +104,12 @@ def series_for(stem: str) -> str:
             w = _key(n).split()
             if w and words[:len(w)] == w and (best is None or len(w) > best[0]):
                 best = (len(w), s["name"])
+            # the short title the file starts with: "Ippo_S03E02" / "Ippo Rising02 test" -> "Hajime no Ippo"
+            # (the known name ends with it; one word must be a real name, at least 4 letters)
+            for k in range(len(w) - 1, 0, -1):
+                tail = w[k:]
+                if words[:len(tail)] == tail and len("".join(tail)) >= 4 and (best is None or len(tail) > best[0]):
+                    best = (len(tail), s["name"])
     return best[1] if best else raw
 
 
@@ -222,6 +229,35 @@ def extract_names(stem: str, sub_path: Path) -> dict:
     p = save(stem, g)
     print(f"  {len(added)} new names -> {p.relative_to(DATA_ROOT)}: {', '.join(added) or '-'}")
     return g
+
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z'\u2010\u2011-]*")
+
+
+def fix_spellings(text: str, names: list[str]) -> str:
+    """The series' own spelling of its names in machine-translated text (M6b): "Shima-bukuro" -> "Shimabukuro"
+    (the same letters), "Dempshi Roll" -> "Dempsey Roll" (a close capitalised word of 6+ letters, same first
+    three letters). Known names and ordinary lower-case words are never changed."""
+    from difflib import SequenceMatcher  # noqa: PLC0415
+
+    keys = {_key(n).replace(" ", ""): n for n in names if n}
+
+    def one(w: str) -> str:
+        k = re.sub(r"[^a-z]", "", w.lower())
+        if not w or w in keys.values() or not w[0].isupper():
+            return w
+        if k in keys:
+            return keys[k]
+        if re.search(r"[\u2010\u2011-]", w):  # "Kamogawa-san", "Makanouchi-kun": each part on its own
+            return "".join(one(x) for x in re.split(r"([\u2010\u2011-])", w))
+        if len(k) >= 6:
+            best = max(((SequenceMatcher(None, k, n).ratio(), n) for n in keys if len(n) >= 6 and n[:3] == k[:3]),
+                       default=(0.0, ""))
+            if best[0] >= 0.7:
+                return keys[best[1]]
+        return w
+
+    return _WORD.sub(lambda m: one(m.group(0)), text)
 
 
 def tts_spelling(g: dict) -> dict[str, str]:

@@ -1,11 +1,15 @@
 import 'package:aidub_studio/app/window.dart';
 import 'package:aidub_studio/core/api/models.dart';
+import 'package:aidub_studio/core/ui/tick_box.dart';
+import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
-import 'queue_screen_test.dart' show pumpQueue, settle, text;
+import 'queue_screen_test.dart' show fakeScope, pumpQueue, settle, text;
+import 'review_screen_test.dart' show pumpReview;
 
 /// M6b: works with any video (the add-video card) and the GPU fixes from the M6 test (waiting state on every
 /// provider, short provider notices with Details, Move to Colab).
@@ -175,6 +179,96 @@ void main() {
       await settle(tester);
       expect(api.calls, contains('move j_q colab'));
       expect(api.jobs['j_q']!['gpu_provider'], 'colab');
+    });
+  });
+
+  group('queue clarity (M6c)', () {
+    testWidgets('each waiting job shows its place; the list runs in the engine\'s order', (tester) async {
+      await pumpQueue(tester, api: FakeEngineApi([
+        {...jobJson('j_c', 'waiting_gpu', running: true, created: '2026-12-03T10:00:00Z'), 'waiting': true,
+          'queue': {'provider': 'colab', 'place': 2, 'label': '2nd in queue', 'wait_s': 1500}, 'run_order': 2},
+        {...jobJson('j_a', 'dubbing', running: true, created: '2026-12-03T08:00:00Z'), 'run_order': 0},
+        {...jobJson('j_b', 'waiting_gpu', running: true, created: '2026-12-03T11:00:00Z'), 'waiting': true,
+          'queue': {'provider': 'colab', 'place': 1, 'label': 'Next on Colab', 'wait_s': null}, 'run_order': 1},
+        jobJson('j_done', 'done', output: '/o/x.mkv', created: '2026-12-03T12:00:00Z'),
+      ]));
+      expect(text(tester, 'details-j_b'), startsWith('Next on Colab'));
+      expect(text(tester, 'details-j_c'), startsWith('2nd in queue, about 25 min'));
+      expect(text(tester, 'details-j_c'), isNot(contains('%')));
+      final y = [for (final id in ['j_a', 'j_b', 'j_c']) tester.getTopLeft(find.byKey(Key('job-$id'))).dy];
+      expect(y[0] < y[1] && y[1] < y[2], isTrue, reason: 'run order, not newest first');
+    });
+
+    test('a queue place reads well', () {
+      expect(const JobQueue(place: 3, label: '3rd in queue', waitS: 4500).text, '3rd in queue, about 1 h 15 min');
+      expect(const JobQueue(place: 1, label: 'Next on Colab').text, 'Next on Colab');
+    });
+
+    testWidgets('"Use Kaggle in parallel" off: new jobs say so', (tester) async {
+      final api = FakeEngineApi([])..sources['/v/a.mkv'] = sourceJson();
+      await pumpQueue(tester, api: api, desktop: FakeDesktop(picked: ['/v/a.mkv']), prefs: {'kaggle_parallel': false});
+      await tester.tap(find.byKey(const Key('add-videos')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('dub')));
+      await settle(tester);
+      expect(api.lastCreate!['options'], containsPair('kaggle_parallel', false));
+    });
+  });
+
+  group('GPU setup speed settings (M6c)', () {
+    Future<void> addAFix(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('fix-2')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('edit-text')), 'Four times, Aoki.');
+      await tester.tap(find.byKey(const Key('edit-save')));
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+    }
+
+    testWidgets('warm-up on the first fix: only when the setting is on, once per review', (tester) async {
+      final api = demoApi()..gpu = const GpuSettings(warmupOnFix: true);
+      await pumpReview(tester, api);
+      expect(api.warmups, 0);
+      await addAFix(tester);
+      expect(api.warmups, 1);
+      await tester.tap(find.byKey(const Key('fix-3')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('fixmenu-3-edit')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('edit-keep')));
+      await tester.tap(find.byKey(const Key('edit-save')));
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.warmups, 1);
+    });
+
+    testWidgets('warm-up off (the default): no GPU is started', (tester) async {
+      final api = demoApi();
+      await pumpReview(tester, api);
+      await addAFix(tester);
+      expect(api.warmups, 0);
+    });
+
+    testWidgets('Settings: both options off, the idle cost shown, Kaggle in parallel on', (tester) async {
+      final api = FakeEngineApi([]);
+      await tester.binding.setSurfaceSize(const Size(1100, 3200));
+      await tester.pumpWidget(ProviderScope(
+        retry: (_, _) => null,
+        overrides: await fakeScope(api: api),
+        child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+      ));
+      await settle(tester);
+      expect(tester.widget<TickBox>(find.byKey(const Key('kaggle-parallel'))).value, isTrue);
+      expect(tester.widget<TickBox>(find.byKey(const Key('keep-gpu'))).value, isFalse);
+      expect(tester.widget<TickBox>(find.byKey(const Key('warmup-on-fix'))).value, isFalse);
+      expect(text(tester, 'keep-gpu-cost'), endsWith('Costs about 0.3 Colab units for every 10 minutes it waits unused.'));
+      await tester.tap(find.byKey(const Key('keep-gpu')));
+      await settle(tester);
+      expect(api.calls, contains('gpu settings 10 -'));
+      expect(tester.widget<TickBox>(find.byKey(const Key('keep-gpu'))).value, isTrue);
     });
   });
 }

@@ -41,6 +41,24 @@ for c in "$OUT/../cache.tgz" /content/cache.tgz; do  # a progress cache saved fr
   fi
 done
 
+# install only what this run needs: a re-dub whose separation is in the cache needs no audio-separator
+if python3 - "$RES" <<'PY'
+import hashlib, json, os, sys
+res = sys.argv[1]
+m = os.path.join(res, "separation", "meta.json")
+if not (os.path.exists(m) and os.path.exists(os.path.join(res, "vocals.flac"))):
+    sys.exit(1)
+h = hashlib.sha1()
+with open("/content/job/clip_audio.flac", "rb") as f:
+    for b in iter(lambda: f.read(1 << 20), b""):
+        h.update(b)
+sys.exit(0 if json.load(open(m)).get("audio") == h.hexdigest()[:16] else 1)
+PY
+then
+  export SETUP_SKIP_SEPARATOR=1
+  echo "the separation is in the cache: no audio-separator needed for this run"
+fi
+
 state setup
 ( unset GEMINI_API_KEY GROQ_API_KEY; bash /content/job/setup_runtime.sh ) || { state "failed setup"; exit 3; }
 

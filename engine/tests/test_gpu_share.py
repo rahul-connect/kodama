@@ -132,3 +132,153 @@ def test_move_from_the_kaggle_queue_to_colab(setup, monkeypatch):  # noqa: F811
     j = store.get(j.id)
     assert j.state == State.DONE and j.gpu_provider == "colab" and kaggle.released == 1
     assert j.progress["gpu_tried"] == ["kaggle"]
+
+
+# ------------------------------------------------------------------ M6c: queue places, run order, Kaggle in parallel
+def _waiting(store, path, since, gpu="colab", **opts):
+    j = store.create(path, {"full": True, "evaluate": False, "duration": 90.0, **opts}, None, gpu,
+                     runner_mod.clip_id_for(path, {"full": True}))
+    for to in (State.PREPARING, State.WAITING_GPU):
+        store.transition(j.id, to)
+    return store.update(j.id, progress={"colab_since": since, "colab_ping": time.time()})
+
+
+def test_places_and_run_order_follow_the_colab_line(setup):  # noqa: F811
+    from dubpoc import server  # noqa: PLC0415
+
+    store, _ = setup
+    now = time.time()
+    hold = _waiting(store, "/v/a.mkv", now - 300)
+    store.transition(hold.id, State.DUBBING)
+    store.update(hold.id, progress={"remote": {"provider": "colab", "session": "s1"}})
+    late = _waiting(store, "/v/c.mkv", now - 10)  # created first, but joined the line last
+    early = _waiting(store, "/v/b.mkv", now - 100)
+    queued = store.create("/v/d.mkv", {"full": True}, None, "colab", "d_full")
+    assert colab_share.first_waiting(store) == early.id
+    assert colab_share.place(store, store.get(early.id)) == {"provider": "colab", "place": 1, "label": "Next on Colab"}
+    assert colab_share.place(store, store.get(late.id))["label"] == "2nd in queue"
+    assert colab_share.place(store, store.get(hold.id)) is None
+    assert [colab_share.ordinal(n) for n in (3, 4, 11, 22)] == ["3rd", "4th", "11th", "22nd"]
+    eng = server.Engine.__new__(server.Engine)
+    eng.store = store
+    orders = server.run_orders(eng)
+    assert sorted(orders, key=orders.get) == [hold.id, early.id, late.id, queued.id]
+    # a waiting job whose runner stopped looking does not hold up the line
+    store.update(early.id, progress={**store.get(early.id).progress, "colab_ping": now - 600})
+    assert colab_share.first_waiting(store) == late.id
+
+
+def test_expected_wait_adds_the_holder_and_the_jobs_ahead(setup):  # noqa: F811
+    store, _ = setup
+    now = time.time()
+    hold = _waiting(store, "/v/a.mkv", now - 300)
+    store.update(hold.id, progress={"colab_claim": now})
+    b = _waiting(store, "/v/b.mkv", now - 100)
+    c = _waiting(store, "/v/c.mkv", now - 10)
+    w = colab_share.expected_wait(store, c.id, lambda j: 600.0, lambda j: 1500.0)
+    assert w == 1500.0 + 600.0  # the holder's rest + b
+    assert colab_share.expected_wait(store, b.id, lambda j: 600.0, lambda j: 1500.0) == 1500.0
+    assert colab_share.expected_wait(store, b.id, lambda j: 600.0, lambda j: None) is None
+
+
+def test_go_parallel_rules(setup):  # noqa: F811
+    store, _ = setup
+    long_video = _waiting(store, "/v/long.mkv", time.time(), gpu_fallback=["kaggle"], duration=1400.0)
+    short = _waiting(store, "/v/short.mkv", time.time(), gpu_fallback=["kaggle"])
+    off = _waiting(store, "/v/off.mkv", time.time(), gpu_fallback=["kaggle"], duration=1400.0, kaggle_parallel=False)
+    assert colab_share.go_parallel(long_video, 2400, True, store)
+    assert not colab_share.go_parallel(long_video, 1200, True, store)  # a short wait: stay
+    assert not colab_share.go_parallel(long_video, 2400, False, store)  # Kaggle not set up
+    assert not colab_share.go_parallel(short, 2400, True, store)  # short clips wait for Colab
+    assert not colab_share.go_parallel(off, 2400, True, store)  # the setting is off
+    other = _waiting(store, "/v/k.mkv", time.time(), gpu="kaggle")
+    assert other.gpu_provider == "kaggle"
+    assert not colab_share.go_parallel(long_video, 2400, True, store)  # Kaggle is busy with another job
+
+
+def test_a_long_wait_runs_the_next_job_on_kaggle_at_the_same_time(setup, monkeypatch):  # noqa: F811
+    store, use = setup
+    monkeypatch.setattr(colab_share, "WAIT_S", 0.05)
+    monkeypatch.setattr(colab_share, "SHORT_VIDEO_S", 1.0)  # the test clip is 12 s
+    colab = FakeColab([["setup", *["dubbing"] * 300, "done"]], slow=0.05)
+    kaggle = FakeRemote("kaggle", [["setup", "dubbing", "done"]])
+    monkeypatch.setitem(gpus.PROVIDERS, "kaggle", lambda: kaggle)
+    monkeypatch.setattr(runner_mod.Runner, "colab_wait_s", lambda self, j: 45 * 60.0)
+    a, _ = use(colab)
+    other = a.file.replace(".mkv", "_b.mkv")
+    shutil.copy(a.file, other)
+    b = store.create(other, {"full": True, "evaluate": False, "gpu_fallback": ["kaggle"], "duration": 12.0}, None,
+                     "colab", runner_mod.clip_id_for(other, {"full": True}))
+    store.update(a.id, options={**a.options, "gpu_fallback": ["kaggle"], "duration": 12.0})
+    ts = [threading.Thread(target=lambda i=i: runner_mod.Runner(Store(), echo=False).run(i)) for i in (a.id, b.id)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(90)
+    ja, jb = store.get(a.id), store.get(b.id)
+    assert ja.state == State.DONE and jb.state == State.DONE
+    on_kaggle = [j for j in (ja, jb) if j.gpu_provider == "kaggle"]
+    assert len(on_kaggle) == 1 and len(kaggle.starts) == 1 and len(colab.starts) == 1  # both ran at the same time
+    assert on_kaggle[0].progress["notice"]["message"] == \
+        "Colab is busy for about 45 min, so this one runs on Kaggle at the same time."
+
+
+# ------------------------------------------------------------------ M6c: keep the GPU after a job, warm-up
+def test_gpu_settings_default_off_and_validated(setup):  # noqa: F811
+    from dubpoc import server  # noqa: PLC0415
+
+    assert colab_share.settings() == {"keep_after_min": 0, "warmup_on_fix": False}
+    g = server._gpu_settings()
+    assert g["idle_units_per_10min"] == 0.3  # 1.8 units/h for a T4 (limits.json)
+    assert colab_share.save_settings({"keep_after_min": 10})["keep_after_min"] == 10
+    for bad in ({"keep_after_min": 5}, {"keep_after_min": True}, {"warmup_on_fix": "yes"}):
+        try:
+            colab_share.save_settings(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+
+
+def test_keep_after_a_job_then_the_next_job_reuses_the_session(setup, monkeypatch):  # noqa: F811
+    store, use = setup
+    colab_share.save_settings({"keep_after_min": 10})
+    colab = FakeColab([["setup", "dubbing", "done"], ["setup", "dubbing", "done"]], slow=0)
+    a, r = use(colab)
+    r.run(a.id)
+    assert store.get(a.id).state == State.DONE and colab.released == 0  # kept, not closed
+    assert colab_share.warm_state() == "ready" and colab_share.stale_warm() is None
+    b, r = use(colab)
+    r.run(b.id)
+    assert store.get(b.id).state == State.DONE and colab.reused == [None, f"aidub-{a.id}"]
+    assert colab.released == 0 and colab_share.warm_state() == "ready"  # kept again for 10 min
+    monkeypatch.setattr(colab_share.time, "time", lambda: time.monotonic() + 1e10)  # 10 min later
+    assert colab_share.stale_warm() == f"aidub-{a.id}"  # the engine closes it
+
+
+def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  # noqa: F811
+    from dubpoc import server  # noqa: PLC0415
+
+    store, use = setup
+    monkeypatch.setattr(colab_share, "WAIT_S", 0.05)
+    colab = FakeColab([["setup", "dubbing", "done"]], slow=0)
+    j, _ = use(colab)
+    colab_share.put_warm("aidub-warm", "T4", keep_s=1800, state="warming")
+    assert colab_share.warming() and colab_share.take_warm("T4") == (None, None)
+    t = threading.Thread(target=lambda: runner_mod.Runner(Store(), echo=False).run(j.id))
+    t.start()
+    end = time.time() + 60
+    while store.get(j.id).state != State.WAITING_GPU and time.time() < end:
+        time.sleep(0.05)
+    time.sleep(0.5)
+    assert colab.starts == []  # it waits for the warm-up instead of opening its own runtime
+    assert store.get(j.id).progress["notice"]["message"].startswith("Waiting for Colab: the GPU is being set up")
+    colab_share.put_warm("aidub-warm", "T4", keep_s=600)  # the warm-up is done
+    t.join(60)
+    assert store.get(j.id).state == State.DONE and colab.reused == ["aidub-warm"]
+
+    eng = server.Engine.__new__(server.Engine)
+    eng.store = store
+    monkeypatch.setattr(server, "_colab_ready", lambda: False)
+    assert server.start_warmup(eng) == "unavailable"
+    colab_share.put_warm("s", "T4")
+    assert server.start_warmup(eng) == "ready"

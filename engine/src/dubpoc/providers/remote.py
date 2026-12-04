@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -32,10 +33,11 @@ from pathlib import Path
 
 from ..core.events import ErrorInfo
 from ..core.store import Job
-from ..paths import DATA_ROOT
+from ..paths import COLAB_DIR, DATA_ROOT
 from .gpu import GPUProvider, GPUProviderError
 
 MARK = "@@AIDUB@@"
+SAVE_CACHE_S = 240  # packing + downloading the progress cache: a cache is a nice-to-have, never worth a stuck job
 LOCAL_BIN = Path(os.environ.get("AIDUB_TOOLS_BIN") or Path.home() / ".local" / "bin")  # uv tool installs here
 
 
@@ -292,19 +294,22 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
         return out if code == 0 and out.exists() and zipfile.is_zipfile(out) else None
 
     def save_cache(self, job: Job, h: dict, dest: Path) -> Path | None:
-        code, out = self.colab("exec", "-s", h["session"], "--timeout", "600", stdin=(
+        # only this job's own cache folder: a shared (reused) session also holds the caches of earlier jobs, and
+        # packing all of them once took 20 min after the results were already here (M6b test, j_f816de)
+        code, out = self.colab("exec", "-s", h["session"], "--timeout", str(SAVE_CACHE_S), stdin=(
             "import subprocess, os\n"
-            "r = subprocess.run('tar czf /content/cache.tgz.part -C /content/results_cache . && "
+            f"r = subprocess.run('rm -f /content/cache_out.tgz; timeout {SAVE_CACHE_S - 15} tar czf /content/cache.tgz.part "
+            f"-C /content/results_cache {shlex.quote(job.clip_id)} && "
             "mv /content/cache.tgz.part /content/cache_out.tgz', shell=True)\n"
             f"print({MARK!r} + str(os.path.getsize('/content/cache_out.tgz') if r.returncode == 0 else -1))\n"),
-            timeout=1200)
+            timeout=SAVE_CACHE_S + 60)
         i = out.rfind(MARK)
         size = int(out[i + len(MARK):].split()[0]) if i >= 0 and not code else -1
         if size < 0 or size > 3e9:  # too big to keep moving around: a lost VM redoes the work
             return None
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_suffix(".part")
-        code, _ = self.colab("download", "-s", h["session"], "/content/cache_out.tgz", str(part), timeout=3600)
+        code, _ = self.colab("download", "-s", h["session"], "/content/cache_out.tgz", str(part), timeout=600)
         if code or not part.exists():
             return None
         part.replace(dest)
@@ -312,6 +317,55 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
 
     def release(self, job: Job, h: dict) -> None:
         self.colab("stop", "-s", h["session"], timeout=300)
+
+    SETUP_FILES = ("setup_runtime.sh", "runtime_cache.py", "speaker_embed.py", "vad.py")
+    WARM = "aidub-warm"
+
+    def warmup(self, gpu: str = "T4", poll_s: float = 15.0, max_s: float = 1800.0) -> str:
+        """A new session that runs only setup_runtime.sh, no job (docs/API.md `POST /v1/gpu/warmup`). Blocks until
+        it is set up and returns the session name; the next Colab job reuses it (setup then takes seconds)."""
+        name = self.WARM
+        self.colab("stop", "-s", name, timeout=120)
+        code, out = self.colab("new", "-s", name, "--gpu", gpu, timeout=600)
+        if code:
+            raise GPUProviderError(self.err(out, f"allocating a {gpu}"))
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                zp = Path(d) / "setup.zip"
+                with zipfile.ZipFile(zp, "w") as z:
+                    for f in self.SETUP_FILES:
+                        z.write(COLAB_DIR / f, f"job/{f}")
+                code, out = self.colab("upload", "-s", name, str(zp), "/content/setup.zip", timeout=600)
+                if code:
+                    raise GPUProviderError(self.err(out, "uploading the setup files"))
+            code, out = self.colab("exec", "-s", name, "--timeout", "120", stdin=(
+                "import subprocess, zipfile, os\n"
+                "zipfile.ZipFile('/content/setup.zip').extractall('/content')\n"
+                "for f in ('/content/warmup_rc',):\n    os.path.exists(f) and os.remove(f)\n"
+                "subprocess.Popen(['setsid', 'nohup', 'bash', '-c', 'SETUP_PREWARM=1 bash /content/job/setup_runtime.sh > "
+                "/content/warmup.log 2>&1; echo $? > /content/warmup_rc'], stdin=subprocess.DEVNULL, "
+                "stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)\n"
+                f"print({MARK!r} + 'started')\n"), timeout=300)
+            if code or f"{MARK}started" not in out:
+                raise GPUProviderError(self.err(out, "starting the setup"))
+            end = time.time() + max_s
+            while time.time() < end:
+                time.sleep(poll_s)
+                code, out = self.colab("exec", "-s", name, "--timeout", "60", stdin=(
+                    "import os\nf = '/content/warmup_rc'\n"
+                    f"print({MARK!r} + (open(f).read().strip() if os.path.exists(f) else 'run'))\n"), timeout=200)
+                i = out.rfind(MARK)
+                rc = out[i + len(MARK):].split()[0] if i >= 0 and not code else "run"
+                if rc == "0":
+                    return name
+                if rc != "run":
+                    raise GPUProviderError(ErrorInfo("gpu_remote_failed", f"Colab: the GPU setup failed (exit {rc}).",
+                                                     "Nothing to do: the next job sets the GPU up itself."))
+            raise GPUProviderError(ErrorInfo("gpu_remote_failed", "Colab: the GPU setup took too long.",
+                                             "Nothing to do: the next job sets the GPU up itself."))
+        except BaseException:
+            self.colab("stop", "-s", name, timeout=300)
+            raise
 
     def usage_note(self) -> str | None:
         b = self.balance()

@@ -36,6 +36,8 @@ from .states import InvalidTransition, State
 from .store import Job, Store
 from .usage import Meter
 
+MOVED_TO_KAGGLE = "<moved to kaggle>"
+
 S = State
 
 
@@ -279,26 +281,87 @@ class Runner:
             p["notice"] = {"message": message, "details": details}
         self.store.update(j.id, progress=p)
 
+    GPU_EST: dict[str, tuple[float | None, float | None]] = {}  # job id -> (GPU seconds, setup seconds)
+
+    def gpu_est(self, j: Job) -> tuple[float | None, float | None]:
+        if j.id not in self.GPU_EST:
+            from . import preflight  # noqa: PLC0415
+
+            try:
+                est = preflight.estimate(j)
+                self.GPU_EST[j.id] = (est.gpu_minutes * 60, preflight.speed_for(est.gpu, DATA_ROOT).session_fixed_s)
+            except Exception:  # noqa: BLE001 - no estimate: the defaults of core/progress.py
+                self.GPU_EST[j.id] = (None, None)
+        return self.GPU_EST[j.id]
+
+    def colab_wait_s(self, j: Job) -> float | None:
+        """Expected seconds until this job gets the shared Colab session (docs/API.md job.queue.wait_s)."""
+        from . import progress as jobprogress  # noqa: PLC0415
+
+        def gpu_s(x: Job) -> float | None:  # a job ahead runs on the handed-over session: no setup
+            g, setup = self.gpu_est(x)
+            st = jobprogress.stage_seconds(x, g, setup)
+            return st[S.DUBBING]
+
+        def remaining_s(x: Job) -> float | None:
+            g, setup = self.gpu_est(x)
+            e = jobprogress.overall(x, self.store.history(x.id), g, setup)
+            if e.get("eta_s") is None:
+                return None
+            st = jobprogress.stage_seconds(x, g, setup)
+            return max(0.0, e["eta_s"] - st[S.ASSEMBLING] - st[S.EVALUATING])
+
+        return colab_share.expected_wait(self.store, j.id, gpu_s, remaining_s)
+
     def wait_for_colab(self, j: Job, gpu: str | None) -> str | None:
-        """Colab gives one runtime at a time: wait while another job of this app holds it, then claim it.
-        Returns a handed-over session to reuse (setup already done), or None for a new one."""
+        """Colab gives one runtime at a time: wait while another job of this app holds it (first come, first
+        served), then claim it. Returns a handed-over session to reuse (setup already done), None for a new one,
+        or MOVED_TO_KAGGLE when the wait is long and Kaggle runs the job at the same time (kaggle_parallel)."""
         told = False
+        cur = self.store.get(j.id)
+        if not cur.progress.get("colab_since"):
+            self.store.update(j.id, progress={**cur.progress, "colab_since": time.time()})
         while True:
             cur = self.store.get(j.id)
             if cur.state != S.WAITING_GPU or cur.gpu_provider != "colab":
                 raise Stopped(f"the job was {cur.state.value} while waiting for Colab")
             with colab_share.LOCK:
+                cur = self.store.update(j.id, progress={**self.store.get(j.id).progress, "colab_ping": time.time()})
                 other = colab_share.holder(self.store, j.id)
-                if not other:
-                    self.store.update(j.id, progress={**{k: v for k, v in cur.progress.items() if k != "notice"},
-                                                       "colab_claim": time.time()})
+                first = colab_share.first_waiting(self.store)
+                if not other and first in (None, j.id) and not colab_share.warming():
+                    self.store.update(j.id, progress={**{k: v for k, v in cur.progress.items()
+                                                         if k not in ("notice", "colab_since", "colab_ping")},
+                                                      "colab_claim": time.time()})
                     reuse, stale = colab_share.take_warm(gpu)
                     break
-            if not told:
+                wait_s = self.colab_wait_s(cur) if other else None
+                long = wait_s is not None and wait_s > colab_share.PARALLEL_AFTER_S
+                kaggle_ok = long and "kaggle" in gpus.PROVIDERS and gpus.get("kaggle").status().get("status") == "ready"
+                if colab_share.go_parallel(cur, wait_s, kaggle_ok, self.store):
+                    mins = round(wait_s / 60 / 5) * 5 or 5
+                    p = {k: v for k, v in cur.progress.items() if k not in ("colab_since", "colab_ping")}
+                    self.store.update(j.id, gpu_provider="kaggle", progress={
+                        **p, "gpu_tried": [*(p.get("gpu_tried") or []), "colab"],
+                        "notice": {"message": f"Colab is busy for about {mins} min, so this one runs on Kaggle at the same time.",
+                                   "details": f"Expected wait for the shared Colab session: about {mins} min "
+                                              f"(job {other.id if other else '-'} and the jobs ahead of this one). "
+                                              "Settings → \"Use Kaggle in parallel when the queue is long\"."}})
+                    self.say(f"  Colab wait ~{mins} min: running on Kaggle at the same time")
+                    self.store.bus.warning(j.id, "gpu_parallel", f"Colab is busy for about {mins} min: running on Kaggle.")
+                    return MOVED_TO_KAGGLE
+            if not told and not other and colab_share.warming():
+                told = True
+                self.set_notice(cur, "Waiting for Colab: the GPU is being set up, this runs on it next.",
+                                "A warm-up (Settings → GPU) started a Colab session; this job takes it over when "
+                                "its setup is done.")
+                self.store.bus.progress(j.id, "waiting_gpu", message="waiting for Colab (the GPU is being set up)")
+            if not told and other:
                 told = True
                 self.say(f"  Colab is busy with {other.id}: waiting for it (same session afterwards)")
-                self.set_notice(cur, "Waiting for Colab: another dub is using it. This one runs next, on the same session.",
-                                f"Colab gives one GPU runtime at a time; job {other.id} is using it now.")
+                self.set_notice(cur, "Waiting for Colab: another dub is using it. This one runs on the same session.",
+                                f"Colab gives one GPU runtime at a time; job {other.id} is using it now. "
+                                "Waiting jobs run first come, first served.")
                 self.store.bus.progress(j.id, "waiting_gpu", message="waiting for Colab (another dub is using it)")
             if self.stop.wait(colab_share.WAIT_S):
                 raise Stopped("the engine is shutting down while waiting for Colab")
@@ -318,6 +381,8 @@ class Runner:
             reuse = None
             if prov.id == "colab":
                 reuse = self.wait_for_colab(j, GPU_FLAG.get(j.options.get("gpu_type") or "Tesla T4", "T4"))
+                if reuse == MOVED_TO_KAGGLE:
+                    return self.do_gpu(self.store.get(j.id))
                 j = self.store.get(j.id)
                 if (j.progress.get("notice") or {}).get("message", "").startswith("Waiting for Colab"):
                     self.set_notice(j, None)
@@ -431,11 +496,19 @@ class Runner:
                       and not prov.keys_on_gpu and not h.get("second_pass"))
         # keep the cache: for a resume, the second pass, or (Colab) a later re-dub of a few lines
         if rs != "lost" and (rs != "done" or wanted or prov.id == "colab"):
-            prov.save_cache(j, h, cache)
+            self.store.bus.progress(j.id, j.state.value, message=f"{prov.label}: keeping the GPU work for later fixes")
+            t0 = time.time()
+            kept = prov.save_cache(j, h, cache)
+            self.say(f"  progress cache {'saved' if kept else 'not saved (a re-dub starts that work again)'} "
+                     f"in {time.time() - t0:.0f}s")
         if rs != "lost":
+            keep_min = colab_share.settings()["keep_after_min"] if prov.id == "colab" else 0
             if prov.id == "colab" and colab_share.waiting(self.store, j.id) and h.get("session"):
                 colab_share.put_warm(h["session"], h.get("gpu"))  # the next Colab job takes it over (setup done)
                 self.say(f"  keeping the Colab session {h['session']} for the next job")
+            elif keep_min and h.get("session"):  # Settings: keep the GPU ~10 min for a re-dub / the next job
+                colab_share.put_warm(h["session"], h.get("gpu"), keep_s=keep_min * 60)
+                self.say(f"  keeping the Colab session {h['session']} for {keep_min} min (Settings)")
             else:
                 prov.release(j, h)
         run_id = f"{h.get('session') or h.get('kernel')}:{h.get('attempt')}"

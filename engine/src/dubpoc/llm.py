@@ -28,6 +28,37 @@ LITE = "gemini-3.5-flash-lite"
 LOG: list[dict] = []  # {"step", "provider", "requests"}
 GROQ_OUT: set[str] = set()  # "quota" once the daily quota is gone: not asked again this run
 _GEMINI: list = []  # one client for the whole run (a temporary one is closed before its request is sent)
+GEMINI_FAIL: dict[str, str] = {}  # Gemini model -> why its last request failed, in plain words (shown in warnings)
+
+
+def why_failed(e: Exception) -> str:
+    """A provider error in plain words."""
+    code, s = getattr(e, "code", None), str(e)
+    if code == 429 or "RESOURCE_EXHAUSTED" in s:
+        return "over its quota (429 RESOURCE_EXHAUSTED)"
+    if code == 503 or "UNAVAILABLE" in s:
+        return "overloaded at Google (503 UNAVAILABLE)"
+    if code == 504 or "DEADLINE_EXCEEDED" in s:
+        return "too slow to answer (504 DEADLINE_EXCEEDED)"
+    if code in (401, 403) or "API key" in s or "PERMISSION_DENIED" in s:
+        return "the key was refused"
+    return f"{type(e).__name__}: {s[:80]}"
+
+
+def gemini_reason() -> str | None:
+    """Why Gemini did not answer in this run (None: it did, or was never asked)."""
+    if not os.environ.get("GEMINI_API_KEY"):
+        from dotenv import load_dotenv  # noqa: PLC0415
+
+        load_dotenv(DATA_ROOT / ".env")
+        if not os.environ.get("GEMINI_API_KEY"):
+            return "there is no Gemini key"
+    if not GEMINI_FAIL:
+        return None
+    by: dict[str, list[str]] = {}
+    for m, r in GEMINI_FAIL.items():
+        by.setdefault(r, []).append(m)
+    return "; ".join(f"{', '.join(ms)} {r}" for r, ms in by.items())
 
 
 def gemini():
@@ -115,14 +146,18 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                                                 log=lambda m: print("  " + m))
                         got += d.get(list_field, [])
                     out, n = schema.model_validate({list_field: got}), len(parts)
+                if kind == "gemini":
+                    GEMINI_FAIL.pop(model, None)
                 LOG.append({"step": step, "provider": name, "requests": n})
                 _meter(name, n, True, step)
                 print(f"  {step}: answered by {name}" + (f" ({n} requests)" if n > 1 else ""))
                 return out, name
             except Exception as e:  # noqa: BLE001 - overloaded, quota, timeout, bad JSON: next provider
                 last = e
-                if kind == "gemini" and getattr(e, "code", None) == 429:
-                    EXHAUSTED.add(model)
+                if kind == "gemini":
+                    GEMINI_FAIL[model] = why_failed(e)
+                    if getattr(e, "code", None) == 429:
+                        EXHAUSTED.add(model)
                 if kind == "groq" and "quota exhausted" in str(e):
                     GROQ_OUT.add("quota")
                 print(f"  {step}: {name}: {type(e).__name__}: {str(e)[:110]}")

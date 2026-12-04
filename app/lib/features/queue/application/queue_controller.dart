@@ -93,7 +93,13 @@ class Queue extends _$Queue {
     if (api == null) return;
     try {
       final jobs = await api.listJobs();
-      jobs.sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+      // unfinished jobs in the engine's run order (what runs next is higher up), the rest newest first
+      jobs.sort((a, b) {
+        final ra = a.runOrder, rb = b.runOrder;
+        if (ra != null && rb != null) return ra.compareTo(rb);
+        if (ra != null || rb != null) return ra != null ? -1 : 1;
+        return (b.createdAt ?? '').compareTo(a.createdAt ?? '');
+      });
       final old = {for (final v in state.jobs) v.job.id: v};
       state = state.copyWith(jobs: [
         for (final j in jobs) old[j.id]?.copyWith(job: j) ?? JobView(j),

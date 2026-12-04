@@ -53,7 +53,8 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
                keep_original: list[str] | None = None, sub_track: int | None = None, subs: str | None = None,
                gpu: str = "manual", gpu_type: str = preflight.DEFAULT_GPU, output_dir: str | None = None,
                evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None,
-               series: str | None = None, mode: str = "dub", audio_track: int | None = None) -> Job:
+               series: str | None = None, mode: str = "dub", audio_track: int | None = None,
+               kaggle_parallel: bool = True) -> Job:
     p = Path(file).expanduser().resolve()
     if not p.exists():
         raise BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
@@ -88,6 +89,10 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
         opts["series"] = " ".join(series.split())
     if mode == "subtitles":
         opts["mode"] = "subtitles"
+    if not isinstance(kaggle_parallel, bool):
+        raise BadRequest("bad_option", "kaggle_parallel must be true or false.", "Use true or false.")
+    if not kaggle_parallel:
+        opts["kaggle_parallel"] = False
     if audio_track is not None:
         opts["audio_track"] = audio_track
     if sub_track is not None:
@@ -108,6 +113,11 @@ def ready_to_start(store: Store, j: Job, gpu: str | None = None) -> Job:
                              f"Choose one of: {', '.join(gpus.PROVIDERS)}.")
         j = store.update(j.id, gpu_provider=gpu)
     if j.state == S.FAILED:
+        hist = store.history(j.id)
+        failed_in = hist[-1].get("from_state") if hist else None
+        zp = j.progress.get("results_zip")
+        if failed_in in (S.ASSEMBLING.value, S.EVALUATING.value) and zp and Path(zp).exists():
+            return store.transition(j.id, S.ASSEMBLING, "started again from its GPU results")  # no new GPU run
         return store.transition(j.id, S.QUEUED, "started again")
     if j.state == S.PAUSED:
         return store.resume(j.id)

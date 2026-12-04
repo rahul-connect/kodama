@@ -28,7 +28,7 @@ WHOLE_VIDEO = ("separation", "vad", "speakers")  # done for the whole video befo
 BUILTIN = {  # Tesla T4: full 23-min episode (first, complete session: 61 min) + 80 s clip, Dec 2026
     "whole_per_s": {"separation": 0.109, "vad": 0.022, "speakers": 0.073},
     "per_s": {"rewrite": 0.208, "name_check": 0.225, "stammer_check": 0.123, "mix": 0.12, "voice_similarity": 0.18},
-    "tts_per_speech_s": 3.1, "session_fixed_s": 541,
+    "tts_per_speech_s": 3.1, "session_fixed_s": 470,
 }
 LINES_PER_MIN = 15.0  # dialogue density of past episodes, for jobs that are not prepared yet
 SCRIPT_BATCH = 90  # lines per dub-script request (= adapt.CHUNK_SIZE; not imported: adapt loads the Gemini SDK)
@@ -149,7 +149,8 @@ def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
             if gen and speech:
                 tts[0] += k * gen
                 tts[1] += speech
-            fixed.append(k * sum(t.get(x, 0.0) for x in LOADS) + ((r.get("setup") or {}).get("seconds") or 372))
+            new = any("hf_xet" in str(x.get("source")) for x in (r.get("setup") or {}).get("parts") or [])
+            fixed.append((new, k * sum(t.get(x, 0.0) for x in LOADS) + ((r.get("setup") or {}).get("seconds") or 372)))
             if dub:
                 rw.append(len(r.get("rewrites") or []) / len(dub))
             kinds.append(kind)
@@ -161,7 +162,9 @@ def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
     src = f"{len(kinds)} complete earlier run(s) on {gpu}" + \
         (f"; {sum('older' in k for k in kinds)} from older reports (scaled)" if any("older" in k for k in kinds) else "")
     return Speed(gpu, src, {k: a / b for k, (a, b) in whole.items()}, {k: a / b for k, (a, b) in per.items()},
-                 tts[0] / tts[1] if tts[1] else BUILTIN["tts_per_speech_s"], med(fixed), med(rw) if rw else 0.11)
+                 tts[0] / tts[1] if tts[1] else BUILTIN["tts_per_speech_s"],
+                 med([f for n, f in fixed if n] or [f for _, f in fixed]),  # runs with the M6c setup win
+                 med(rw) if rw else 0.11)
 
 
 # ---------------------------------------------------------------- GPU seconds for the first m seconds of video

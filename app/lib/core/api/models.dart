@@ -96,7 +96,16 @@ class Job {
     this.moveTo,
     this.source,
     this.subtitlesOnly = false,
+    this.queue,
+    this.runOrder,
   });
+
+  /// M6c: the job's place in the line for the shared Colab session ("Next on Colab", "2nd in queue"); null when
+  /// nobody is ahead of it.
+  final JobQueue? queue;
+
+  /// The order the engine works through unfinished jobs (0 first); null for finished jobs.
+  final int? runOrder;
 
   /// M6b: only an English subtitle track is made (no dub, no GPU).
   final bool subtitlesOnly;
@@ -117,7 +126,11 @@ class Job {
   bool get isWaiting => waiting || state == JobState.waitingGpu;
 
   /// The stage in words ("Waiting for the GPU" while waiting, whatever the state).
-  String get statusLabel => isWaiting ? JobState.waitingGpu.label : state.label;
+  String get statusLabel => queue != null && state == JobState.waitingGpu
+      ? queue!.text
+      : isWaiting
+          ? JobState.waitingGpu.label
+          : state.label;
 
   final String id;
   final JobState state;
@@ -178,6 +191,8 @@ class Job {
       moveTo: j['move_to'] as String?,
       source: j['source'] is Map ? JobSource.fromJson((j['source'] as Map).cast<String, dynamic>()) : null,
       subtitlesOnly: o['mode'] == 'subtitles',
+      queue: j['queue'] is Map ? JobQueue.fromJson((j['queue'] as Map).cast<String, dynamic>()) : null,
+      runOrder: (j['run_order'] as num?)?.toInt(),
     );
   }
 
@@ -259,7 +274,17 @@ class EngineEvent {
 /// Options for `POST /v1/jobs` (all optional).
 class JobOptions {
   const JobOptions(
-      {this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const [], this.series, this.subtitlesOnly = false});
+      {this.gpu,
+      this.start,
+      this.duration,
+      this.quality,
+      this.gpuFallback = const [],
+      this.series,
+      this.subtitlesOnly = false,
+      this.kaggleParallel = true});
+
+  /// Settings → "Use Kaggle in parallel when the queue is long" (`kaggle_parallel`, engine default on).
+  final bool kaggleParallel;
 
   /// M6b: only make an English subtitle track (`mode: subtitles`): no dub, no GPU.
   final bool subtitlesOnly;
@@ -282,11 +307,12 @@ class JobOptions {
 
   JobOptions withSeries(String? s) => JobOptions(
       gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: s,
-      subtitlesOnly: subtitlesOnly);
+      subtitlesOnly: subtitlesOnly, kaggleParallel: kaggleParallel);
 
   Map<String, dynamic> toJson() => {
         if (series != null && series!.isNotEmpty) 'series': series,
         if (subtitlesOnly) 'mode': 'subtitles',
+        if (!kaggleParallel) 'kaggle_parallel': false,
         if (gpu != null) 'gpu': gpu,
         if (quality != null) 'quality': quality,
         if (gpuFallback.isNotEmpty) 'gpu_fallback': gpuFallback,
@@ -481,4 +507,54 @@ class JobSource {
 
   factory JobSource.fromJson(Map<String, dynamic> j) =>
       JobSource(j['mode'] as String? ?? 'subtitles', language: j['language'] as String?, note: j['note'] as String?);
+}
+
+
+/// `job.queue`: a place in the line for the shared Colab session.
+class JobQueue {
+  const JobQueue({required this.place, required this.label, this.waitS});
+
+  /// 1 = runs next.
+  final int place;
+
+  /// "Next on Colab", "2nd in queue", …
+  final String label;
+
+  /// Expected wait in seconds (null: unknown).
+  final double? waitS;
+
+  /// The label, plus the expected wait when it is known ("2nd in queue, about 25 min").
+  String get text {
+    final w = waitS;
+    if (w == null || w < 60) return label;
+    final m = (w / 60).round();
+    return '$label, about ${m < 60 ? '$m min' : '${m ~/ 60} h ${(m % 60).toString().padLeft(2, '0')} min'}';
+  }
+
+  factory JobQueue.fromJson(Map<String, dynamic> j) => JobQueue(
+        place: (j['place'] as num?)?.toInt() ?? 1,
+        label: j['label'] as String? ?? 'Waiting',
+        waitS: (j['wait_s'] as num?)?.toDouble(),
+      );
+}
+
+
+/// `GET /v1/gpu/settings` (M6c): optional ways to skip the Colab setup wait (both off by default).
+class GpuSettings {
+  const GpuSettings({this.keepAfterMin = 0, this.warmupOnFix = false, this.idleUnitsPer10Min});
+
+  /// 0 or 10: keep a finished job's Colab session set up this long for the next job / re-dub.
+  final int keepAfterMin;
+
+  /// Start setting a Colab GPU up when the first fix of a review is added.
+  final bool warmupOnFix;
+
+  /// What 10 idle minutes cost on Colab.
+  final double? idleUnitsPer10Min;
+
+  factory GpuSettings.fromJson(Map<String, dynamic> j) => GpuSettings(
+        keepAfterMin: (j['keep_after_min'] as num?)?.toInt() ?? 0,
+        warmupOnFix: j['warmup_on_fix'] == true,
+        idleUnitsPer10Min: (j['idle_units_per_10min'] as num?)?.toDouble(),
+      );
 }

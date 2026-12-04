@@ -89,6 +89,7 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
     episode times) and the job's `source_info` {mode, language, audio_track, note}."""
     from . import source  # noqa: PLC0415
 
+    known = sorted(glossary.load_series(series).get("names") or {})  # the series' spellings for the translation
     print("Looking at the video's tracks (audio language, subtitles)...")
     p = source.probe(video)
     pl = p["plan"]
@@ -127,7 +128,7 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
         sub_lang = next((t["language"] for t in p["subtitles"] if t["index"] == pl["sub_track"]
                          and (t.get("file") or None) == pl.get("subs_file")), lang)
         print(f"Translating the {source.lang_name(sub_lang)} subtitles to English (timing kept)...")
-        return source.translate_subs(sub, sub_lang, start, dur, cdir / "english_ai.ass", cache), info
+        return source.translate_subs(sub, sub_lang, start, dur, cdir / "english_ai.ass", cache, known), info
     # no usable text subtitles: transcribe on this Mac
     print(f"No text subtitles: transcribing the {source.lang_name(lang)} speech on this Mac (mlx-whisper)...")
     x = audio16k(video, start, dur, track)
@@ -142,7 +143,7 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
     if names:
         print(f"  {len(names)} segment(s) named from the series' voice library")
     print(f"  NOTE: {source.TRANSCRIBE_NOTE}")
-    return source.transcribe(x, lang, start, cdir / "english_ai.ass", cache, names), info
+    return source.transcribe(x, lang, start, cdir / "english_ai.ass", cache, names, known), info
 
 
 def subtitles_only(video: Path, sub_path: Path, start: float, dur: float, full: bool, cid: str, info: dict,

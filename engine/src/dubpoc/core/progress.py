@@ -24,8 +24,8 @@ ORDER = [S.PREPARING, S.WAITING_GPU, S.DUBBING, S.ASSEMBLING, S.EVALUATING]
 def stage_seconds(job, gpu_total_s: float | None, setup_s: float | None) -> dict[State, float]:
     o = job.options
     video = float(o.get("duration") or o.get("video_s") or 60.0)
-    gpu_total = gpu_total_s if gpu_total_s else 2.0 * video + 540
-    setup = min(setup_s or 540.0, 0.8 * gpu_total)
+    gpu_total = gpu_total_s if gpu_total_s else 2.0 * video + 470
+    setup = min(setup_s or 470.0, 0.8 * gpu_total)
     return {
         S.PREPARING: 30 + 0.5 * video,
         S.WAITING_GPU: setup,

@@ -21,6 +21,8 @@ class Guesses(BaseModel):
     lines: list[Guess]
 
 
+WHY_NOT_GEMINI: list[str | None] = [None]  # set by attribute(): why Gemini did not answer (for the warning)
+
 PROMPT = """\
 These are consecutive English subtitle lines of one anime scene (series: {series}).
 Say which character SPEAKS each line in "lines". Use dialogue logic: who answers whom,
@@ -110,6 +112,7 @@ def attribute(lines: list[dict], context: tuple[list[str], list[str]], series: s
               cache_dir: Path, redo: bool = False) -> str:
     """Sets character / character_confidence on every line. Returns the model used ("subtitles" when the
     subtitle file names every speaker; "failed: ..." when nothing answered)."""
+    WHY_NOT_GEMINI[0] = None
     if all_named(lines):
         data = old = None
         cache = None
@@ -129,9 +132,12 @@ def attribute(lines: list[dict], context: tuple[list[str], list[str]], series: s
             if len(g.lines) < 0.9 * len(lines):
                 raise RuntimeError(f"only {len(g.lines)} of {len(lines)} lines answered")
             data = {"model": m, "lines": [x.model_dump() for x in g.lines]}
+            if not m.startswith("gemini") and (why := llm.gemini_reason()):
+                data["gemini_not_used"] = why
             cache.write_text(json.dumps(data, ensure_ascii=False, indent=2))
         except RuntimeError as e:
             print(f"  {e}")
+            WHY_NOT_GEMINI[0] = llm.gemini_reason()
     data = data or old
     alias, not_people = aliases(lines, names), {n.lower() for n in places(names)}
     by_id = {x["id"]: x for x in (data or {}).get("lines", [])}
@@ -148,10 +154,12 @@ def attribute(lines: list[dict], context: tuple[list[str], list[str]], series: s
             l["character"], l["character_confidence"] = l["sub_speaker"], "subtitles"
     if all_named(lines):
         return "subtitles"
+    if why := (data or {}).get("gemini_not_used"):
+        WHY_NOT_GEMINI[0] = why
     return (data or {}).get("model", "failed: grouping by voice only")
 
 
-def check(lines: list[dict], model: str) -> dict:
+def check(lines: list[dict], model: str, why_not_gemini: str | None = None) -> dict:
     """Where the speaker names came from and whether they can be trusted. A "warning" (message + action, the
     API's error shape) is set whenever speakers could not really be identified, so it never fails silently."""
     dubbed = [l for l in lines if not l.get("skip")] or lines
@@ -167,11 +175,15 @@ def check(lines: list[dict], model: str) -> dict:
     out = {"source": source, "model": None if source == "subtitles" else model, "lines": n, "unknown": unknown,
            "from_subtitles": named, "warning": None}
     by = f" (guessed by {model})" if model and not model.startswith("failed") else ""
+    if by and not model.startswith("gemini") and (why := why_not_gemini or WHY_NOT_GEMINI[0]):
+        by = f" (guessed by {model}, because Gemini could not answer: {why})"
     fix = ("Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its quota "
            "and prepare the clip again.")
     if n and source == "none":
-        out["warning"] = {"message": "Speakers could not be identified: no language model answered, so every line "
-                                     "is grouped by voice only.", "action": fix}
+        why = why_not_gemini or WHY_NOT_GEMINI[0]
+        out["warning"] = {"message": "Speakers could not be identified: no language model answered"
+                                     + (f" (Gemini: {why})" if why else "") + ", so every line is grouped by voice only.",
+                          "action": fix}
     elif n and unknown / n >= 0.25:
         out["warning"] = {"message": f"Speakers could not be identified for {unknown} of {n} lines{by}.",
                        "action": fix}

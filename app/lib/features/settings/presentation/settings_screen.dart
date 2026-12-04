@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -48,6 +50,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   bool _advanced = false;
   String? _saved;
   String? _cleaned;
+  GpuSettings? _gpu;
 
   @override
   void initState() {
@@ -55,6 +58,54 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final p = ref.read(prefsProvider);
     _engineDir = TextEditingController(text: p.engineDir ?? '');
     _uv = TextEditingController(text: p.uvPath ?? '');
+    unawaited(_loadGpu());
+  }
+
+  Future<void> _loadGpu() async {
+    try {
+      final g = await ref.read(engineApiProvider)?.gpuSettings();
+      if (mounted && g != null) setState(() => _gpu = g);
+    } on ApiError {
+      // engine down: the two options stay hidden until it is back
+    }
+  }
+
+  Future<void> _setGpu({int? keepAfterMin, bool? warmupOnFix}) async {
+    try {
+      final g = await ref.read(engineApiProvider)?.setGpuSettings(keepAfterMin: keepAfterMin, warmupOnFix: warmupOnFix);
+      if (mounted && g != null) setState(() => _gpu = g);
+    } on ApiError {
+      // shown as unchanged
+    }
+  }
+
+  /// Settings → GPU: keep the GPU after a job, warm it up on the first fix (both off; they cost idle units).
+  List<Widget> _gpuSpeed(MacosTypography t) {
+    final g = _gpu;
+    if (g == null) return const [];
+    final cost = g.idleUnitsPer10Min == null ? '' : ' Costs about ${g.idleUnitsPer10Min!.toStringAsFixed(1)} Colab units '
+        'for every 10 minutes it waits unused.';
+    return [
+      const SizedBox(height: 12),
+      TickBox(
+        key: const Key('keep-gpu'),
+        value: g.keepAfterMin > 0,
+        onChanged: (v) => _setGpu(keepAfterMin: v ? 10 : 0),
+        label: Text('Keep the GPU ready for 10 min after a dub or re-dub', style: t.body),
+      ),
+      const SizedBox(height: 3),
+      Text('A re-dub started within those 10 minutes skips the GPU setup.$cost', key: const Key('keep-gpu-cost'),
+          style: t.caption1),
+      const SizedBox(height: 10),
+      TickBox(
+        key: const Key('warmup-on-fix'),
+        value: g.warmupOnFix,
+        onChanged: (v) => _setGpu(warmupOnFix: v),
+        label: Text('Get the GPU ready when I add the first fix', style: t.body),
+      ),
+      const SizedBox(height: 3),
+      Text('Colab starts setting up while you review, so "Apply fixes" starts at once.$cost', style: t.caption1),
+    ];
   }
 
   @override
@@ -171,6 +222,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 10),
         _GpuOrder(prefs: prefs),
+        const SizedBox(height: 12),
+        TickBox(
+          key: const Key('kaggle-parallel'),
+          value: prefs.kaggleParallel,
+          onChanged: (v) => ref.read(prefsProvider.notifier).setKaggleParallel(v),
+          label: Text('Use Kaggle in parallel when the queue is long', style: t.body),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          'When the wait for Colab is over about 30 min and Kaggle is set up and free, the next video runs on Kaggle '
+          'at the same time. Short clips keep waiting for Colab.',
+          style: t.caption1,
+        ),
+        ..._gpuSpeed(t),
         const SizedBox(height: 26),
 
         // ------------------------------------------------------------ output + quality

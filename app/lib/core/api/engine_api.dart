@@ -59,6 +59,13 @@ abstract class EngineApi {
   Future<List<StorageItem>> storage();
   Future<int> cleanup(List<String> items);
 
+  // ---- M6c GPU settings (docs/API.md "GPU settings")
+  Future<GpuSettings> gpuSettings();
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix});
+
+  /// Start setting a Colab GPU up for the next job / re-dub; answers "warming" | "ready" | "busy" | "unavailable".
+  Future<String> warmup();
+
   // ---- M5 player + review
   /// `null` while the job has no video yet (`404 no_output`).
   Future<MediaInfo?> media(String id);
@@ -335,4 +342,19 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<int> cleanup(List<String> items) => _call(() => _dio.post('/storage/cleanup', data: {'items': items}),
       (d) => (_map(d)['freed_bytes'] as num).toInt());
+
+  @override
+  Future<GpuSettings> gpuSettings() => _call(() => _dio.get('/gpu/settings'), (d) => GpuSettings.fromJson(_map(d)));
+
+  @override
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix}) => _call(
+      () => _dio.put('/gpu/settings', data: {
+            'keep_after_min': ?keepAfterMin,
+            'warmup_on_fix': ?warmupOnFix,
+          }),
+      (d) => GpuSettings.fromJson(_map(d)));
+
+  @override
+  Future<String> warmup() =>
+      _call(() => _dio.post('/gpu/warmup', data: {'gpu': 'colab'}), (d) => _map(d)['status'] as String? ?? '');
 }

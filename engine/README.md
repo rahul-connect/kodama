@@ -480,6 +480,14 @@ Drive cache it is fast because:
   pins (Python 3.10/3.11, torch 2.8). Otherwise it installs its own torch 2.8; cell 4 says which;
 - each file is downloaded once. Whisper is fetched only by setup, and the htdemucs fallback
   model only if the worker needs it.
+- M6c (measured on fresh T4s, 2026-12-04): audio-separator + Whisper install with `uv pip`
+  (Colab's torch excluded through an override file; pip is the fallback); the IndexTTS-2 weights
+  download with hf_xet, 16 files at a time; IndexTTS2's helper weights download next to the
+  environment build instead of after it; a re-dub whose separation is cached skips
+  audio-separator and its model. The longest part is IndexTTS2's own environment (torch 2.8,
+  160–280 s). IndexTTS2 on Colab's torch 2.14 is off (`SETUP_COLAB_TORCH=1` tries it): it saves
+  only ~20 s and its protobuf breaks Colab's. A warm-up session (`SETUP_PREWARM=1`) also reads
+  the weights into memory afterwards; next to a job that made the first load slower.
 
 **RUNTIME_CACHE** (Settings cell) is `off` by default. `weights` keeps the model weights on
 Drive (~6 GB); `full` also keeps the installed environments (~11 GB). Both use

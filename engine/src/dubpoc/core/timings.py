@@ -20,6 +20,7 @@ from .states import State as S
 
 STAGES = (S.PREPARING, S.WAITING_GPU, S.DUBBING, S.ASSEMBLING, S.EVALUATING)
 KEEP = 200
+SETUP_SINCE = 1796390000  # 2026-12-04: the faster GPU setup (M6c); older runs only count while there is no newer one
 
 
 def path() -> Path:
@@ -123,6 +124,7 @@ def calibrate(store, provider: str | None, gpu: str | None = None) -> dict | Non
             f.append(max(30.0, d - g))
         fixed = med(f) if f else None
     pool = redubs or rs
-    return {"runs": len(rs), "redubs": len(redubs), "setup_s": stage(S.WAITING_GPU, rs),
+    new_setup = [r for r in rs if float(r.get("start_ts") or 0) >= SETUP_SINCE] or rs
+    return {"runs": len(rs), "redubs": len(redubs), "setup_s": stage(S.WAITING_GPU, new_setup),
             "gpu_fixed_s": fixed, "per_line_s": per_line,
             "mac": {st.value: stage(st, pool) for st in (S.PREPARING, S.ASSEMBLING, S.EVALUATING)}}
