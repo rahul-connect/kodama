@@ -3,14 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
+import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
 import '../application/review_controller.dart';
 import 'quick_fix.dart';
 
 /// Every line with time, character, original subtitle, dub text and flags. Click a line to jump there;
-/// play its original or its dub alone; "Fix…" opens a menu (the quick fixes, the editor for text, character, keep
-/// original and names, and "Describe the problem"). A flag is a small warning: clicking it opens the matching fix.
+/// play its original or its dub alone; "Fix this line" opens a menu: what the AI noticed (if anything) at the top,
+/// the quick fixes (the matching one preselected), the editor for text, character, keep original and names, and
+/// "Describe the problem". The line list shows no AI flags unless Settings → "Show AI quality hints in the list".
 class ReviewPanel extends ConsumerStatefulWidget {
   const ReviewPanel({
     super.key,
@@ -85,23 +87,12 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     }
   }
 
-  /// A flag was clicked: its fix opens at once when it asks something; otherwise the Fix… menu opens with it chosen.
-  void _flag(ReviewLine l, String flag) {
-    final kind = fixForFlag(flag);
-    if (kind != null && kind != 'cut_off' && kind != 'keep_original') {
-      setState(() {
-        _fixMenu = null;
+  /// The AI-hint marker was clicked: the line's Fix menu opens (with what the AI noticed and its fix preselected).
+  void _openFix(ReviewLine l) => setState(() {
+        _fixMenu = l.id;
+        _preselect = null;
         _editing = null;
       });
-      widget.onQuick?.call(l, kind);
-      return;
-    }
-    setState(() {
-      _fixMenu = l.id;
-      _preselect = kind;
-      _editing = null;
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,39 +100,34 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     final s = widget.state;
     final c = ref.read(reviewProvider(widget.jobId).notifier);
     final shown = s.shown;
+    final showAiHints = ref.watch(prefsProvider.select((p) => p.showAiHints));
     // the warning and an open form never take the whole panel: each scrolls inside its share, the lines stay visible
     return LayoutBuilder(builder: (context, box) {
       final h = box.maxHeight.isFinite ? box.maxHeight : MediaQuery.sizeOf(context).height;
-      return _build(context, t, s, c, shown, h);
+      return _build(context, t, s, c, shown, h, showAiHints);
     });
   }
 
-  Widget _build(BuildContext context, MacosTypography t, ReviewState s, Review c, List<ReviewLine> shown, double h) {
+  Widget _build(BuildContext context, MacosTypography t, ReviewState s, Review c, List<ReviewLine> shown, double h,
+      bool showAiHints) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text('${s.lines.lines.length} lines', style: t.headline),
-        TickBox(
-          key: const Key('only-flagged'),
-          value: s.onlyFlagged,
-          onChanged: c.setOnlyFlagged,
-          label: Text('Only flagged lines (${s.flaggedCount})', style: t.body),
-        ),
-        if (s.hintCount > 0)
+        // a quiet, optional filter (off by default): what the AI noticed is otherwise only shown in a line's Fix menu
+        if (s.flaggedCount > 0 || s.onlyFlagged)
           TickBox(
-            key: const Key('show-hints'),
-            value: s.showHints,
-            onChanged: c.setShowHints,
-            label: Text('Show minor hints', style: t.body),
+            key: const Key('only-flagged'),
+            value: s.onlyFlagged,
+            onChanged: c.setOnlyFlagged,
+            label: Text('Lines the AI suggests checking (${s.flaggedCount})', style: t.caption1),
           ),
-        if (!s.lines.evaluated)
-          Text('Not checked yet: flags come from the check after dubbing.', style: t.caption1),
         if (s.lines.dubbed && widget.describe == null)
           PushButton(
             key: const Key('describe-open'),
             controlSize: ControlSize.small,
             secondary: true,
             onPressed: () => widget.onDescribe?.call(''),
-            child: const Text('Describe a problem…'),
+            child: const Text('Describe a problem'),
           ),
       ]),
       ConstrainedBox(
@@ -200,7 +186,8 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                     fixMenu: _fixMenu == l.id,
                     preselect: _fixMenu == l.id ? _preselect : null,
                     onFixMenu: (choice) => _choose(l, choice),
-                    onFlag: (f) => _flag(l, f),
+                    onMarker: () => _openFix(l),
+                    aiHints: showAiHints,
                     controller: c,
                     versionsOpen: _versions.contains(l.id),
                     onVersions: () => setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
@@ -234,12 +221,14 @@ class _LineTile extends StatelessWidget {
     required this.fixMenu,
     required this.preselect,
     required this.onFixMenu,
-    required this.onFlag,
+    required this.onMarker,
+    required this.aiHints,
   });
 
-  final bool fixMenu;
+  final bool fixMenu, aiHints;
   final String? preselect;
-  final ValueChanged<String> onFixMenu, onFlag;
+  final ValueChanged<String> onFixMenu;
+  final VoidCallback onMarker;
   final ReviewLine line, original;
   final ReviewState state;
   final bool current, editing, afterDubEnd, versionsOpen;
@@ -279,12 +268,8 @@ class _LineTile extends StatelessWidget {
                   if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
                   if (l.pending) Badge('Fix waiting', CupertinoColors.activeBlue, key: Key('pending-${l.id}')),
                   if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
+                  if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
                 ]),
-                for (final f in _distinct(l.flags))
-                  FlagNote(flag: f, key: Key('flag-${l.id}-$f'), onTap: () => onFlag(f)),
-                if (state.showHints)
-                  for (final f in _distinct(l.hints, skip: l.flags))
-                    FlagNote(flag: f, minor: true, key: Key('hint-${l.id}-$f'), onTap: () => onFlag(f)),
                 const SizedBox(height: 4),
                 Text(l.subText, style: t.caption1.copyWith(color: dim)),
                 const SizedBox(height: 2),
@@ -301,11 +286,6 @@ class _LineTile extends StatelessWidget {
                       style: t.caption1.copyWith(color: CupertinoColors.activeBlue),
                     ),
                   ),
-                if (l.heard != null && (l.flags.contains('wrong_words') || l.hints.contains('wrong_words')))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text('Heard: "${l.heard}"', style: t.caption1.copyWith(color: dim, fontStyle: FontStyle.italic)),
-                  ),
               ]),
             ),
           ),
@@ -315,7 +295,7 @@ class _LineTile extends StatelessWidget {
           child: Wrap(spacing: 4, runSpacing: 4, children: [
             _small('▶ Original', () => onPlay(true), Key('play-orig-${l.id}')),
             if (!original.skip) _small('▶ Dub', () => onPlay(false), Key('play-dub-${l.id}')),
-            _small(editing || fixMenu ? 'Close' : 'Fix…', onEdit, Key('fix-${l.id}')),
+            _small(editing || fixMenu ? 'Close' : 'Fix this line', onEdit, Key('fix-${l.id}')),
             if (l.versions > 0)
               _small(versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})', onVersions, Key('versions-${l.id}')),
           ]),
@@ -325,12 +305,6 @@ class _LineTile extends StatelessWidget {
         if (editing) _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
       ]),
     );
-  }
-
-  /// One badge per wording (two checks can say the same thing in plain words).
-  static List<String> _distinct(List<String> flags, {List<String> skip = const []}) {
-    final seen = {for (final f in skip) flagText(f)};
-    return [for (final f in flags) if (seen.add(flagText(f))) f];
   }
 
   static Widget _small(String label, VoidCallback onPressed, Key key) => PushButton(
@@ -353,10 +327,12 @@ class _FixMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
+    final notes = aiNotes(original);
+    final chosen = preselect ?? aiFix(original);
     Widget b(String key, String label) => PushButton(
           key: Key('fixmenu-${line.id}-$key'),
           controlSize: ControlSize.small,
-          secondary: preselect != key,
+          secondary: chosen != key,
           onPressed: () => onPick(key),
           child: Text(label),
         );
@@ -364,6 +340,12 @@ class _FixMenu extends StatelessWidget {
       key: Key('fixmenu-${line.id}'),
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final (i, n) in notes.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 3),
+            child: Text(n, key: Key('ainote-${line.id}-$i'), style: t.caption1),
+          ),
+        if (notes.isNotEmpty) const SizedBox(height: 3),
         Text("What's wrong?", style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         Wrap(spacing: 4, runSpacing: 4, children: [
@@ -377,28 +359,23 @@ class _FixMenu extends StatelessWidget {
   }
 }
 
-/// A flag on a line: a small warning, not a button. Clicking it opens the matching fix.
-class FlagNote extends StatelessWidget {
-  const FlagNote({super.key, required this.flag, required this.onTap, this.minor = false});
+/// Settings → "Show AI quality hints in the list": a small neutral marker on a line the AI suggests checking.
+/// Clicking it opens the line's Fix menu, where what the AI noticed is said in plain words.
+class _AiMarker extends StatelessWidget {
+  const _AiMarker({super.key, required this.onTap});
 
-  final String flag;
-  final bool minor;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final what = flagText(flag);
-    final text = '${what[0].toLowerCase()}${what.substring(1)}';
-    final color = minor ? CupertinoColors.systemGrey : const Color(0xFFC77700);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 3),
-          child: Text(minor ? 'Minor: $text' : '⚠ Possible problem: $text', style: t.caption1.copyWith(color: color)),
+    return MacosTooltip(
+      message: 'The AI suggests checking this line. Open Fix to see why.',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Text('◦ AI hint', style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
         ),
       ),
     );

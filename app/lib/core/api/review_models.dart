@@ -365,6 +365,42 @@ String? fixForFlag(String f) => switch (f) {
       _ => null,
     };
 
+/// What the AI noticed about a line, in plain words, for the top of its Fix menu (strong flags only; empty when the
+/// AI noticed nothing). E.g. "The AI thinks the words may be unclear — heard 'Giza!'".
+List<String> aiNotes(ReviewLine l) {
+  final who = l.character == null || l.character == 'unknown' ? 'the character' : l.character!;
+  final seen = <String>{};
+  return [
+    for (final f in l.flags)
+      if (_aiNote(f, l, who) case final n? when seen.add(n)) n,
+  ];
+}
+
+String? _aiNote(String f, ReviewLine l, String who) {
+  final what = switch (f) {
+    'wrong_words' => 'the words may be unclear${l.heard != null && l.heard!.trim().isNotEmpty ? ' — heard \'${l.heard!.trim()}\'' : ''}',
+    'too_long' => 'the line may be too fast or cut off',
+    'too_short' => 'the line may be too short for the moment',
+    'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' => "the voice may not sound like $who",
+    'inconsistent_voice' => "the voice may differ from $who's other lines",
+    'timing' => 'the line may start or end at the wrong moment',
+    'japanese_left' => 'some Japanese may still be heard under the dub',
+    'loudness' => 'the line may be too loud or too quiet',
+    'weak_delivery' => 'the emotion may be flat or wrong',
+    'no_voice' => 'no voice may be heard in the dub',
+    _ => null,
+  };
+  return what == null ? null : 'The AI thinks $what${what.endsWith("'") ? '' : '.'}';
+}
+
+/// The fix to preselect in a line's Fix menu from what the AI noticed (null: none).
+String? aiFix(ReviewLine l) {
+  for (final k in const ['wrong_words', 'wrong_emotion', 'wrong_voice', 'too_fast', 'cut_off']) {
+    if (l.flags.any((f) => fixForFlag(f) == k)) return k;
+  }
+  return null;
+}
+
 /// One name of `GET /v1/jobs/{id}/names`.
 class NameInfo {
   const NameInfo({required this.name, required this.say, this.setByYou = false, this.lines = const []});

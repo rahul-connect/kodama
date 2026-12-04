@@ -19,6 +19,7 @@ class PlayerPanel extends StatelessWidget {
     this.selection,
     this.onSelect,
     this.menu,
+    this.aiHints = false,
   });
 
   /// The selected stretch on the lines lane (video seconds), if any.
@@ -32,6 +33,9 @@ class PlayerPanel extends StatelessWidget {
 
   final DubPlayer player;
   final MediaInfo media;
+
+  /// Settings → "Show AI quality hints in the list": neutral marks on the timeline where the AI suggests checking.
+  final bool aiHints;
   final List<ReviewLine> lines;
   final int audio;
   final int? subtitles;
@@ -60,6 +64,7 @@ class PlayerPanel extends StatelessWidget {
           lines: lines,
           selection: selection,
           onSelect: onSelect,
+          aiHints: aiHints,
           onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
         ),
       ),
@@ -155,7 +160,8 @@ class _Menu<T> extends StatelessWidget {
   }
 }
 
-/// The time bar: click or drag to seek. Chapter starts are ticks, flagged lines orange marks, fixed lines
+/// The time bar: click or drag to seek. Chapter starts are ticks, lines the AI suggests checking small grey marks
+/// (only with Settings → "Show AI quality hints in the list"), fixed lines
 /// blue marks; in a partial dub the part after the end of the dub is hatched. Above it, the lines lane: one
 /// block per dubbed line; click a moment or drag a range there to pick lines for a quick fix.
 class Timeline extends StatelessWidget {
@@ -168,8 +174,10 @@ class Timeline extends StatelessWidget {
     required this.onSeek,
     this.selection,
     this.onSelect,
+    this.aiHints = false,
   });
 
+  final bool aiHints;
   final double duration, position;
   final MediaInfo media;
   final List<ReviewLine> lines;
@@ -206,7 +214,7 @@ class Timeline extends StatelessWidget {
                   duration: duration,
                   position: position,
                   chapters: [for (final ch in media.chapters.skip(1)) ch.startS],
-                  flagged: [for (final l in lines.where((l) => l.flagged)) l.start + media.lineOffsetS],
+                  flagged: aiHints ? [for (final l in lines.where((l) => l.flagged)) l.start + media.lineOffsetS] : const [],
                   fixed: [for (final l in lines.where((l) => l.pending)) l.start + media.lineOffsetS],
                   dubEnd: dubEnd,
                   accent: theme.primaryColor,
@@ -284,7 +292,7 @@ class _LaneState extends State<_Lane> {
                   blocks: [
                     for (final l in widget.lines)
                       (l.start + widget.media.lineOffsetS, l.end + widget.media.lineOffsetS,
-                          l.pending ? 2 : (l.skip ? 3 : (l.flagged ? 1 : 0))),
+                          l.pending ? 2 : (l.skip ? 3 : 0)),
                   ],
                   selection: sel,
                   accent: theme.primaryColor,
@@ -303,7 +311,7 @@ class _LanePainter extends CustomPainter {
   _LanePainter({required this.duration, required this.blocks, required this.selection, required this.accent, required this.plain});
 
   final double duration;
-  final List<(double, double, int)> blocks; // start, end, kind: 0 plain, 1 flagged, 2 fix waiting, 3 original voice
+  final List<(double, double, int)> blocks; // start, end, kind: 0 plain, 2 fix waiting, 3 original voice
   final (double, double)? selection;
   final Color accent, plain;
 
@@ -316,7 +324,6 @@ class _LanePainter extends CustomPainter {
     }
     for (final (a, b, k) in blocks) {
       final color = switch (k) {
-        1 => CupertinoColors.systemOrange,
         2 => CupertinoColors.activeBlue,
         3 => CupertinoColors.systemGrey,
         _ => plain,
@@ -383,7 +390,7 @@ class _TimelinePainter extends CustomPainter {
       canvas.drawLine(Offset(x(c), mid - 8, ), Offset(x(c), mid + 8), tick);
     }
     for (final f in flagged) {
-      canvas.drawCircle(Offset(x(f), 3), 2.5, Paint()..color = CupertinoColors.systemOrange);
+      canvas.drawCircle(Offset(x(f), 3), 2, Paint()..color = CupertinoColors.systemGrey);
     }
     for (final f in fixed) {
       canvas.drawCircle(Offset(x(f), size.height - 3), 2.5, Paint()..color = CupertinoColors.activeBlue);

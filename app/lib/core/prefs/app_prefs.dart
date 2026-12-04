@@ -22,7 +22,12 @@ class AppPrefs {
     this.setupDone = false,
     this.engineDir,
     this.uvPath,
+    this.showAiHints = false,
   });
+
+  /// Settings → "Show AI quality hints in the list": a small neutral marker on lines the AI suggests checking
+  /// (and on the timeline). Off: what the AI noticed is shown only in a line's Fix menu.
+  final bool showAiHints;
 
   final String outputDir;
 
@@ -42,7 +47,7 @@ class AppPrefs {
 @Riverpod(keepAlive: true)
 class Prefs extends _$Prefs {
   static const _out = 'output_dir', _order = 'gpu_order', _q = 'quality', _done = 'setup_done';
-  static const _dir = 'engine_dir', _uv = 'uv_path';
+  static const _dir = 'engine_dir', _uv = 'uv_path', _hints = 'show_ai_hints';
 
   @override
   AppPrefs build() {
@@ -60,6 +65,7 @@ class Prefs extends _$Prefs {
       setupDone: sp.getBool(_done) ?? false,
       engineDir: sp.getString(_dir),
       uvPath: sp.getString(_uv),
+      showAiHints: sp.getBool(_hints) ?? false,
     );
   }
 
@@ -80,6 +86,11 @@ class Prefs extends _$Prefs {
 
   Future<void> setQuality(String q) async {
     await _sp.setString(_q, q);
+    ref.invalidateSelf();
+  }
+
+  Future<void> setShowAiHints(bool v) async {
+    await _sp.setBool(_hints, v);
     ref.invalidateSelf();
   }
 

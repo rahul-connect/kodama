@@ -1,10 +1,13 @@
 import 'package:aidub_studio/app/window.dart';
+import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
-import 'queue_screen_test.dart' show pumpQueue, settle, text;
+import 'queue_screen_test.dart' show fakeScope, pumpQueue, settle, text;
 import 'quick_fix_test.dart' show dragOver, tapAt, tapKey;
 import 'review_screen_test.dart' show pumpReview;
 
@@ -12,33 +15,74 @@ String fieldText(WidgetTester tester, String key) =>
     tester.widget<MacosTextField>(find.byKey(Key(key))).controller!.text;
 
 void main() {
-  testWidgets('a flag is a small warning; clicking it opens the matching fix', (tester) async {
+  testWidgets('AI flags: none in the list; Fix this line says what the AI noticed and preselects the fix', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
-    expect(find.byType(PushButton).evaluate().where((e) => (e.widget.key as ValueKey?)?.value == 'flag-2-wrong_words'), isEmpty);
-    expect(find.text('⚠ Possible problem: words not clear'), findsOneWidget);
-    expect(find.text('Heard: "Four times, Erky."'), findsOneWidget);
+    expect(find.textContaining('Possible problem'), findsNothing);
+    expect(find.byKey(const Key('aihint-2')), findsNothing);
+    expect(find.text('Fix this line'), findsNWidgets(4)); // no "…" on buttons in the list
+    expect(find.text('Fix…'), findsNothing);
 
-    // words not clear → Wrong words, with the line's text to correct
-    await tapKey(tester, 'flag-2-wrong_words');
+    // line 2: words, timing, voice; "Wrong words" preselected
+    await tapKey(tester, 'fix-2');
+    expect(text(tester, 'ainote-2-0'), "The AI thinks the words may be unclear — heard 'Four times, Erky.'");
+    expect(find.text('The AI thinks the line may start or end at the wrong moment.'), findsOneWidget);
+    expect(find.text('The AI thinks the voice may not sound like Ippo.'), findsOneWidget); // two checks, one note
+    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
+    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
+    await tapKey(tester, 'fixmenu-2-wrong_words');
     expect(find.text('Wrong words · line 2'), findsOneWidget);
-    expect(fieldText(tester, 'qtext-2'), 'F-F-Four times, Aoki.');
     await tapKey(tester, 'quick-cancel');
 
-    // doesn't sound like the character → Wrong voice (who it sounds like)
-    await tapKey(tester, 'flag-2-weak_voice_match');
-    expect(find.text('Wrong voice · line 2'), findsOneWidget);
-    expect(find.byKey(const Key('voice-Aoki')), findsOneWidget);
-    await tapKey(tester, 'quick-cancel');
+    // line 3: too long → "Too fast" preselected
+    await tapKey(tester, 'fix-3');
+    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-3-too_fast'))).secondary, isFalse);
+    await tapKey(tester, 'fix-3');
 
-    // timing off: the Fix… menu opens with "Cut off" chosen, nothing is added yet
-    await tapKey(tester, 'flag-2-timing');
+    // line 1: only a minor hint → the AI noticed nothing worth saying, nothing preselected
+    await tapKey(tester, 'fix-1');
+    expect(find.byKey(const Key('ainote-1-0')), findsNothing);
+    for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion']) {
+      expect(tester.widget<PushButton>(find.byKey(Key('fixmenu-1-$k'))).secondary, isTrue, reason: k);
+    }
+  });
+
+  testWidgets('Settings: "Show AI quality hints in the list" is off by default and remembered', (tester) async {
+    final scope = await fakeScope(api: FakeEngineApi([]));
+    await tester.binding.setSurfaceSize(const Size(1100, 3200));
+    await tester.pumpWidget(ProviderScope(
+      retry: (_, _) => null,
+      overrides: scope,
+      child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+    ));
+    await settle(tester);
+    expect(find.text('Show AI quality hints in the list'), findsOneWidget);
+    final sp = await SharedPreferences.getInstance();
+    expect(sp.getBool('show_ai_hints'), isNull); // off
+    await tester.tap(find.byKey(const Key('show-ai-hints')));
+    await settle(tester);
+    expect(sp.getBool('show_ai_hints'), isTrue);
+  });
+
+  testWidgets('a quiet optional filter: lines the AI suggests checking, off by default', (tester) async {
+    await pumpReview(tester, demoApi());
+    expect(find.text('Lines the AI suggests checking (2)'), findsOneWidget);
+    expect(find.byKey(const Key('line-1')), findsOneWidget);
+    await tapKey(tester, 'only-flagged');
+    expect(find.byKey(const Key('line-1')), findsNothing);
+    expect(find.byKey(const Key('line-2')), findsOneWidget);
+    expect(find.byKey(const Key('line-3')), findsOneWidget);
+  });
+
+  testWidgets('Settings → show AI quality hints: a small neutral marker that opens Fix', (tester) async {
+    await pumpReview(tester, demoApi(), prefs: {'show_ai_hints': true});
+    expect(find.byKey(const Key('aihint-2')), findsOneWidget);
+    expect(find.byKey(const Key('aihint-3')), findsOneWidget);
+    expect(find.byKey(const Key('aihint-1')), findsNothing); // a minor hint is not marked
+    expect(find.textContaining('Possible problem'), findsNothing);
+    await tapKey(tester, 'aihint-2');
     expect(find.byKey(const Key('fixmenu-2')), findsOneWidget);
-    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-cut_off'))).secondary, isFalse);
-    expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isTrue);
-    expect(find.byKey(const Key('pending-2')), findsNothing);
-    await tapKey(tester, 'fixmenu-2-cut_off');
-    expect(text(tester, 'take-2'), 'Fix: new take, more room');
+    expect(find.byKey(const Key('ainote-2-0')), findsOneWidget);
   });
 
   testWidgets('Fix… menu: every quick fix, the editor, and Describe prefilled with the line\'s time', (tester) async {

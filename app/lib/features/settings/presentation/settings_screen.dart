@@ -226,6 +226,18 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 26),
 
+        // ------------------------------------------------------------ review
+        _title(t, 'Review'),
+        TickBox(
+          key: const Key('show-ai-hints'),
+          value: prefs.showAiHints,
+          onChanged: (v) => ref.read(prefsProvider.notifier).setShowAiHints(v),
+          label: Text('Show AI quality hints in the list', style: t.body),
+        ),
+        const SizedBox(height: 3),
+        Text('Off: what the AI noticed about a line is shown only when you open Fix on that line.', style: t.caption1),
+        const SizedBox(height: 26),
+
         // ------------------------------------------------------------ storage
         _title(t, 'Storage'),
         _storage(t),

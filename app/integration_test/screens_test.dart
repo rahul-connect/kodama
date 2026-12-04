@@ -156,12 +156,15 @@ void main() {
       // M5b: a range on the lines lane → the quick-fix menu → a form; describe the problem; earlier versions
       router.go('/review/j_done');
       await capture(tester, '${label}_review_again');
-      await tester.ensureVisible(find.byKey(const Key('flag-2-wrong_words')));
-      await tester.tap(find.byKey(const Key('flag-2-wrong_words')));
-      await capture(tester, '${label}_review_flag_fix');
-      await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('quick-cancel')));
+      await tester.ensureVisible(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('ainote-2-0')));
+      await capture(tester, '${label}_review_ai_notes');
+      await tester.ensureVisible(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-2')));
       await tester.pump();
       final lane = tester.getRect(find.byKey(const Key('lane')));
       Offset at(double s) => Offset(lane.left + lane.width * s / 81.19, lane.center.dy);

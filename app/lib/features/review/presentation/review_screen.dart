@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
+import '../../../core/prefs/app_prefs.dart';
 import '../../queue/application/queue_controller.dart';
 import '../../queue/presentation/job_tile.dart' show timeLeft;
 import '../application/review_controller.dart';
@@ -224,6 +225,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
               setState(() => _subs = i);
               _player.setSubtitles(i);
             },
+            aiHints: ref.watch(prefsProvider.select((p) => p.showAiHints)),
             selection: _sel == null ? null : (_sel!.from, _sel!.to),
             onSelect: s.lines.dubbed ? (a, b) => _select(s, media, a, b) : null,
             menu: _sel == null || _kind != null

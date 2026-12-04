@@ -13,10 +13,11 @@ import 'queue_screen_test.dart' show fakeScope, settle, text;
 /// The review of job [id] alone (no window chrome), at [size].
 final clips = FakeClipPlayer();
 
-Future<FakePlayer> pumpReview(WidgetTester tester, FakeEngineApi api, {String id = 'j_done', Size size = const Size(1500, 950)}) async {
+Future<FakePlayer> pumpReview(WidgetTester tester, FakeEngineApi api,
+    {String id = 'j_done', Size size = const Size(1500, 950), Map<String, Object> prefs = const {}}) async {
   final player = FakePlayer();
   await tester.binding.setSurfaceSize(size);
-  final scope = await fakeScope(api: api);
+  final scope = await fakeScope(api: api, prefs: prefs);
   await tester.pumpWidget(ProviderScope(
     retry: (_, _) => null,
     overrides: [...scope, playerFactoryProvider.overrideWithValue(() => player), clipPlayerProvider.overrideWithValue(clips)],
@@ -35,11 +36,10 @@ void main() {
     expect(p.calls.take(3), ['open /Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv', 'audio 0', 'subs 0']);
     // side by side when wide
     expect(tester.getTopLeft(find.byKey(const Key('lines'))).dx, greaterThan(tester.getTopRight(find.byKey(const Key('video'))).dx));
-    // flags in plain words, what was heard for unclear words
-    expect(find.byKey(const Key('flag-2-wrong_words')), findsOneWidget);
-    expect(find.text('⚠ Possible problem: words not clear'), findsOneWidget); // a small warning, not a button
-    expect(find.text("⚠ Possible problem: doesn't sound like the character"), findsOneWidget); // two checks, one note
-    expect(find.text('Heard: "Four times, Erky."'), findsOneWidget);
+    // no AI flags in the list by default: a good dub must not look bad
+    expect(find.textContaining('Possible problem'), findsNothing);
+    expect(find.textContaining('Heard:'), findsNothing);
+    expect(find.byKey(const Key('aihint-2')), findsNothing);
     // chapters, audio, subtitles menus; partial marker only for partial dubs
     expect(find.byKey(const Key('chapters')), findsOneWidget);
     expect(find.byKey(const Key('audio')), findsOneWidget);
@@ -52,20 +52,12 @@ void main() {
     await settle(tester);
     expect(text(tester, 'time'), startsWith('0:13'));
 
-    // only flagged lines
+    // the quiet filter: lines the AI suggests checking (strong flags only; minor hints never count)
     await tester.tap(find.byKey(const Key('only-flagged')));
     await settle(tester);
     expect(find.byKey(const Key('line-1')), findsNothing);
     expect(find.byKey(const Key('line-2')), findsOneWidget);
-    expect(find.text('Only flagged lines (2)'), findsOneWidget);
-
-    // minor hints are hidden until asked for; then they count as flagged too
-    expect(find.byKey(const Key('hint-2-inconsistent_voice')), findsNothing);
-    await tester.tap(find.byKey(const Key('show-hints')));
-    await settle(tester);
-    expect(find.byKey(const Key('hint-2-inconsistent_voice')), findsOneWidget);
-    expect(find.byKey(const Key('line-1')), findsOneWidget);
-    expect(find.text('Only flagged lines (3)'), findsOneWidget);
+    expect(find.text('Lines the AI suggests checking (2)'), findsOneWidget);
   });
 
   testWidgets('play a line alone: the original voice, then back to the dub track', (tester) async {
