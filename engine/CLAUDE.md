@@ -53,14 +53,16 @@ Run everything from the **repo root**: `uv run <command>` and `uv run pytest`.
 
 ## Job store and app data
 
-- The job store and usage meter are `jobs.db` in the app-data folder: `~/Library/Application Support/AIDubStudio/` on
-  macOS, `%APPDATA%\AIDubStudio\` on Windows. `$AIDUB_HOME` overrides it; tests always set it. Step logs are in `logs/<job>.log`.
+- The job store and usage meter are `jobs.db` in the app-data folder: `~/Library/Application Support/Kodama/` on
+  macOS, `%APPDATA%\Kodama\` on Windows (M7a: an old `AIDubStudio` folder is renamed once and a link is left at the old name). `$AIDUB_HOME` overrides it; tests always set it. Step logs are in `logs/<job>.log`.
 - Change a job's state only with `Store.transition` (or pause/resume/cancel). Never write `state` directly.
 - Every LLM request (answered or failed) is metered by `llm.ask` through `core.usage.record_llm`.
 - `$DUBPOC_STEP_RUNNER` makes the runner run steps through another script; the tests use `tests/fake_llm_run.py`.
 - Remote GPUs (M2): `colab` needs `uv tool install google-colab-cli` and a one-time `colab sessions` login (all boxes ticked); `kaggle` needs `uv tool install 'kaggle>=1.8' --with six` and `KAGGLE_API_TOKEN` in `.env`. Tests set `AIDUB_NO_REMOTE_TOOLS=1` (conftest), so no test can reach a real account. The remote handle lives in `job.progress["remote"]`; `job start` re-attaches.
 
 ## Rules
+
+- API errors and events go through `core.events.public_error` / `plain` (M7a): no file paths, job ids or `uv run …` commands, app wording for no internet, LLM quota, GPU quota / signed out, low disk (`runner.low_disk`, checked before a job starts). The CLI keeps the full text; `GET /v1/jobs/{id}/log` gives the step log. Tests: `tests/test_m7a.py`.
 
 - The engine exposes itself to the app only through `docs/API.md` (M3, `server.py`). Change that file first. No UI code here.
 - Per-line take fixes (`take_seed`, `emo_wide`, `emo_ref_line`, `room_s`: `colab_worker.TAKE_KEYS`) enter a line's

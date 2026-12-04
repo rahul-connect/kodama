@@ -20,7 +20,7 @@ void main() {
     await pumpReview(tester, api);
     expect(find.textContaining('Possible problem'), findsNothing);
     expect(find.byKey(const Key('aihint-2')), findsNothing);
-    expect(find.text('Fix this line'), findsNWidgets(4)); // no "…" on buttons in the list
+    expect(find.text('Refine'), findsNWidgets(4)); // no "…" on buttons in the list
     expect(find.text('Fix…'), findsNothing);
 
     // line 2: words, timing, voice; "Wrong words" preselected
@@ -31,7 +31,7 @@ void main() {
     expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
     expect(tester.widget<PushButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
     await tapKey(tester, 'fixmenu-2-wrong_words');
-    expect(find.text('Wrong words · line 2'), findsOneWidget);
+    expect(find.text('Refine · Wrong words · line 2'), findsOneWidget);
     await tapKey(tester, 'quick-cancel');
 
     // line 3: too long → "Too fast" preselected
@@ -129,7 +129,7 @@ void main() {
         'model': 'groq/openai/gpt-oss-120b',
         'warning': {
           'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
-          'action': 'Set the right character on those lines (Fix → Wrong voice).',
+          'action': 'Set the right character on those lines (Refine → Wrong voice).',
         },
       }
       ..voicesJson = [

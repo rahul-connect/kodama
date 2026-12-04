@@ -7,11 +7,91 @@ are kept so a late subscriber (or `job status`) can catch up.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
+
+
+_CMD = [  # commands the CLI user types → what the app user does instead
+    (re.compile(r"`uv run job start [^`]*`"), "Try again"),
+    (re.compile(r"`uv run job resume [^`]*`"), "Resume"),
+    (re.compile(r"`uv run engine serve[^`]*`"), "restart Kodama"),
+]
+_SEE_LOG = re.compile(r"\b[Ss]ee (?:the log )?(?:[~/]|[A-Za-z]:\\)[^,;\n]*?\.log\b")
+_PATH = re.compile(r"""(?<![\w.])(?:~?/(?:[^\s/,;:'"`()]+(?: [^\s/,;:'"`()]+)*/)+|[A-Za-z]:\\(?:[^\s\\,;:'"`()]+(?: [^\s\\,;:'"`()]+)*\\)+)([^\s/\\,;:\'"`()]*)""")
+_JOB_ID = re.compile(r"\b(?:[Jj]ob )?j_[0-9a-f]{6}\b")
+
+
+def plain(text: str) -> str:
+    """An error as the app shows it (M7a): no file paths, job ids or commands. The CLI keeps the full text, and the
+    job's log (GET /v1/jobs/{id}/log, "Show log" in the app) has every detail."""
+    if not text:
+        return text
+    t = text
+    for pat, words in _CMD:
+        t = pat.sub(words, t)
+    t = _SEE_LOG.sub("Show log has the details", t)
+    t = re.sub(r"`[^`]*\buv run\b[^`]*`", "", t)
+    t = _PATH.sub(lambda m: m.group(1).rstrip(".") or "the folder", t)
+    t = _JOB_ID.sub("this job", t)
+    t = re.sub(r"\(\s*\)", "", t)
+    t = re.sub(r"\s+([.,;:])", r"\1", t)
+    t = re.sub(r"([.;,])\1+", r"\1", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+GPU_SETTINGS = "Settings → Where voices are made"
+KEYS = "Settings → Accounts and keys"
+DISK_WORDS = ("Your Mac is almost out of disk space.",
+              "Free some space (Settings → Storage can delete old work files), then press Try again.")
+
+
+def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
+    """The common failures in the app's words (M7a): what happened and what to do, no CLI or .env advice."""
+    m, a = message.lower(), action.lower()
+    who = next((w for t in (m, a) for w in ("Kaggle", "Colab") if w.lower() in t), None)
+    if code == "no_internet":
+        return ("There is no internet connection.",
+                "Check your Wi-Fi, then press Try again. A dub already running on the GPU goes on by itself.")
+    if code == "llm_quota":
+        return ("Today's free Gemini and Groq requests are used up.",
+                "Press Try again in an hour or tomorrow (Gemini starts again at midnight Pacific time). "
+                f"A Groq key ({KEYS}) adds more free requests.")
+    if code == "llm_unavailable":
+        return ("The language models (Gemini, Groq) did not answer: they are busy right now.",
+                "Press Try again in a few minutes.")
+    if code == "llm_key_missing":
+        return ("There is no Gemini key.", f"Add one in {KEYS} (free at aistudio.google.com), then press Try again.")
+    if code == "gpu_quota_exhausted" and who == "Kaggle":
+        return ("Your weekly Kaggle GPU hours are used up.",
+                f"They come back with Kaggle's weekly reset. Colab can run it meanwhile: pick it in {GPU_SETTINGS}, "
+                "then press Try again.")
+    if code == "gpu_quota_exhausted":
+        return ("Your Colab compute units are used up.",
+                f"Kaggle can run it instead (free, a few hours a week): add it in {GPU_SETTINGS}, then press Try again. "
+                "Or wait for Colab's monthly units.")
+    if code in ("gpu_auth_expired", "gpu_auth_missing") and who == "Kaggle":
+        return ("Kaggle did not accept your key.",
+                f"Make a new key at kaggle.com → Settings → API, paste it in {KEYS}, then press Try again.")
+    if code in ("gpu_auth_expired", "gpu_auth_missing"):
+        return ("You are signed out of Colab.", f"Sign in again in {KEYS}, then press Try again.")
+    if code == "disk_full":
+        return DISK_WORDS
+    if code == "disk_low":
+        return message, DISK_WORDS[1]
+    return None
+
+
+def public_error(e: dict) -> dict:
+    """An error for the app: the common failures in plain words, the rest without paths, ids or commands."""
+    msg, act = str(e.get("message") or ""), str(e.get("action") or "")
+    w = _app_words(str(e.get("code") or ""), msg, act)
+    if w:
+        msg, act = w
+    return {**e, "message": plain(msg), "action": plain(act)}
 
 
 @dataclass
@@ -23,6 +103,10 @@ class ErrorInfo:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def public(self) -> dict:
+        """For the app: plain words only (see `plain`)."""
+        return public_error(self.to_dict())
 
 
 @dataclass

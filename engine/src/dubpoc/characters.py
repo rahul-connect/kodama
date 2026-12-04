@@ -177,7 +177,7 @@ def check(lines: list[dict], model: str, why_not_gemini: str | None = None) -> d
     by = f" (guessed by {model})" if model and not model.startswith("failed") else ""
     if by and not model.startswith("gemini") and (why := why_not_gemini or WHY_NOT_GEMINI[0]):
         by = f" (guessed by {model}, because Gemini could not answer: {why})"
-    fix = ("Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its quota "
+    fix = ("Set the right character on those lines (Refine → Wrong voice), or add a Gemini key / wait for its quota "
            "and prepare the clip again.")
     if n and source == "none":
         why = why_not_gemini or WHY_NOT_GEMINI[0]

@@ -1,4 +1,4 @@
-# AI Dub Studio — engine
+# Kodama — engine
 
 The Python engine of the monorepo (see `../CLAUDE.md`). Run every command from the
 repository root; data folders (`input/`, `work/`, `output/`, `glossary/`, `settings/`, `.env`)
@@ -110,7 +110,7 @@ This does the following:
 ## Jobs (optional): `uv run job`
 
 The same steps, tracked in a local job store that survives restarts
-(`~/Library/Application Support/AIDubStudio/jobs.db`):
+(`~/Library/Application Support/Kodama/jobs.db`):
 
 ```bash
 uv run job create input/Episode.mkv --output-dir ~/Movies/Dubbed   # --start 13:30 --duration 80 for a clip

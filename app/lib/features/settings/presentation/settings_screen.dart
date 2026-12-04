@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_launch.dart';
 import '../../../core/engine/engine_providers.dart';
@@ -51,6 +52,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   String? _saved;
   String? _cleaned;
   GpuSettings? _gpu;
+  List<SeriesInfo>? _series; // the saved character voices (the voice library works by itself)
 
   @override
   void initState() {
@@ -59,6 +61,51 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _engineDir = TextEditingController(text: p.engineDir ?? '');
     _uv = TextEditingController(text: p.uvPath ?? '');
     unawaited(_loadGpu());
+  }
+
+  Future<void> _loadVoices() async {
+    try {
+      final s = await ref.read(engineApiProvider)?.listSeries();
+      if (mounted && s != null) setState(() => _series = s);
+    } on ApiError {
+      // engine down: the line says nothing yet
+    }
+  }
+
+  Future<void> _clearVoices() async {
+    final withVoices = [for (final s in _series ?? const <SeriesInfo>[]) if (s.sizeBytes > 0) s];
+    final ok = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (ctx) => MacosAlertDialog(
+        appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
+        title: const Text('Clear saved voices?'),
+        message: const Text('The next dub of each series collects its characters\' voices again. '
+            'Dubbed videos are not touched.'),
+        primaryButton: PushButton(
+          key: const Key('confirm-clear-voices'),
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Clear'),
+        ),
+        secondaryButton: PushButton(
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    for (final s in withVoices) {
+      try {
+        await api.deleteSeries(s.id);
+      } on ApiError {
+        // already gone
+      }
+    }
+    await _loadVoices();
   }
 
   Future<void> _loadGpu() async {
@@ -178,13 +225,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         _title(
           t,
           'Accounts and keys',
-          trailing: PushButton(
-            key: const Key('rerun-setup'),
-            controlSize: ControlSize.regular,
-            secondary: true,
-            onPressed: () => context.go('/setup'),
-            child: const Text('Run setup again'),
-          ),
+          trailing: Wrap(spacing: 8, children: [
+            PushButton(
+              key: const Key('about'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () => context.go('/settings/about'),
+              child: const Text('About Kodama'),
+            ),
+            PushButton(
+              key: const Key('rerun-setup'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () => context.go('/setup'),
+              child: const Text('Run setup again'),
+            ),
+          ]),
         ),
         Text(
           'Keys are kept only in your Mac\'s Keychain and given to the engine in memory. '
@@ -344,7 +400,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         GestureDetector(
           key: const Key('advanced'),
           behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _advanced = !_advanced),
+          onTap: () {
+            setState(() => _advanced = !_advanced);
+            if (_advanced) unawaited(_loadVoices());
+          },
           child: Row(
             children: [
               MacosIcon(_advanced ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right, size: 12),
@@ -363,7 +422,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           _pathRow(t, 'Engine folder', _engineDir, EngineLaunch.findEngineDir(prefs.engineDir) ?? 'not found'),
           _pathRow(t, 'uv', _uv, EngineLaunch.findUv(prefs.uvPath) ?? 'not found'),
           _info(t, 'Port', status?.connection != null ? '127.0.0.1:${status!.connection!.port}' : '-'),
-          _info(t, 'Engine log', '~/Library/Application Support/AIDubStudio/logs/engine.log'),
+          _info(t, 'Engine log', '~/Library/Application Support/Kodama/logs/engine.log'),
+          _savedVoices(t),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
@@ -472,6 +532,29 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     ),
   );
 
+  Widget _savedVoices(MacosTypography t) {
+    final total = (_series ?? const <SeriesInfo>[]).fold<int>(0, (a, s) => a + s.sizeBytes);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(_series == null ? 'Saved character voices: -' : 'Saved character voices: ${bytesText(total)}',
+              key: const Key('saved-voices'), style: t.body),
+          Text('·', style: t.body),
+          PushButton(
+            key: const Key('clear-voices'),
+            controlSize: ControlSize.small,
+            secondary: true,
+            onPressed: total > 0 ? _clearVoices : null,
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _info(MacosTypography t, String k, String v) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Row(
@@ -565,7 +648,7 @@ class _GpuOrder extends ConsumerWidget {
                           if (order.contains(p))
                             Badge(
                               i == 0 ? 'Default' : 'Fallback $i',
-                              i == 0 ? CupertinoColors.activeBlue : CupertinoColors.systemGrey,
+                              i == 0 ? Brand.vermilion : CupertinoColors.systemGrey,
                               key: Key('gpu-role-$p'),
                             )
                           else

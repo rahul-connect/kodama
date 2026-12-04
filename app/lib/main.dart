@@ -1,7 +1,9 @@
+import 'core/ui/brand.dart';
 import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -21,17 +23,17 @@ Future<void> main() async {
   final container = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(prefs)]);
   unawaited(container.read(engineSupervisorProvider).start());
   container.listen(keyHandoverProvider, (_, _) {}); // keys go to every engine that comes up
-  runApp(UncontrolledProviderScope(container: container, child: const DubStudioApp()));
+  runApp(UncontrolledProviderScope(container: container, child: const KodamaApp()));
 }
 
-class DubStudioApp extends ConsumerStatefulWidget {
-  const DubStudioApp({super.key});
+class KodamaApp extends ConsumerStatefulWidget {
+  const KodamaApp({super.key});
 
   @override
-  ConsumerState<DubStudioApp> createState() => _DubStudioAppState();
+  ConsumerState<KodamaApp> createState() => _KodamaAppState();
 }
 
-class _DubStudioAppState extends ConsumerState<DubStudioApp> {
+class _KodamaAppState extends ConsumerState<KodamaApp> {
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -42,7 +44,13 @@ class _DubStudioAppState extends ConsumerState<DubStudioApp> {
       await ref.read(engineSupervisorProvider).stop();
       return AppExitResponse.exit;
     });
+    // "About Kodama" in the app menu (AppDelegate.showAbout) opens the in-app About page.
+    _menu.setMethodCallHandler((call) async {
+      if (call.method == 'about') ref.read(routerProvider).go('/settings/about');
+    });
   }
+
+  static const _menu = MethodChannel('kodama/menu');
 
   @override
   void dispose() {
@@ -52,9 +60,9 @@ class _DubStudioAppState extends ConsumerState<DubStudioApp> {
 
   @override
   Widget build(BuildContext context) => MacosApp.router(
-        title: 'AI Dub Studio',
-        theme: MacosThemeData.light(),
-        darkTheme: MacosThemeData.dark(),
+        title: 'Kodama',
+        theme: Brand.light(),
+        darkTheme: Brand.dark(),
         themeMode: ThemeMode.system,
         debugShowCheckedModeBanner: false,
         routerConfig: ref.watch(routerProvider),

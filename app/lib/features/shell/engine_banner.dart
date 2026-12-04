@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../core/engine/engine_providers.dart';
+import '../../core/ui/brand.dart';
 import '../../core/engine/engine_supervisor.dart';
 
 /// Shown above the library while the engine is not running: what happened and what to do.
@@ -25,6 +26,11 @@ class EngineBanner extends ConsumerWidget {
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!failed) const Padding(padding: EdgeInsets.only(right: 10, top: 2), child: ProgressCircle(radius: 7)),
+        if (failed)
+          const Padding(
+            padding: EdgeInsets.only(right: 10, top: 2),
+            child: MacosIcon(Brand.errorIcon, color: Brand.error, size: 16),
+          ),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s.message, style: t.headline),

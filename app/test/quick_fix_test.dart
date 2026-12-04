@@ -73,6 +73,15 @@ void main() {
     expect(text(tester, 'pending-count'), '2 fixes waiting · 2 lines to re-dub');
   });
 
+  testWidgets('Wrong voice opens the character\'s saved voice (no separate Voices screen)', (tester) async {
+    final api = voicesApi(demoApi());
+    await pumpReview(tester, api);
+    await tapAt(tester, 14.0);
+    await tapKey(tester, 'quick-wrong_voice');
+    await tapKey(tester, 'voice-tools-open');
+    expect(find.byKey(const Key('voice-tools')), findsOneWidget);
+  });
+
   testWidgets('wrong words (re-adapt), too fast (shorter), cut off, wrong emotion → one Apply', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);

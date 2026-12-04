@@ -126,13 +126,14 @@ class EngineSupervisor {
       return _fail('The engine started but does not answer.', 'Press Restart engine.');
     } on _EarlyExit catch (e) {
       poll.cancel();
-      return _fail('The engine could not start (exit code ${e.code}).',
-          'Run `uv sync` in the engine folder, check Settings → Engine, then press Restart engine.');
+      _keep('(exit code ${e.code})');
+      return _fail('The engine could not start.',
+          'Press Restart engine. If it happens again, check Settings → Engine; the details are below.');
     } on TimeoutException {
       poll.cancel();
       proc.kill();
       return _fail('The engine did not start within ${startTimeout.inMinutes} minutes.',
-          'Run `uv run engine serve` in the engine folder to see why, then press Restart engine.');
+          'Press Restart engine. If it happens again, the details are below.');
     }
   }
 
@@ -161,28 +162,34 @@ class EngineSupervisor {
       _healthFails = 0;
       return;
     }
-    if (++_healthFails >= 3) await _crashed('The engine stopped answering.');
+    if (++_healthFails >= 3) await _crashed('stopped answering');
   }
 
   void _onExit(Process proc, int code) {
     if (!identical(proc, _proc)) return;
     _proc = null;
     if (_stopping || _current.phase != EnginePhase.running) return; // start failures are handled in _start
-    _crashed('The engine stopped (exit code $code).');
+    _keep('(exit code $code)');
+    _crashed('exit code $code');
   }
+
+  /// M7a: a crash restarts the engine once by itself; a second one within [crashWindow] asks the user.
+  static const crashWindow = Duration(minutes: 10);
 
   Future<void> _crashed(String why) async {
     _watchdog?.cancel();
+    _keep('(the engine stopped: $why)');
     final now = DateTime.now();
     _crashes
       ..add(now)
-      ..removeWhere((t) => now.difference(t) > const Duration(minutes: 2));
-    if (_crashes.length > 3) {
-      return _fail('$why It keeps stopping.', 'Press Restart engine; if it repeats, see the engine log (Settings → Engine).');
-    }
+      ..removeWhere((t) => now.difference(t) > crashWindow);
     _proc?.kill();
     _proc = null;
-    _set(EngineStatus(EnginePhase.restarting, message: '$why Restarting…'));
+    if (_crashes.length > 1) {
+      return _fail('Kodama\'s engine stopped unexpectedly again.',
+          'Press Restart engine. Dubs running on a GPU go on and are picked up again.');
+    }
+    _set(const EngineStatus(EnginePhase.restarting, message: 'Kodama\'s engine stopped unexpectedly. Restarting it…'));
     await Future<void>.delayed(const Duration(seconds: 2));
     if (!_stopping) await start();
   }

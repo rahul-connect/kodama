@@ -93,7 +93,7 @@ void main() {
     expect(find.byKey(const Key('key-kaggle')), findsOneWidget);
     expect(find.byKey(const Key('colab-signin')), findsNothing);
     await next(tester);
-    expect(find.textContaining('✗ Kaggle needs a phone-verified account.'), findsOneWidget);
+    expect(find.textContaining('Kaggle needs a phone-verified account.'), findsOneWidget);
     expect(find.textContaining('Verify your phone'), findsOneWidget);
   });
 

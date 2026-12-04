@@ -57,11 +57,18 @@ class EngineLaunch {
   }
 
   /// `<app-data>/engine.json`, written by the engine (docs/API.md "Start, find, stop").
+  /// M7a: the folder is "Kodama" (the engine moves the old "AIDubStudio" folder there on its first start);
+  /// an engine of the old build that is still running writes to the old name, so that one is adopted too.
   static File stateFile() {
     final home = Platform.environment['AIDUB_HOME'];
-    final dir = home != null && home.isNotEmpty
-        ? home
-        : p.join(Platform.environment['HOME'] ?? '', 'Library', 'Application Support', 'AIDubStudio');
-    return File(p.join(dir, 'engine.json'));
+    if (home != null && home.isNotEmpty) return File(p.join(home, 'engine.json'));
+    final base = p.join(Platform.environment['HOME'] ?? '', 'Library', 'Application Support');
+    final f = File(p.join(base, 'Kodama', 'engine.json'));
+    final old = File(p.join(base, 'AIDubStudio', 'engine.json'));
+    return !f.existsSync() && FileSystemEntity.typeSync(p.join(base, 'AIDubStudio'), followLinks: false) ==
+                FileSystemEntityType.directory &&
+            old.existsSync()
+        ? old
+        : f;
   }
 }

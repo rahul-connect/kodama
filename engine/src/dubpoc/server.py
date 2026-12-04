@@ -36,7 +36,7 @@ from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
 from .core.appdata import app_dir, logs_dir
-from .core.events import BUS, ErrorInfo, Event
+from .core.events import BUS, ErrorInfo, Event, public_error
 from .core.runner import Runner
 from .core.states import InvalidTransition, State
 from .core.store import Store
@@ -52,7 +52,7 @@ log = logging.getLogger("dubpoc.server")
 
 
 def err(status: int, code: str, message: str, action: str) -> web.Response:
-    return web.json_response({"error": {"code": code, "message": message, "action": action}}, status=status)
+    return web.json_response({"error": public_error({"code": code, "message": message, "action": action})}, status=status)
 
 
 class Engine:
@@ -72,7 +72,7 @@ class Engine:
     def _fan_out(self, ev: Event) -> None:
         if self.loop is None or self.loop.is_closed():
             return
-        d = ev.to_dict()
+        d = public_event(ev.to_dict())
         for q in list(self.clients):
             self.loop.call_soon_threadsafe(q.put_nowait, d)
 
@@ -236,6 +236,14 @@ def queue_out(eng: Engine, j) -> dict | None:
     return {**q, "wait_s": round(w) if w is not None else None}
 
 
+def public_event(d: dict) -> dict:
+    """An event for the app: an error's words without paths, job ids or commands (events.plain)."""
+    e = d.get("error")
+    if isinstance(e, dict):
+        d = {**d, "error": public_error(e)}
+    return d
+
+
 def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict:
     j = eng.store.get(jid)
     if orders is None:
@@ -245,7 +253,10 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
     move_to = colab_share.move_offer(j, True, eng.store) if j.gpu_provider == "kaggle" else None
     if move_to and not _colab_ready():
         move_to = None
-    return {**j.to_dict(), "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
+    out = j.to_dict()
+    if out.get("error"):
+        out["error"] = public_error(out["error"])
+    return {**out, "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
             "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
             "queue": queue_out(eng, j), "run_order": orders.get(j.id)}
 
@@ -320,6 +331,20 @@ async def get_job(request: web.Request) -> web.Response:
     return web.json_response(job_out(request.app[ENGINE], request.match_info["id"]))
 
 
+LOG_MAX = 200_000  # the end of the log: enough for the last steps, small enough to show
+
+
+@routes.get(f"/{API}/jobs/{{id}}/log")
+async def job_log(request: web.Request) -> web.Response:
+    """The job's step log as plain text ("Show log" in the app). Keys are never written to logs."""
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    f = logs_dir() / f"{j.id}.log"
+    if not f.exists():
+        return web.json_response({"text": "", "truncated": False})
+    b = f.read_bytes()
+    return web.json_response({"text": b[-LOG_MAX:].decode(errors="replace"), "truncated": len(b) > LOG_MAX})
+
+
 @routes.delete(f"/{API}/jobs/{{id}}")
 async def delete_job(request: web.Request) -> web.Response:
     """Remove a job from the list. Its dubbed video and caches stay (cleanup: /v1/storage)."""
@@ -371,7 +396,8 @@ async def job_events(request: web.Request) -> web.Response:
     eng: Engine = request.app[ENGINE]
     jid = eng.store.get(request.match_info["id"]).id
     limit = min(500, int(request.query.get("limit", 50)))
-    return web.json_response({"events": eng.store.events(jid, limit), "history": eng.store.history(jid)})
+    return web.json_response({"events": [public_event(e) for e in eng.store.events(jid, limit)],
+                              "history": eng.store.history(jid)})
 
 
 @routes.post(f"/{API}/jobs/{{id}}/{{action:start|pause|resume|cancel}}")
@@ -863,7 +889,7 @@ async def events(request: web.Request) -> web.WebSocketResponse:
         await ws.send_json({"type": "hello", "job": None, "ts": round(time.time(), 3), "api": API})
         if isinstance(since, (int, float)):
             for e in [e for e in eng.store.events(None, 500) if e["ts"] > since]:
-                await ws.send_json(e)
+                await ws.send_json(public_event(e))
         reader = asyncio.ensure_future(ws.receive())
         while not ws.closed:
             getter = asyncio.ensure_future(q.get())

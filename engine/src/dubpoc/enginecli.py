@@ -11,7 +11,7 @@ import argparse
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="engine", description="AI Dub Studio engine")
+    ap = argparse.ArgumentParser(prog="engine", description="Kodama engine")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the local API for the app (127.0.0.1)")
     s.add_argument("--port", type=int, default=0, help="default: a random free port")

@@ -1,7 +1,7 @@
 [project]
 name = "dubpoc"
 version = "0.1.0"
-description = "AI Dub Studio engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
+description = "Kodama engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

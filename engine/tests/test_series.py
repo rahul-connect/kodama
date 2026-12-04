@@ -303,3 +303,19 @@ def test_job_option_series_goes_to_prepare():
     j = Job.__new__(Job)
     j.file, j.options = "/v/Fighting_Spirit_03.mkv", {"full": True, "series": "Hajime no Ippo"}
     assert runner.prepare_args(j)[-2:] == ["--series", "Hajime no Ippo"]
+
+
+def test_a_wrongly_guessed_series_merges_into_the_right_one(lib_env):
+    """M7a clean-up: "Ippo" (a bad series guess) folds into "Hajime no Ippo": clips move, same names join."""
+    clips = lib_env["tmp"] / "clips"
+    ep1 = make_clip(clips, "Ippo_full", "Hajime_no_Ippo_sample", [("Ippo", 2.0), ("Takamura", 2.4), ("Ippo", 2.2)])
+    ep2 = make_clip(clips, "S03E02_full", "Ippo_S03E02", [("Ippo", 2.1), ("Aoki", 2.0)], start=60)
+    voicelib.add_clip(ep1, "Hajime no Ippo")
+    voicelib.add_clip(ep2, "Ippo")
+    voicelib.merge_series("Ippo", "Hajime no Ippo")
+    assert not voicelib.exists("Ippo")
+    lib = voicelib.load("Hajime no Ippo")
+    assert set(lib["characters"]) == {"Ippo", "Takamura", "Aoki"}
+    assert {x["episode"] for x in lib["characters"]["Ippo"]["clips"]} == {"Ippo_full", "S03E02_full"}
+    d = voicelib.lib_dir("Hajime no Ippo")
+    assert all((d / x["file"]).exists() for c in lib["characters"].values() for x in c["clips"])

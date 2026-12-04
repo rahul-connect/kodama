@@ -141,6 +141,14 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<Uint8List?> thumbnail(String id) async => null;
 
+  final Map<String, String> logs = {};
+
+  @override
+  Future<String> jobLog(String id) async {
+    calls.add('log $id');
+    return logs[id] ?? '';
+  }
+
   @override
   Future<SystemInfo> system() async => sys;
 

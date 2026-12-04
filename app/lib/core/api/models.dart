@@ -217,6 +217,9 @@ class Job {
   }
 
   bool get isFinished => state == JobState.done || state == JobState.partial || state == JobState.failed;
+
+  /// Stopped by the user (Cancel): shown as "Cancelled", not as a failure.
+  bool get isCancelled => state == JobState.failed && error?.code == 'cancelled';
 }
 
 /// One object from `WS /v1/events` (or `GET /v1/jobs/{id}/events`).

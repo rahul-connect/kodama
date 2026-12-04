@@ -1,9 +1,12 @@
+import '../../../core/ui/brand.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/queue_controller.dart';
 
@@ -22,9 +25,12 @@ class JobTile extends ConsumerWidget {
     final t = theme.typography;
     final working = j.state.isActive && j.running;
     final canRemove = !j.running && (j.isFinished || j.state == JobState.paused || (j.state == JobState.queued));
+    final cancelled = j.isCancelled;
 
     final buttons = <Widget>[
-      if (_canStart(j)) _btn(j.state == JobState.failed ? 'Try again' : 'Start', () => q.act(j.id, 'start'), key: Key('start-${j.id}')),
+      if (_canStart(j))
+        _btn(cancelled ? 'Start again' : j.state == JobState.failed ? 'Try again' : 'Start', () => q.act(j.id, 'start'),
+            key: Key('start-${j.id}')),
       if (j.moveTo == 'colab')
         _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
@@ -38,6 +44,8 @@ class JobTile extends ConsumerWidget {
         _btn('Open in another player', () => ref.read(desktopProvider).open(j.output!),
             key: Key('open-${j.id}'), secondary: true),
       ],
+      if (j.state == JobState.failed && !cancelled)
+        _btn('Show log', () => showJobLog(context, ref, j), key: Key('log-${j.id}'), secondary: true),
       if (canRemove) _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
     ];
 
@@ -46,7 +54,7 @@ class JobTile extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: theme.brightness.isDark ? const Color(0xFF2A2A2C) : const Color(0xFFF5F5F7),
+        color: Brand.card(context),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: theme.dividerColor),
       ),
@@ -63,7 +71,7 @@ class JobTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _StateBadge(j.state, waiting: j.isWaiting),
+              _StateBadge(j.state, waiting: j.isWaiting, cancelled: cancelled),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
@@ -80,7 +88,7 @@ class JobTile extends ConsumerWidget {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
               ),
-            if (j.error != null && j.state == JobState.failed) _ErrorBox(j.error!, key: Key('error-${j.id}')),
+            if (j.error != null && j.state == JobState.failed && !cancelled) _ErrorBox(j.error!, key: Key('error-${j.id}')),
             if (buttons.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 6, children: buttons),
@@ -103,6 +111,7 @@ class JobTile extends ConsumerWidget {
     }
     final p = providerName(j.gpuProvider);
     final manual = j.gpuProvider == 'manual';
+    if (j.isCancelled) return 'You cancelled this dub';
     return switch (j.state) {
       JobState.done => manual ? 'Dubbed with the notebook' : 'Dubbed on $p',
       JobState.partial => 'Partly dubbed on $p: the rest can be finished later',
@@ -194,14 +203,15 @@ class _Thumb extends ConsumerWidget {
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge(this.state, {this.waiting = false});
+  const _StateBadge(this.state, {this.waiting = false, this.cancelled = false});
 
   final JobState state;
-  final bool waiting;
+  final bool waiting, cancelled;
 
   @override
   Widget build(BuildContext context) {
     final color = switch (state) {
+      _ when cancelled => CupertinoColors.systemGrey,
       JobState.done => CupertinoColors.systemGreen,
       JobState.failed => CupertinoColors.systemRed,
       JobState.paused || JobState.partial => CupertinoColors.systemOrange,
@@ -210,6 +220,7 @@ class _StateBadge extends StatelessWidget {
       _ => CupertinoColors.systemBlue,
     };
     final label = switch (state) {
+      _ when cancelled => 'Cancelled',
       _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
       JobState.failed => 'Failed',
@@ -219,10 +230,18 @@ class _StateBadge extends StatelessWidget {
       JobState.waitingGpu => 'Waiting',
       _ => 'Dubbing',
     };
+    final failed = state == JobState.failed && !cancelled; // never colour alone: an icon and the word too
     return Container(
+      key: const Key('state-badge'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-      child: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (failed) ...[
+          MacosIcon(CupertinoIcons.exclamationmark_triangle_fill, color: color, size: 11),
+          const SizedBox(width: 3),
+        ],
+        Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
+      ]),
     );
   }
 }
@@ -236,20 +255,10 @@ class _ErrorBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    return Container(
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: CupertinoColors.systemRed.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _ShortText(error.message, id: 'error', style: t.body.copyWith(fontWeight: FontWeight.w600)),
-        if (error.action.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text('What to do: ${error.action}', style: t.body),
-        ],
-      ]),
+    return ErrorPanel(
+      message: error.message,
+      action: error.action,
+      children: [_ShortText(error.message, id: 'error', style: t.body.copyWith(fontWeight: FontWeight.w600))],
     );
   }
 }
@@ -335,4 +344,48 @@ class _NoticeLineState extends State<NoticeLine> {
       ]),
     );
   }
+}
+
+/// "Show log": the job's step log, for when the plain message is not enough (or to send to a developer).
+Future<void> showJobLog(BuildContext context, WidgetRef ref, Job j) async {
+  final api = ref.read(engineApiProvider);
+  String text;
+  try {
+    text = api == null ? 'The engine is not running.' : await api.jobLog(j.id);
+  } on ApiError catch (e) {
+    text = '${e.message} ${e.action}';
+  }
+  if (text.trim().isEmpty) text = 'Nothing was logged for this video yet.';
+  if (!context.mounted) return;
+  await showMacosSheet<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (ctx) => MacosSheet(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Log · ${j.title}', style: MacosTheme.of(ctx).typography.title2, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 10),
+          Expanded(
+            child: SingleChildScrollView(
+              reverse: true, // the end (where it stopped) first
+              child: SelectableText(text,
+                  key: const Key('log-text'),
+                  style: const TextStyle(fontFamily: 'Menlo', fontSize: 11, height: 1.35)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: PushButton(
+              key: const Key('log-close'),
+              controlSize: ControlSize.large,
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ),
+        ]),
+      ),
+    ),
+  );
 }

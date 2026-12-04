@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:aidub_studio/core/ui/brand.dart';
 import 'package:aidub_studio/app/router.dart';
 import 'package:aidub_studio/app/window.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
@@ -84,11 +85,11 @@ Future<GoRouter> pumpApp(
       child: RepaintBoundary(
         key: _shot,
         child: ColoredBox(
-          color: dark ? const Color(0xFF1E1E1E) : const Color(0xFFFFFFFF), // the window behind the translucent parts
+          color: dark ? Brand.ink : const Color(0xFFFFFFFF), // the window behind the translucent parts
           child: MacosApp.router(
             debugShowCheckedModeBanner: false,
-            theme: MacosThemeData.light(),
-            darkTheme: MacosThemeData.dark(),
+            theme: Brand.light(),
+            darkTheme: Brand.dark(),
             themeMode: dark ? ThemeMode.dark : ThemeMode.light,
             routerConfig: container.read(routerProvider),
           ),
@@ -118,7 +119,7 @@ void main() {
           'model': 'groq/openai/gpt-oss-120b',
           'warning': {
             'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
-            'action': 'Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its '
+            'action': 'Set the right character on those lines (Refine → Wrong voice), or add a Gemini key / wait for its '
                 'quota and prepare the clip again.',
           },
         }
@@ -159,15 +160,10 @@ void main() {
       await tester.tap(find.byKey(const Key('series-change-0')));
       await tester.pump();
       await capture(tester, '${label}_library_series');
-      router.go('/voices');
-      await capture(tester, '${label}_voices');
-      await tester.ensureVisible(find.byKey(const Key('reference-Takamura')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('reference-Takamura')));
-      await capture(tester, '${label}_voices_reference');
-      router.go('/library');
       router.go('/settings');
       await capture(tester, '${label}_settings');
+      router.go('/settings/about'); // M7a: Kodama, credits, responsible use
+      await capture(tester, '${label}_about');
       router.go('/setup');
       await capture(tester, '${label}_setup_1');
       await tester.tap(find.byKey(const Key('next')));
@@ -221,6 +217,11 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('quick-wrong_voice')));
       await capture(tester, '${label}_review_quick_voice');
+      // M7a: the character's saved voice (no Voices screen): Sample, Rename, Merge, reference
+      await tester.ensureVisible(find.byKey(const Key('voice-tools-open')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('voice-tools-open')));
+      await capture(tester, '${label}_review_saved_voice');
       await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('quick-cancel')));

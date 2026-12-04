@@ -12,7 +12,7 @@ The examples below are real responses (some long fields shortened with `…`).
 uv run engine serve            # 127.0.0.1 only, a random free port (--port N to pick one)
 ```
 - The engine prints one JSON line on stdout and writes the same object to
-  `<app-data>/engine.json` (mode 600; macOS: `~/Library/Application Support/AIDubStudio/`):
+  `<app-data>/engine.json` (mode 600; macOS: `~/Library/Application Support/Kodama/`):
   `{"api": "v1", "port": 51367, "token": "<random, new every start>", "pid": 67291, "url": "http://127.0.0.1:51367/v1"}`
 - Stop it with `POST /v1/shutdown`, SIGTERM or Ctrl-C. It prints `{"event": "stopping"}` then
   `{"event": "stopped"}` and removes `engine.json`.
@@ -29,7 +29,7 @@ uv run engine serve            # 127.0.0.1 only, a random free port (--port N to
   (`created_at`) or Unix seconds (`ts` in events).
 
 ```bash
-E=~/Library/Application\ Support/AIDubStudio/engine.json
+E=~/Library/Application\ Support/Kodama/engine.json
 B=$(jq -r .url "$E"); A="Authorization: Bearer $(jq -r .token "$E")"
 curl -H "$A" $B/jobs
 websocat -n ws://127.0.0.1:$(jq -r .port "$E")/v1/events -H "$A"     # URL before -H
@@ -55,8 +55,16 @@ telling the user what to do. The app shows it as-is.
 | 503 | `llm_unavailable` (no language model answered a quick fix) |
 | 500 | `internal_error` (details in `<app-data>/logs/engine.log`) |
 
+Errors as the API returns them (responses, `job.error`, `error` events) are in plain words for the app (M7a): no
+file paths, job ids or commands (the CLI prints the full text; the job's log has every detail, see
+`GET /v1/jobs/{id}/log`). These say what happened and what to do in the app's words: `no_internet`, `llm_quota`
+(the free Gemini/Groq requests are used up), `llm_unavailable`, `llm_key_missing`, `gpu_quota_exhausted` and
+`gpu_auth_expired` / `gpu_auth_missing` (Colab or Kaggle), `disk_low` (checked before a job starts: under 3 GB free),
+`disk_full`.
+
 Job errors (in `job.error` and in `error` events) also use these codes:
-- `cancelled`, `llm_key_missing`, `llm_unavailable`, `ffmpeg_missing`, `no_subtitles`, `<step>_failed`
+- `cancelled`, `llm_key_missing`, `llm_unavailable`, `llm_quota`, `no_internet`, `disk_low`, `disk_full`,
+  `ffmpeg_missing`, `no_subtitles`, `<step>_failed`
 - GPU: `gpu_auth_expired`, `gpu_auth_missing`, `gpu_quota_exhausted`, `gpu_unavailable` (no GPU of that
   type, or another Colab runtime is still running), `gpu_terms`, `gpu_account`
 - Remote run: `gpu_run_lost` (starting again resumes from the saved cache), `gpu_run_failed`,
@@ -179,6 +187,9 @@ Create one job per file. `options` are all optional:
 Catch-up after a reconnect: the job's last events (the same objects as the WebSocket) and its state history.
 `{"events": [<event>, …], "history": [{"from_state": "queued", "to_state": "preparing", "ts": …, "note": null}, …]}`
 
+### `GET /v1/jobs/{id}/log` (M7a)
+The job's step log, for "Show log": `{"text": "...", "truncated": false}` (the last 200 kB; `""` before any step ran).
+
 ### `DELETE /v1/jobs/{id}`
 Removes the job from the list (its history and events too). The dubbed video and caches stay (see
 `/v1/storage`). → `{"ok": true, "id": "j_6ada80"}`. A job that is working (preparing, assembling,
@@ -247,7 +258,7 @@ Body `{"file": "/Users/me/Videos/Episode 01.mkv"}` →
 ### `GET /v1/jobs/{id}/media`
 What the player needs for a finished (`done`) or `partial` job's video (M5). The app plays `file` itself.
 ```json
-{"job": "j_6ada80", "file": "/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv",
+{"job": "j_6ada80", "file": "/Users/me/Movies/Kodama/Hajime_no_Ippo_sample [EN dub].mkv",
  "duration_s": 81.19, "line_offset_s": 1.192, "partial": false, "dub_end_s": null,
  "chapters": [{"title": "Part 02", "start_s": 0.0, "end_s": 81.192}],
  "audio": [{"index": 0, "language": "eng", "title": "English (AI dub)", "default": true, "dub": true},

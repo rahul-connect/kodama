@@ -185,6 +185,36 @@ def merge(series: str, src: str, into: str) -> None:
     _drop_unused_files(lib)
 
 
+def merge_series(src: str, into: str) -> None:
+    """Fold one series' library into another (a series that was guessed wrong): clips move over, characters with
+    the same name (or alias) are joined and pruned, then the source library is deleted."""
+    if slug(src) == slug(into) or not exists(src):
+        return
+    a, b = load(src), load(into)
+    ddir = lib_dir(into) / "clips"
+    ddir.mkdir(parents=True, exist_ok=True)
+    for n, c in a["characters"].items():
+        for x in c["clips"]:
+            f = lib_dir(src) / x["file"]
+            if f.exists() and not (lib_dir(into) / x["file"]).exists():
+                shutil.move(str(f), lib_dir(into) / x["file"])
+        k = canonical(b, n)
+        if k is None:
+            b["characters"][n] = c
+            continue
+        d = b["characters"][k]
+        have = {x["id"] for x in d["clips"]}
+        d["clips"] += [x for x in c["clips"] if x["id"] not in have]
+        d["aliases"] = sorted({*d.get("aliases", []), *c.get("aliases", [])} - {k})
+        _prune(d)
+    b["episodes"] = sorted({*b.get("episodes", []), *a.get("episodes", [])})
+    b["keep"] = bool(b.get("keep") or a.get("keep"))
+    b["last_used"] = max(filter(None, [b.get("last_used"), a.get("last_used")]), default=None)
+    save(b)
+    _drop_unused_files(b)
+    delete(src)
+
+
 def set_reference(series: str, character: str, clips: list[str] | None) -> None:
     lib = load(series)
     n = canonical(lib, character)

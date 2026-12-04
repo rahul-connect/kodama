@@ -45,6 +45,9 @@ abstract class EngineApi {
 
   /// A JPEG frame of the job's video, or null.
   Future<Uint8List?> thumbnail(String id);
+
+  /// The job's step log (the last 200 kB), for "Show log".
+  Future<String> jobLog(String id);
   Future<SystemInfo> system();
   Future<ProviderTest> testProvider(String id);
 
@@ -183,6 +186,10 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<void> deleteJob(String id) => _call(() => _dio.delete('/jobs/$id'), (_) {});
+
+  @override
+  Future<String> jobLog(String id) =>
+      _call(() => _dio.get('/jobs/$id/log'), (d) => ((d as Map)['text'] as String?) ?? '');
 
   @override
   Future<Uint8List?> thumbnail(String id) async {

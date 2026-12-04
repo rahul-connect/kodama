@@ -75,7 +75,7 @@ void main() {
     expect(find.byKey(const Key('empty-state')), findsOneWidget);
     expect(find.text('Dub your first video'), findsOneWidget);
     expect(find.byKey(const Key('section-active')), findsNothing);
-    expect(text(tester, 'output-dir'), endsWith('/Movies/AI Dub Studio'));
+    expect(text(tester, 'output-dir'), endsWith('/Movies/Kodama'));
   });
 
   testWidgets('sections, friendly titles, plain language, Finder actions, error + fix', (tester) async {
@@ -141,6 +141,26 @@ void main() {
     expect(api.calls.where((c) => c.startsWith('delete')), ['delete j_a', 'delete j_b', 'delete j_c']);
     expect(find.text('Finished (0)'), findsOneWidget);
     expect(find.byKey(const Key('job-j_q')), findsOneWidget); // not finished: kept
+  });
+
+  testWidgets('failed: red "Failed" with an icon, plain words, Show log and Remove', (tester) async {
+    final api = FakeEngineApi([
+      jobJson('j_f', 'failed', error: {'code': 'gpu_quota_exhausted', 'message': 'Your Colab compute units are used up.',
+          'action': 'Kaggle can run it instead: add it in Settings → Where voices are made, then press Try again.'}),
+    ])..logs['j_f'] = '== prepare\nTraceback: boom\n';
+    await pumpQueue(tester, api: api);
+    expect(find.text('Failed'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('state-badge')), matching: find.byType(MacosIcon)), findsOneWidget);
+    expect(find.byKey(const Key('error-j_f')), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.byKey(const Key('remove-j_f')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('log-j_f')));
+    await settle(tester);
+    expect(api.calls, contains('log j_f'));
+    expect(find.textContaining('Traceback: boom'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('log-close')));
+    await settle(tester);
+    expect(find.byKey(const Key('log-text')), findsNothing);
   });
 
   testWidgets('pick videos → Dub sends GPU, fallbacks, quality and output folder', (tester) async {
@@ -220,7 +240,10 @@ void main() {
     await settle(tester);
     expect(api.calls.where((c) => !c.startsWith('list') && !c.startsWith('get')),
         ['pause j_1', 'resume j_1', 'cancel j_1']);
-    expect(find.text('You cancelled this job.'), findsOneWidget);
+    expect(find.text('Cancelled'), findsOneWidget); // not "Failed", no red box
+    expect(text(tester, 'where-j_1'), 'You cancelled this dub');
+    expect(find.byKey(const Key('error-j_1')), findsNothing);
+    expect(find.byKey(const Key('remove-j_1')), findsOneWidget);
   });
 
   testWidgets('a rejected request shows the engine\'s message and action', (tester) async {

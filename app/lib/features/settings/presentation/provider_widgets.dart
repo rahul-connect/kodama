@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
@@ -107,10 +108,9 @@ class TestResultLine extends ConsumerWidget {
     return Padding(
       key: Key('result-$providerId'),
       padding: const EdgeInsets.only(top: 4),
-      child: Text(
-        r.ok ? '✓ ${r.message}' : '✗ ${r.message}${(r.action ?? '').isEmpty ? '' : '  ${r.action}'}',
-        style: t.caption1.copyWith(color: r.ok ? CupertinoColors.systemGreen : CupertinoColors.systemRed),
-      ),
+      child: r.ok
+          ? Text('✓ ${r.message}', style: t.caption1.copyWith(color: CupertinoColors.systemGreen))
+          : ErrorLine('${r.message}${(r.action ?? '').isEmpty ? '' : '  ${r.action}'}'),
     );
   }
 }
@@ -343,8 +343,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
       if (s?.state == 'failed')
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text('✗ ${s!.message ?? ''}  ${s.action ?? ''}',
-              style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+          child: ErrorLine('${s!.message ?? ''}  ${s.action ?? ''}'),
         ),
       const TestResultLine('colab'),
     ]);

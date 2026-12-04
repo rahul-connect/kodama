@@ -6,6 +6,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/brand.dart';
 import '../../settings/application/key_handover.dart';
 import '../../settings/presentation/provider_widgets.dart';
 import '../../shell/engine_banner.dart';
@@ -100,7 +101,17 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
             padding: const EdgeInsets.fromLTRB(32, 48, 32, 24),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text('Set up AI Dub Studio', style: t.largeTitle, overflow: TextOverflow.ellipsis)),
+                if (_step == 0) ...[
+                  const KodamaMark(key: Key('brand-mark'), size: 52),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(Brand.name, key: const Key('brand-name'), style: t.largeTitle),
+                      Text(Brand.tagline, key: const Key('brand-tagline'), style: t.title3),
+                    ]),
+                  ),
+                ] else
+                  Expanded(child: Text('Set up ${Brand.name}', style: t.largeTitle, overflow: TextOverflow.ellipsis)),
                 PushButton(
                   key: const Key('skip-setup'),
                   controlSize: ControlSize.regular,
@@ -185,7 +196,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
           s.ffmpeg != null),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('This is what the app found. Nothing is downloaded without asking.', style: t.body),
+      Text('Let\'s set up ${Brand.name}. This is what it found on this Mac; nothing is downloaded without asking.', style: t.body),
       const SizedBox(height: 12),
       for (final (k, v, ok) in rows)
         Padding(
@@ -302,7 +313,7 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final accent = CupertinoColors.activeBlue;
+    final accent = Brand.vermilion;
     return GestureDetector(
       key: Key('plan-${plan.id}'),
       onTap: enabled ? onTap : null,
@@ -324,7 +335,7 @@ class _PlanCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Text(plan.title, style: t.headline),
-                  if (recommended) ...[const SizedBox(width: 8), const Badge('Recommended', CupertinoColors.activeBlue)],
+                  if (recommended) ...[const SizedBox(width: 8), const Badge('Recommended', Brand.vermilion)],
                 ]),
                 const SizedBox(height: 2),
                 Text(plan.summary, style: t.body),

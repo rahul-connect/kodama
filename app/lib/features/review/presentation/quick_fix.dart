@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../../core/ui/brand.dart';
+import '../../voices/presentation/voice_tools.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/ui/tick_box.dart';
@@ -44,12 +46,13 @@ class QuickMenu extends StatelessWidget {
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
       decoration: BoxDecoration(
-        color: CupertinoColors.activeBlue.withValues(alpha: 0.08),
+        color: Brand.vermilion.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Refine', key: const Key('quick-title'), style: t.caption1.copyWith(fontWeight: FontWeight.w700)),
             Text('$what:', key: const Key('quick-what'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
             if (ids.isNotEmpty)
               for (final k in quickKinds)
@@ -104,6 +107,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
   List<VoiceMatch>? _matches;
   int? _emotionFrom;
   String? _error;
+  bool _tools = false;
 
   Review get _c => ref.read(reviewProvider(widget.jobId).notifier);
   List<ReviewLine> get _lines =>
@@ -184,7 +188,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
     final dim = CupertinoColors.systemGrey;
     final lines = _lines;
     final n = widget.ids.length;
-    final title = '${fixKindText(widget.kind)} · ${n == 1 ? 'line ${widget.ids.first}' : '$n lines'}';
+    final title = 'Refine · ${fixKindText(widget.kind)} · ${n == 1 ? 'line ${widget.ids.first}' : '$n lines'}';
     final body = <Widget>[];
     switch (widget.kind) {
       case 'wrong_voice':
@@ -221,6 +225,21 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
                 child: Text(c),
               ),
           ]),
+          if (widget.state.lines.seriesId != null && lines.firstOrNull?.character != null) ...[
+            const SizedBox(height: 8),
+            PushButton(
+              key: const Key('voice-tools-open'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => setState(() => _tools = !_tools),
+              child: Text(_tools ? 'Hide ${lines.first.character}\'s saved voice' : '${lines.first.character}\'s saved voice'),
+            ),
+            if (_tools)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: VoiceTools(seriesId: widget.state.lines.seriesId!, character: lines.first.character!),
+              ),
+          ],
         ]);
       case 'wrong_words' || 'too_fast':
         if (n > QuickFixForm.maxTextLines) {
@@ -295,9 +314,9 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: CupertinoColors.activeBlue.withValues(alpha: 0.06),
+        color: Brand.vermilion.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CupertinoColors.activeBlue.withValues(alpha: 0.3)),
+        border: Border.all(color: Brand.vermilion.withValues(alpha: 0.3)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: t.headline),
@@ -306,7 +325,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(_error!, style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+            child: ErrorLine(_error!),
           ),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
@@ -469,7 +488,7 @@ class _DescribeBoxState extends ConsumerState<DescribeBox> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(_error!, key: const Key('describe-error'), style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+            child: ErrorLine(_error!, key: const Key('describe-error')),
           ),
         if (d != null) ...[
           const SizedBox(height: 8),
@@ -578,7 +597,7 @@ class _LineVersionsState extends ConsumerState<LineVersions> {
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (v == null && _error == null) Text('Loading…', style: t.caption1),
-        if (_error != null) Text(_error!, style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+        if (_error != null) ErrorLine(_error!),
         for (final x in (v ?? const <LineVersion>[]).reversed)
           Padding(
             padding: const EdgeInsets.only(top: 3),

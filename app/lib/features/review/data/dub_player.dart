@@ -38,7 +38,7 @@ class MediaKitPlayer implements DubPlayer {
     _controller = VideoController(_player);
   }
 
-  final Player _player = Player(configuration: const PlayerConfiguration(title: 'AI Dub Studio'));
+  final Player _player = Player(configuration: const PlayerConfiguration(title: 'Kodama'));
   late final VideoController _controller;
 
   @override
@@ -105,7 +105,7 @@ class MediaKitClipPlayer implements ClipPlayer {
   Future<void> play(Uint8List wav) async {
     final f = File('${Directory.systemTemp.path}/aidub_clip_${pid}_${_n++ % 4}.wav');
     await f.writeAsBytes(wav, flush: true);
-    final p = _player ??= Player(configuration: const PlayerConfiguration(title: 'AI Dub Studio'));
+    final p = _player ??= Player(configuration: const PlayerConfiguration(title: 'Kodama'));
     await p.open(Media(Uri.file(f.path).toString()));
   }
 

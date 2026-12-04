@@ -86,9 +86,35 @@ KNOWN = [  # (pattern in the step's output, code, message, action)
     (r"ALREADY_ENGLISH: (.+)", "already_english", "{0}",
      "Nothing to dub. To add English subtitles made from the speech, add the video again with \"Subtitles only\"."),
     (r"ALREADY_SUBTITLED: (.+)", "already_subtitled", "{0}", "Add it with dubbing instead, or pick another video."),
+    (r"Temporary failure in name resolution|nodename nor servname|Network is unreachable|getaddrinfo failed|"
+     r"No route to host|Failed to establish a new connection|ConnectError|Could not resolve host", "no_internet",
+     "No internet connection.", "Check the network, then start the job again."),
+    (r"No space left on device|Errno 28", "disk_full", "The disk is full.", "Free some space, then start the job again."),
+    (r"no provider answered.*(?:429|RESOURCE_EXHAUSTED|[Rr]ate.?limit|quota)", "llm_quota",
+     "The free LLM quotas (Gemini, Groq) are used up for now.", "Start the job again later (Gemini resets daily)."),
     (r"no provider answered", "llm_unavailable", "No LLM provider answered (overloaded or out of quota).",
      "Start the job again later, or add a Groq key in .env as a fallback."),
 ]
+
+
+MIN_FREE_GB = 3.0  # a dub's work files + the GPU results + the new video, with room to spare
+
+
+def low_disk(j: Job) -> ErrorInfo | None:
+    """Fail before any work when the Mac is almost full (the work folder or the output folder)."""
+    for d in (DATA_ROOT, Path(j.output_dir) if j.output_dir else None):
+        while d is not None and not d.exists() and d != d.parent:
+            d = d.parent
+        if d is None:
+            continue
+        try:
+            free = shutil.disk_usage(d).free / 1e9
+        except OSError:
+            continue
+        if free < MIN_FREE_GB:
+            return ErrorInfo("disk_low", f"Only {free:.1f} GB is free on this Mac; a dub needs about {MIN_FREE_GB:.0f} GB "
+                                         "while it runs.", "Free some space, then start the job again.")
+    return None
 
 
 NAMES = {"colab": "Colab", "kaggle": "Kaggle", "manual": "the notebook", "local_nvidia": "this computer"}
@@ -169,6 +195,8 @@ class Runner:
                     prov = gpus.get(j.gpu_provider)
                     if isinstance(prov, gpus.NotImplementedGPU):  # say so before any work is done
                         return self.fail(j.id, prov._err())
+                    if low := low_disk(j):
+                        return self.fail(j.id, low)
                     if isinstance(prov, RemoteGPU):
                         prov.check()  # tool / token missing: fail now, not after prepare
                     self.move(j, S.PREPARING, S.QUEUED, owner_pid=os.getpid())

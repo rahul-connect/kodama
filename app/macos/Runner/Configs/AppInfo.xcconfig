@@ -5,10 +5,13 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = AI Dub Studio
+PRODUCT_NAME = Kodama
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.aidubstudio.aidubStudio
+// io.github.<GitHub username>.kodama. git config has no GitHub username yet: replace your-username
+// (also in Runner.xcodeproj RunnerTests and tool/install_dev_app.sh). Settings and keys of the old
+// com.aidubstudio.aidubStudio build are copied over on the first start (MainFlutterWindow.swift, keys_store.dart).
+PRODUCT_BUNDLE_IDENTIFIER = io.github.your-username.kodama
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.aidubstudio. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Rahul Agarwal

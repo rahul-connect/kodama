@@ -282,6 +282,7 @@ class LinesInfo {
     this.dubbed = false,
     this.evaluated = false,
     this.seriesName,
+    this.seriesId,
     this.characters = const [],
     this.speakers,
     this.voices = const [],
@@ -290,6 +291,7 @@ class LinesInfo {
   final List<ReviewLine> lines;
   final bool dubbed, evaluated;
   final String? seriesName;
+  final String? seriesId;
   final List<String> characters;
 
   /// Where the speaker names come from, with a warning when they could not be identified.
@@ -303,6 +305,7 @@ class LinesInfo {
         dubbed: j['dubbed'] as bool? ?? false,
         evaluated: j['evaluated'] as bool? ?? false,
         seriesName: (j['series'] as Map?)?['name'] as String?,
+        seriesId: (j['series'] as Map?)?['id'] as String?,
         characters: [for (final c in (j['characters'] as List?) ?? const []) c as String],
         speakers: j['speakers'] is Map ? SpeakersInfo.fromJson((j['speakers'] as Map).cast()) : null,
         voices: [for (final v in (j['voices'] as List?) ?? const []) VoiceRef.fromJson((v as Map).cast())],

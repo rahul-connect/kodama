@@ -4,52 +4,34 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../../core/ui/brand.dart';
 import '../../../core/api/engine_api.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../review/data/dub_player.dart';
-import '../../shell/engine_banner.dart';
 
-/// M6 "Voices": each series' voice library (characters, their reference, warnings) and name pronunciations.
-/// Everything has a working default; nothing here needs listening.
-class VoicesScreen extends StatelessWidget {
-  const VoicesScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) => MacosScaffold(
-        toolBar: const ToolBar(title: Text('Voices'), titleWidth: 200),
-        children: [ContentArea(builder: (context, scroll) => VoicesView(scrollController: scroll))],
-      );
-}
-
-const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-String dayText(DateTime d) {
-  final l = d.toLocal();
-  return '${l.day} ${_months[l.month - 1]} ${l.year}';
-}
-
+/// The saved voice of one character of a series (M6 voice library), reached only from Refine → Wrong voice:
+/// ▶ Sample, Rename, Merge with another character, and which clips the voice copies (Automatic by default).
+/// The library itself works on its own: filled after every dub, deleted after 6 weeks unused.
 String episodeText(String e) => e.replaceAll('_', ' ');
 
 String secs(double s) => '${s.toStringAsFixed(1)} s';
 
-class VoicesView extends ConsumerStatefulWidget {
-  const VoicesView({super.key, this.scrollController});
+class VoiceTools extends ConsumerStatefulWidget {
+  const VoiceTools({super.key, required this.seriesId, required this.character});
 
-  final ScrollController? scrollController;
+  final String seriesId;
+  final String character;
 
   @override
-  ConsumerState<VoicesView> createState() => _VoicesViewState();
+  ConsumerState<VoiceTools> createState() => _VoiceToolsState();
 }
 
 enum _Panel { rename, merge, reference }
 
-class _VoicesViewState extends ConsumerState<VoicesView> {
-  List<SeriesInfo>? _series;
-  String? _selected;
+class _VoiceToolsState extends ConsumerState<VoiceTools> {
   SeriesVoices? _voices;
-  List<SeriesName> _names = const [];
-  final Map<String, TextEditingController> _say = {};
   ApiError? _error;
   String? _note;
   String? _open; // character with an open panel
@@ -58,6 +40,7 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
   final _rename = TextEditingController();
   String? _mergeInto;
   bool _busy = false;
+  bool _loaded = false;
 
   @override
   void initState() {
@@ -68,16 +51,11 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
   @override
   void dispose() {
     _rename.dispose();
-    for (final c in _say.values) {
-      c.dispose();
-    }
     super.dispose();
   }
 
-  EngineApi? get _api => ref.read(engineApiProvider);
-
   Future<T?> _run<T>(Future<T> Function(EngineApi api) f) async {
-    final api = _api;
+    final api = ref.read(engineApiProvider);
     if (api == null) return null;
     try {
       final r = await f(api);
@@ -90,73 +68,17 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
   }
 
   Future<void> _load() async {
-    final list = await _run((api) => api.listSeries());
-    if (!mounted || list == null) return;
-    final keep = list.any((s) => s.id == _selected) ? _selected : null;
-    final first = keep ?? (list.where((s) => s.characters > 0).firstOrNull ?? list.firstOrNull)?.id;
-    setState(() => _series = list);
-    if (first != null) await _select(first);
-  }
-
-  Future<void> _select(String id) async {
-    setState(() {
-      _selected = id;
-      _open = null;
-      _panel = null;
-    });
-    final v = await _run((api) => api.seriesVoices(id));
-    final n = await _run((api) => api.seriesNames(id));
-    if (!mounted) return;
-    setState(() {
-      _voices = v;
-      _names = n ?? const [];
-      for (final c in _say.values) {
-        c.dispose();
-      }
-      _say
-        ..clear()
-        ..addAll({for (final x in _names) x.name: TextEditingController(text: x.say)});
-    });
-  }
-
-  Future<void> _keep(SeriesInfo s, bool keep) async {
-    final r = await _run((api) => api.setSeriesKeep(s.id, keep));
-    if (r != null && mounted) setState(() => _series = [for (final x in _series!) x.id == s.id ? r : x]);
-  }
-
-  Future<void> _delete(SeriesInfo s) async {
-    final ok = await showMacosAlertDialog<bool>(
-      context: context,
-      builder: (ctx) => MacosAlertDialog(
-        appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
-        title: Text('Delete the voices of ${s.name}?'),
-        message: Text('This deletes the saved character voices (${bytesText(s.sizeBytes)}). Name pronunciations '
-            'and dubbed videos stay. The next dub of this series starts collecting voices again.'),
-        primaryButton: PushButton(
-          key: const Key('confirm-delete'),
-          controlSize: ControlSize.large,
-          onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Delete'),
-        ),
-        secondaryButton: PushButton(
-          controlSize: ControlSize.large,
-          secondary: true,
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-    if (ok != true) return;
-    final n = await _run((api) => api.deleteSeries(s.id));
-    if (n != null && mounted) {
-      setState(() => _note = 'Deleted ${bytesText(n)} of voices of ${s.name}.');
-      await _load();
+    final v = await _run((api) => api.seriesVoices(widget.seriesId));
+    if (mounted) {
+      setState(() {
+        _voices = v;
+        _loaded = true;
+      });
     }
   }
 
   Future<void> _patch(Map<String, Object?> change) async {
-    final id = _selected;
-    if (id == null) return;
+    final id = widget.seriesId;
     setState(() => _busy = true);
     final v = await _run((api) => api.patchVoices(id, change));
     if (!mounted) return;
@@ -164,6 +86,7 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
       _busy = false;
       if (v != null) {
         _voices = v;
+        _note = 'Saved. The next dub of this series uses it.';
         _open = null;
         _panel = null;
       }
@@ -190,60 +113,25 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
         _mergeInto = _voices!.characters.map((x) => x.name).where((n) => n != c.name).firstOrNull;
       });
 
-  Future<void> _saveNames() async {
-    final id = _selected;
-    if (id == null) return;
-    final changes = <String, String?>{};
-    for (final n in _names) {
-      final v = _say[n.name]!.text.trim();
-      if (v.isEmpty && n.setBy == 'you') changes[n.name] = null; // back to automatic
-      if (v.isNotEmpty && v != n.say) changes[n.name] = v;
-    }
-    if (changes.isEmpty) return;
-    final r = await _run((api) => api.setSeriesNames(id, changes));
-    if (r != null && mounted) {
-      setState(() {
-        _names = r;
-        for (final n in r) {
-          _say[n.name]?.text = n.say;
-        }
-        _note = 'Saved. The next dub of this series says the names this way.';
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final connected = ref.watch(engineApiProvider) != null;
-    return ListView(
-      controller: widget.scrollController,
-      padding: const EdgeInsets.all(20),
+    final v = _voices;
+    final k = widget.character.toLowerCase();
+    final c = v?.characters
+        .where((x) => x.name.toLowerCase() == k || x.aliases.any((a) => a.toLowerCase() == k))
+        .firstOrNull;
+    return Column(
+      key: const Key('voice-tools'),
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const EngineBanner(),
-        Text(
-          'Each series keeps its characters\' clean voice clips from every dub, so a character who says little in '
-          'one episode still sounds like themselves. The voices are picked automatically.',
-          style: t.body,
-        ),
         if (_error != null) _errorBox(t, _error!),
-        if (_note != null)
-          Padding(padding: const EdgeInsets.only(top: 8), child: Text(_note!, key: const Key('voices-note'), style: t.caption1)),
-        const SizedBox(height: 12),
-        if (!connected && _series == null) Text('Waiting for the engine…', style: t.body),
-        if (_series != null && _series!.isEmpty)
-          Text('No series yet. Dub a video and its characters\' voices are collected here.',
-              key: const Key('no-series'), style: t.body),
-        for (final s in _series ?? const <SeriesInfo>[]) _seriesRow(t, s),
-        if (_voices != null) ...[
-          const SizedBox(height: 16),
-          Text('Characters of ${_voices!.series.name}', style: t.title3),
-          const SizedBox(height: 6),
-          if (_voices!.characters.isEmpty)
-            Text('No voices saved yet: they are added after each dub of this series.', style: t.body),
-          for (final c in _voices!.characters) _character(t, c),
-          if (_names.isNotEmpty) _namesSection(t),
-        ],
+        if (_note != null) Text(_note!, key: const Key('voices-note'), style: t.caption1),
+        if (!_loaded) Text('Loading the saved voice…', style: t.caption1),
+        if (_loaded && c == null && _error == null)
+          Text('No saved voice of ${widget.character} yet: it is added after a dub with enough clean speech.',
+              key: const Key('no-saved-voice'), style: t.caption1),
+        if (c != null) _character(t, c),
       ],
     );
   }
@@ -263,58 +151,6 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
           );
         },
       );
-
-  Widget _seriesRow(MacosTypography t, SeriesInfo s) {
-    final parts = [
-      '${s.characters} character${s.characters == 1 ? '' : 's'}',
-      bytesText(s.sizeBytes),
-      if (s.lastUsed != null) 'last used ${dayText(s.lastUsed!)}',
-    ];
-    final when = s.keep
-        ? 'Kept: never deleted automatically.'
-        : s.expiresAt != null
-            ? 'Deleted on ${dayText(s.expiresAt!)} if no episode of it is dubbed before.'
-            : 'No voices saved yet.';
-    return GestureDetector(
-      key: Key('series-${s.id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _select(s.id),
-      child: _box(
-        selected: s.id == _selected,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(s.name, style: t.headline.copyWith(fontWeight: FontWeight.w600)),
-            if (s.aliases.isNotEmpty)
-              Text('Also: ${s.aliases.join(', ')}', style: t.caption1, overflow: TextOverflow.ellipsis, maxLines: 2),
-            Text(parts.join(' · '), key: Key('series-info-${s.id}'), style: t.body),
-            Text(when, key: Key('series-when-${s.id}'), style: t.caption1),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 16,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TickBox(
-                  key: Key('keep-${s.id}'),
-                  value: s.keep,
-                  onChanged: s.sizeBytes > 0 || s.keep ? (v) => _keep(s, v) : null,
-                  label: Text('Keep', style: t.body),
-                ),
-                PushButton(
-                  key: Key('delete-${s.id}'),
-                  controlSize: ControlSize.regular,
-                  secondary: true,
-                  onPressed: s.sizeBytes > 0 ? () => _delete(s) : null,
-                  child: const Text('Delete voices'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   String _quality(VoiceReference r) => switch (r.quality) {
         'good' => 'good',
@@ -360,7 +196,7 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
                 key: Key('sample-${c.name}'),
                 controlSize: ControlSize.regular,
                 secondary: true,
-                onPressed: r.quality == 'none' ? null : () => _play((api) => api.voiceSample(_selected!, c.name)),
+                onPressed: r.quality == 'none' ? null : () => _play((api) => api.voiceSample(widget.seriesId, c.name)),
                 child: const Text('▶ Sample'),
               ),
               PushButton(
@@ -457,7 +293,7 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
                   MacosIconButton(
                     key: Key('play-${x.id}'),
                     icon: const MacosIcon(CupertinoIcons.play_fill, size: 12),
-                    onPressed: () => _play((api) => api.clipAudio(_selected!, x.id)),
+                    onPressed: () => _play((api) => api.clipAudio(widget.seriesId, x.id)),
                   ),
                   Expanded(
                     child: TickBox(
@@ -502,51 +338,6 @@ class _VoicesViewState extends ConsumerState<VoicesView> {
         ),
       );
 
-  Widget _namesSection(MacosTypography t) => Column(
-        key: const Key('names-section'),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 16),
-          Text('Name pronunciations', style: t.title3),
-          Text('How the voice says each name in this series (checked automatically). Type a spelling that sounds right, '
-              'e.g. Ah-oh-kee; leave it empty for the automatic one.', style: t.caption1),
-          const SizedBox(height: 6),
-          for (final n in _names)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                children: [
-                  SizedBox(width: 140, child: Text(n.name, style: t.body, overflow: TextOverflow.ellipsis)),
-                  SizedBox(width: 200, child: MacosTextField(key: Key('say-${n.name}'), controller: _say[n.name])),
-                  const SizedBox(width: 8),
-                  if (n.setBy == 'you') Text('yours', style: t.caption1),
-                ],
-              ),
-            ),
-          const SizedBox(height: 4),
-          PushButton(
-            key: const Key('names-save'),
-            controlSize: ControlSize.regular,
-            onPressed: _saveNames,
-            child: const Text('Save pronunciations'),
-          ),
-        ],
-      );
-
-  Widget _errorBox(MacosTypography t, ApiError e) => Container(
-        key: const Key('voices-error'),
-        margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: CupertinoColors.systemRed.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(e.message, style: t.body.copyWith(fontWeight: FontWeight.w600)),
-            if (e.action.isNotEmpty) Text('What to do: ${e.action}', style: t.body),
-          ],
-        ),
-      );
+  Widget _errorBox(MacosTypography t, ApiError e) =>
+      ErrorPanel(key: const Key('voices-error'), message: e.message, action: e.action);
 }

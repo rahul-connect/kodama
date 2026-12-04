@@ -1,0 +1,196 @@
+import 'dart:io';
+
+import 'package:aidub_studio/app/shell.dart';
+import 'package:aidub_studio/app/window.dart';
+import 'package:aidub_studio/core/ui/brand.dart';
+import 'package:aidub_studio/features/about/about_screen.dart';
+import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
+import 'package:aidub_studio/features/settings/data/keys_store.dart';
+import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import 'fakes.dart';
+import 'queue_screen_test.dart' show fakeScope, settle, text;
+import 'setup_and_settings_test.dart' show pumpWizard;
+
+/// A Keychain in memory (read / write / delete only).
+class MemStorage implements FlutterSecureStorage {
+  MemStorage([Map<String, String>? v]) : values = {...?v};
+  final Map<String, String> values;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => values[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      values.remove(key);
+    } else {
+      values[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => values.remove(key);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> pumpThemed(WidgetTester tester, Widget child,
+    {required Size size, bool dark = false, FakeEngineApi? api}) async {
+  await tester.binding.setSurfaceSize(size);
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: (_, _) => null,
+      overrides: await fakeScope(api: api ?? voicesApi()),
+      child: MacosApp(
+        theme: Brand.light(),
+        darkTheme: Brand.dark(),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        home: MacosWindow(child: child),
+        debugShowCheckedModeBanner: false,
+      ),
+    ),
+  );
+  await settle(tester);
+}
+
+void main() {
+  test('the About version is the pubspec version', () {
+    final v = RegExp(r'^version:\s*([\d.]+)', multiLine: true).firstMatch(File('pubspec.yaml').readAsStringSync())!;
+    expect(appVersion, v.group(1));
+  });
+
+  for (final dark in [false, true]) {
+    final mode = dark ? 'dark' : 'light';
+    testWidgets('About ($mode, 1000×680): mark, name, descriptor, version, responsible use, credits', (tester) async {
+      await pumpThemed(tester, const AboutView(), size: AppWindow.minSize, dark: dark);
+      expect(find.byKey(const Key('about-mark')), findsOneWidget);
+      expect(find.text('Kodama'), findsOneWidget);
+      expect(text(tester, 'about-descriptor'), 'Emotion-aware video dubbing');
+      expect(text(tester, 'about-version'), 'Version $appVersion');
+      expect(find.text('Responsible use'), findsOneWidget);
+      expect(find.textContaining("Don't publish or share dubbed copies."), findsOneWidget);
+      expect(find.textContaining('IndexTTS2 · bilibili'), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await settle(tester);
+      expect(find.textContaining('Licence: bilibili Model Use License Agreement.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Library cards ($mode, 1000×680): Failed with an icon, Cancelled in grey, both removable', (tester) async {
+      final api = FakeEngineApi([
+        jobJson('j_f', 'failed', error: {'code': 'no_internet', 'message': 'There is no internet connection.',
+            'action': 'Check your Wi-Fi, then press Try again.'}),
+        jobJson('j_c', 'failed', error: {'code': 'cancelled', 'message': 'You cancelled this job.', 'action': ''}),
+      ]);
+      await pumpThemed(tester, const QueueView(), size: AppWindow.minSize, dark: dark, api: api);
+      expect(tester.takeException(), isNull); // nothing overflows at the minimum size
+      await tester.binding.setSurfaceSize(Size(AppWindow.minSize.width, 1600)); // same width, all cards in view
+      await settle(tester);
+      expect(find.text('Failed'), findsOneWidget);
+      expect(find.text('Cancelled'), findsOneWidget);
+      expect(find.text('What to do: Check your Wi-Fi, then press Try again.'), findsOneWidget);
+      expect(find.byKey(const Key('log-j_f')), findsOneWidget);
+      expect(find.byKey(const Key('log-j_c')), findsNothing);
+      expect(find.byKey(const Key('remove-j_f')), findsOneWidget);
+      expect(find.byKey(const Key('remove-j_c')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('setup wizard first screen (1000×680): mark + Kodama + tagline', (tester) async {
+    await pumpWizard(tester, await fakeScope(api: FakeEngineApi([])));
+    await tester.binding.setSurfaceSize(AppWindow.minSize);
+    await settle(tester);
+    expect(find.byKey(const Key('brand-mark')), findsOneWidget);
+    expect(text(tester, 'brand-name'), 'Kodama');
+    expect(text(tester, 'brand-tagline'), 'Different language. Same emotion.');
+    await tester.tap(find.byKey(const Key('next')));
+    await settle(tester);
+    expect(find.text('Set up Kodama'), findsOneWidget);
+    expect(find.byKey(const Key('brand-mark')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the sidebar has Library and Settings only (voices work in the background)', (tester) async {
+    await tester.binding.setSurfaceSize(AppWindow.minSize);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: await fakeScope(api: FakeEngineApi([])),
+        child: const MacosApp(
+          home: AppShell(location: '/library', child: SizedBox()),
+          debugShowCheckedModeBanner: false,
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Voices'), findsNothing);
+  });
+
+  testWidgets('Settings → Advanced: saved character voices with their size; Clear after confirming', (tester) async {
+    final api = voicesApi();
+    await tester.binding.setSurfaceSize(const Size(1100, 2400));
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: await fakeScope(api: api),
+        child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+      ),
+    );
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('advanced')));
+    await tester.tap(find.byKey(const Key('advanced')));
+    await settle(tester);
+    expect(text(tester, 'saved-voices'), 'Saved character voices: 7 MB');
+    await tester.ensureVisible(find.byKey(const Key('clear-voices')));
+    await tester.tap(find.byKey(const Key('clear-voices')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('confirm-clear-voices')));
+    await settle(tester);
+    expect(api.calls, contains('delete series s_hajime-no-ippo'));
+    expect(api.calls, isNot(contains('delete series s_naruto'))); // nothing saved there
+  });
+
+  test('keys saved before the rename move to the Kodama Keychain items once', () async {
+    final now = MemStorage(), old = MemStorage({'key.gemini': 'g-old', 'key.kaggle': 'k-old'});
+    final store = KeysStore(now, old);
+    expect(await store.readAll(), {'gemini': 'g-old', 'groq': null, 'kaggle': 'k-old'});
+    expect(old.values, isEmpty);
+    await store.write('gemini', 'g-new');
+    expect((await KeysStore(now, MemStorage({'key.gemini': 'stale'})).readAll())['gemini'], 'g-new'); // new wins
+  });
+}

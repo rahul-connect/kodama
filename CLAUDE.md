@@ -1,4 +1,4 @@
-# AI Dub Studio — monorepo
+# Kodama (AI Dub Studio) — monorepo
 
 Turns a user's video into an English AI dub (voice and emotion of each character kept).
 The product spec is `docs/PRODUCT_SPEC.md`. Work on **one milestone per session** (§7) and read

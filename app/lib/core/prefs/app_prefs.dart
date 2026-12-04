@@ -11,7 +11,8 @@ SharedPreferences sharedPrefs(Ref ref) => throw UnimplementedError('override sha
 
 const allGpuProviders = ['colab', 'kaggle', 'manual'];
 
-String defaultOutputDir() => '${Platform.environment['HOME'] ?? ''}/Movies/AI Dub Studio';
+/// New dubs go here by default. Before the M7a rename it was ~/Movies/AI Dub Studio: files there stay there.
+String defaultOutputDir() => '${Platform.environment['HOME'] ?? ''}/Movies/Kodama';
 
 /// Non-secret settings, remembered between runs. Keys are never here (see KeysStore).
 class AppPrefs {

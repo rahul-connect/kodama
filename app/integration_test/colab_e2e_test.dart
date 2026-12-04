@@ -52,7 +52,7 @@ void main() {
     final sup = c.read(engineSupervisorProvider);
     sup.start();
     c.listen(keyHandoverProvider, (_, _) {});
-    await t.pumpWidget(UncontrolledProviderScope(container: c, child: const DubStudioApp()));
+    await t.pumpWidget(UncontrolledProviderScope(container: c, child: const KodamaApp()));
 
     await waitFor(t, () => sup.current.isRunning, const Duration(minutes: 3), what: 'the engine');
     await waitFor(t, () => c.read(keyHandoverProvider).hasValue, const Duration(seconds: 30), what: 'keys');

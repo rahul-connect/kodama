@@ -1,3 +1,4 @@
+import '../../../core/ui/brand.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -10,7 +11,7 @@ import '../application/review_controller.dart';
 import 'quick_fix.dart';
 
 /// Every line with time, character, original subtitle, dub text and flags. Click a line to jump there;
-/// play its original or its dub alone; "Fix this line" opens a menu: what the AI noticed (if anything) at the top,
+/// play its original or its dub alone; "Refine" opens a menu: what the AI noticed (if anything) at the top,
 /// the quick fixes (the matching one preselected), the editor for text, character, keep original and names, and
 /// "Describe the problem". The line list shows no AI flags unless Settings → "Show AI quality hints in the list".
 class ReviewPanel extends ConsumerStatefulWidget {
@@ -248,7 +249,7 @@ class _LineTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: current
             ? theme.primaryColor.withValues(alpha: 0.12)
-            : (theme.brightness.isDark ? const Color(0xFF2A2A2C) : const Color(0xFFF5F5F7)),
+            : Brand.card(context),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: current ? theme.primaryColor : theme.dividerColor),
       ),
@@ -266,7 +267,7 @@ class _LineTile extends StatelessWidget {
                   Text(clock(l.start), style: t.caption1.copyWith(color: dim, fontFeatures: const [FontFeature.tabularFigures()])),
                   Text(l.character ?? 'Unknown', key: Key('char-${l.id}'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
                   if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
-                  if (l.pending) Badge('Fix waiting', CupertinoColors.activeBlue, key: Key('pending-${l.id}')),
+                  if (l.pending) Badge('Fix waiting', Brand.vermilion, key: Key('pending-${l.id}')),
                   if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
                   if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
                 ]),
@@ -283,7 +284,7 @@ class _LineTile extends StatelessWidget {
                         if (l.take != null) l.take!.text,
                       ].join(', ')}',
                       key: Key('take-${l.id}'),
-                      style: t.caption1.copyWith(color: CupertinoColors.activeBlue),
+                      style: t.caption1.copyWith(color: Brand.vermilion),
                     ),
                   ),
               ]),
@@ -295,7 +296,7 @@ class _LineTile extends StatelessWidget {
           child: Wrap(spacing: 4, runSpacing: 4, children: [
             _small('▶ Original', () => onPlay(true), Key('play-orig-${l.id}')),
             if (!original.skip) _small('▶ Dub', () => onPlay(false), Key('play-dub-${l.id}')),
-            _small(editing || fixMenu ? 'Close' : 'Fix this line', onEdit, Key('fix-${l.id}')),
+            _small(editing || fixMenu ? 'Close' : 'Refine', onEdit, Key('fix-${l.id}')),
             if (l.versions > 0)
               _small(versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})', onVersions, Key('versions-${l.id}')),
           ]),
@@ -346,6 +347,8 @@ class _FixMenu extends StatelessWidget {
             child: Text(n, key: Key('ainote-${line.id}-$i'), style: t.caption1),
           ),
         if (notes.isNotEmpty) const SizedBox(height: 3),
+        Text('Refine line ${line.id}', key: Key('refine-title-${line.id}'), style: t.headline),
+        const SizedBox(height: 2),
         Text("What's wrong?", style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         Wrap(spacing: 4, runSpacing: 4, children: [
@@ -558,9 +561,9 @@ class _ApplyBar extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: CupertinoColors.activeBlue.withValues(alpha: 0.08),
+        color: Brand.vermilion.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CupertinoColors.activeBlue.withValues(alpha: 0.35)),
+        border: Border.all(color: Brand.vermilion.withValues(alpha: 0.35)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (n > 0) ...[
@@ -578,8 +581,7 @@ class _ApplyBar extends StatelessWidget {
         if (err != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('${err.message} ${err.action}', key: const Key('apply-error'),
-                style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
+            child: ErrorLine('${err.message} ${err.action}', key: const Key('apply-error')),
           ),
         if (n == 0 && state.undo.isNotEmpty) Text('No fixes waiting.', style: t.caption1),
         if (n > 0 || state.undo.isNotEmpty) ...[

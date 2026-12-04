@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../queue/application/queue_controller.dart';
@@ -299,7 +300,7 @@ class _RedubBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: CupertinoColors.activeBlue.withValues(alpha: 0.08),
+        color: Brand.vermilion.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

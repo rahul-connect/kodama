@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
@@ -348,9 +349,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
       height: 110,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        color: _dragging ? CupertinoColors.activeBlue.withValues(alpha: 0.12) : null,
+        color: _dragging ? Brand.vermilion.withValues(alpha: 0.12) : null,
         border: Border.all(
-          color: _dragging ? CupertinoColors.activeBlue : CupertinoColors.systemGrey,
+          color: _dragging ? Brand.vermilion : CupertinoColors.systemGrey,
           width: _dragging ? 2 : 1,
         ),
       ),
@@ -586,30 +587,22 @@ class _QueueViewState extends ConsumerState<QueueView> {
     );
   }
 
-  Widget _requestError(MacosTypography t, ApiError e) => Container(
+  Widget _requestError(MacosTypography t, ApiError e) => Stack(
     key: const Key('request-error'),
-    margin: const EdgeInsets.only(top: 12),
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: CupertinoColors.systemRed.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(e.message, style: t.body.copyWith(fontWeight: FontWeight.w600)),
-              if (e.action.isNotEmpty) Text('What to do: ${e.action}', style: t.body),
-            ],
-          ),
-        ),
-        MacosIconButton(
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ErrorPanel(message: e.message, action: e.action),
+      ),
+      Positioned(
+        right: 2,
+        top: 10,
+        child: MacosIconButton(
           icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
           onPressed: ref.read(queueProvider.notifier).dismissError,
         ),
-      ],
-    ),
+      ),
+    ],
   );
+
 }
