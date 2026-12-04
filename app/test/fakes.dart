@@ -191,7 +191,13 @@ class FakeEngineApi implements EngineApi {
     return 76000000;
   }
 
-  GpuSettings gpu = const GpuSettings(idleUnitsPer10Min: 0.3);
+  GpuSettings gpu = const GpuSettings(idleUnitsPer10Min: 0.3, envCache: {
+    'kaggle': EnvCache(),
+    'colab': EnvCache(
+        available: false,
+        status: 'unavailable',
+        message: "Not available yet: keeping a copy on Google Drive needs Kodama's own Google sign-in (planned for version 2)."),
+  });
   int warmups = 0;
 
   @override
@@ -203,7 +209,27 @@ class FakeEngineApi implements EngineApi {
     return gpu = GpuSettings(
         keepAfterMin: keepAfterMin ?? gpu.keepAfterMin,
         warmupOnFix: warmupOnFix ?? gpu.warmupOnFix,
-        idleUnitsPer10Min: gpu.idleUnitsPer10Min);
+        idleUnitsPer10Min: gpu.idleUnitsPer10Min,
+        envCache: gpu.envCache);
+  }
+
+  GpuSettings _withCache(String p, EnvCache c) => gpu = GpuSettings(
+      keepAfterMin: gpu.keepAfterMin,
+      warmupOnFix: gpu.warmupOnFix,
+      idleUnitsPer10Min: gpu.idleUnitsPer10Min,
+      envCache: {...gpu.envCache, p: c});
+
+  @override
+  Future<GpuSettings> setEnvCache(String provider, bool on) async {
+    calls.add('env cache $provider $on');
+    final cur = gpu.envCache[provider] ?? const EnvCache();
+    return _withCache(provider, EnvCache(status: on ? 'on' : 'off', bytes: cur.bytes, savedAt: cur.savedAt));
+  }
+
+  @override
+  Future<GpuSettings> deleteEnvCache(String provider) async {
+    calls.add('env cache $provider delete');
+    return _withCache(provider, const EnvCache());
   }
 
   @override

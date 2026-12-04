@@ -66,6 +66,12 @@ abstract class EngineApi {
   Future<GpuSettings> gpuSettings();
   Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix});
 
+  /// M7c: turn "Speed up GPU setup" on or off for a provider (Kaggle for now).
+  Future<GpuSettings> setEnvCache(String provider, bool on);
+
+  /// M7c: turn it off and delete the stored copy.
+  Future<GpuSettings> deleteEnvCache(String provider);
+
   /// Start setting a Colab GPU up for the next job / re-dub; answers "warming" | "ready" | "busy" | "unavailable".
   Future<String> warmup();
 
@@ -360,6 +366,17 @@ class HttpEngineApi implements EngineApi {
             'warmup_on_fix': ?warmupOnFix,
           }),
       (d) => GpuSettings.fromJson(_map(d)));
+
+  @override
+  Future<GpuSettings> setEnvCache(String provider, bool on) => _call(
+      () => _dio.put('/gpu/settings', data: {
+            'env_cache': {provider: on}
+          }),
+      (d) => GpuSettings.fromJson(_map(d)));
+
+  @override
+  Future<GpuSettings> deleteEnvCache(String provider) =>
+      _call(() => _dio.post('/gpu/cache/$provider/delete'), (d) => GpuSettings.fromJson(_map(d)));
 
   @override
   Future<String> warmup() =>

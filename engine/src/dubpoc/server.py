@@ -31,7 +31,7 @@ from aiohttp import WSMsgType, web
 from .core import colab_account, quickfix
 from .core import versions as lineversions
 from .core import keys as appkeys
-from .core import colab_share, preflight, review, service, storage, voicelib
+from .core import colab_share, gpu_cache, preflight, review, service, storage, voicelib
 from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
@@ -86,7 +86,7 @@ class Engine:
             def work(job=j, prep=prepared) -> None:  # the pre-flight reads reports: off the request path
                 try:
                     est = preflight.estimate(job)
-                    sp = preflight.speed_for(est.gpu, DATA_ROOT)
+                    sp = preflight.speed_for(est.gpu, DATA_ROOT, job.gpu_provider)
                     self._est[job.id] = (prep, est.gpu_minutes * 60, sp.session_fixed_s)
                 except Exception:  # noqa: BLE001 - no estimate: the defaults in core/progress.py
                     self._est[job.id] = (prep, None, None)
@@ -594,7 +594,7 @@ async def redub(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------- GPU settings + warm-up (M6c)
 def _gpu_settings() -> dict:
     per_h = Meter().units_per_hour("colab", preflight.DEFAULT_GPU)
-    return {**colab_share.settings(), "idle_units_per_10min": round(per_h / 6, 2)}
+    return {**colab_share.settings(), "idle_units_per_10min": round(per_h / 6, 2), "env_cache": gpu_cache.public()}
 
 
 @routes.get(f"/{API}/gpu/settings")
@@ -605,11 +605,41 @@ async def get_gpu_settings(request: web.Request) -> web.Response:
 @routes.put(f"/{API}/gpu/settings")
 async def put_gpu_settings(request: web.Request) -> web.Response:
     b = await body(request)
+    ec = b.get("env_cache")
+    if ec is not None and (not isinstance(ec, dict) or any(k not in gpu_cache.PROVIDERS or not isinstance(v, bool)
+                                                           for k, v in ec.items())):
+        raise service.BadRequest("bad_option", "env_cache must map colab / kaggle to true or false.",
+                                 "Send {\"env_cache\": {\"colab\": true}}.")
     try:
         colab_share.save_settings({k: b[k] for k in ("keep_after_min", "warmup_on_fix") if k in b})
     except ValueError as e:
         raise service.BadRequest("bad_option", f"{e}.", "keep_after_min: 0 or 10; warmup_on_fix: true or false.") from e
+    for prov, on in (ec or {}).items():
+        try:
+            await in_thread(gpu_cache.set_on, prov, on)
+        except gpu_cache.NotAvailable:
+            raise service.BadRequest("not_available", gpu_cache.NOT_AVAILABLE[prov],
+                                     "Use it with Kaggle for now.") from None
+        except gpu_cache.BusyError:
+            raise service.Conflict("busy", "Kodama is still deleting the stored GPU setup.",
+                                   "Wait a moment, then try again.") from None
     return web.json_response(await in_thread(_gpu_settings))
+
+
+@routes.post(f"/{API}/gpu/cache/{{provider}}/delete")
+async def gpu_cache_delete(request: web.Request) -> web.Response:
+    """docs/API.md "Speed up GPU setup": turn it off and delete the stored copy."""
+    prov = request.match_info["provider"]
+    if prov not in gpu_cache.PROVIDERS:
+        raise service.NotFound("not_found", "No such GPU provider.", "Use kaggle.")
+    try:
+        await in_thread(gpu_cache.delete, prov, gpus.get("kaggle"))
+    except gpu_cache.NotAvailable:
+        raise service.BadRequest("not_available", gpu_cache.NOT_AVAILABLE[prov], "Nothing is stored there.") from None
+    except gpu_cache.BusyError:
+        raise service.Conflict("busy", "Kodama is still deleting the stored GPU setup.",
+                               "Wait a moment, then try again.") from None
+    return web.json_response(await in_thread(_gpu_settings), status=202)
 
 
 WARMUP_MAX_S = 1800.0

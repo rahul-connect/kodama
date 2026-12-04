@@ -317,7 +317,7 @@ class Runner:
 
             try:
                 est = preflight.estimate(j)
-                self.GPU_EST[j.id] = (est.gpu_minutes * 60, preflight.speed_for(est.gpu, DATA_ROOT).session_fixed_s)
+                self.GPU_EST[j.id] = (est.gpu_minutes * 60, preflight.speed_for(est.gpu, DATA_ROOT, j.gpu_provider).session_fixed_s)
             except Exception:  # noqa: BLE001 - no estimate: the defaults of core/progress.py
                 self.GPU_EST[j.id] = (None, None)
         return self.GPU_EST[j.id]

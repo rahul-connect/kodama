@@ -30,6 +30,10 @@ BUILTIN = {  # Tesla T4: full 23-min episode (first, complete session: 61 min) +
     "per_s": {"rewrite": 0.208, "name_check": 0.225, "stammer_check": 0.123, "mix": 0.12, "voice_similarity": 0.18},
     "tts_per_speech_s": 3.1, "session_fixed_s": 470,
 }
+# M7c "Speed up GPU setup": what a stored environment saves on a session's setup until runs that used it are on
+# record (then their own median is used). NOT MEASURED YET: a cautious placeholder (the venv + system packages take
+# 160-280 s of a ~300 s setup, M6c; unpacking ~3 GB should take well under a minute). Replace with a Kaggle measurement.
+ENV_CACHE_SAVES_S = 190
 LINES_PER_MIN = 15.0  # dialogue density of past episodes, for jobs that are not prepared yet
 SCRIPT_BATCH = 90  # lines per dub-script request (= adapt.CHUNK_SIZE; not imported: adapt loads the Gemini SDK)
 REWRITE_BATCH = 10
@@ -44,6 +48,7 @@ class Speed:
     tts_per_speech_s: float
     session_fixed_s: float
     rewrite_rate: float = 0.11  # rewritten lines per dubbed line
+    fixed_cached_s: float | None = None  # the same with the stored environment (M7c), from runs that used it
 
 
 @dataclass
@@ -123,11 +128,23 @@ def complete_runs(r: dict) -> list[tuple[dict, float, str]]:
     return [(r["timings_s"], sessions[0]["minutes"] * 60, kind)]
 
 
-def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
+def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None, provider: str | None = None) -> Speed:
+    """`provider` given: its stored environment (M7c), if it has one, shortens the session's fixed time."""
+    sp = _speed_for(gpu, data)
+    if provider:
+        from . import gpu_cache  # noqa: PLC0415
+
+        c = gpu_cache.get(provider)
+        if c["status"] == "on" and c.get("bytes"):
+            sp.session_fixed_s = sp.fixed_cached_s if sp.fixed_cached_s else max(150.0, sp.session_fixed_s - ENV_CACHE_SAVES_S)
+    return sp
+
+
+def _speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
     # pooled over runs, weighted by length: (stage seconds, video seconds) and (TTS seconds, speech seconds)
     whole: dict[str, list[float]] = {}
     per: dict[str, list[float]] = {}
-    tts, fixed, rw, kinds = [0.0, 0.0], [], [], []
+    tts, fixed, fixed_c, rw, kinds = [0.0, 0.0], [], [], [], []
     for r in _reports(data or DATA_ROOT):
         if _gpu_of(r) != gpu or not r.get("duration"):
             continue
@@ -149,8 +166,11 @@ def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
             if gen and speech:
                 tts[0] += k * gen
                 tts[1] += speech
-            new = any("hf_xet" in str(x.get("source")) for x in (r.get("setup") or {}).get("parts") or [])
-            fixed.append((new, k * sum(t.get(x, 0.0) for x in LOADS) + ((r.get("setup") or {}).get("seconds") or 372)))
+            parts = (r.get("setup") or {}).get("parts") or []
+            new = any("hf_xet" in str(x.get("source")) for x in parts)
+            stored = any(x.get("source") == "stored environment" for x in parts)
+            f = k * sum(t.get(x, 0.0) for x in LOADS) + ((r.get("setup") or {}).get("seconds") or 372)
+            (fixed_c if stored else fixed).append((new, f))
             if dub:
                 rw.append(len(r.get("rewrites") or []) / len(dub))
             kinds.append(kind)
@@ -163,8 +183,8 @@ def speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
         (f"; {sum('older' in k for k in kinds)} from older reports (scaled)" if any("older" in k for k in kinds) else "")
     return Speed(gpu, src, {k: a / b for k, (a, b) in whole.items()}, {k: a / b for k, (a, b) in per.items()},
                  tts[0] / tts[1] if tts[1] else BUILTIN["tts_per_speech_s"],
-                 med([f for n, f in fixed if n] or [f for _, f in fixed]),  # runs with the M6c setup win
-                 med(rw) if rw else 0.11)
+                 med([f for n, f in fixed if n] or [f for _, f in fixed] or [b for _, b in fixed_c] or [BUILTIN["session_fixed_s"]]),
+                 med(rw) if rw else 0.11, med([f for _, f in fixed_c]) if fixed_c else None)
 
 
 # ---------------------------------------------------------------- GPU seconds for the first m seconds of video
@@ -194,7 +214,7 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
     meter = meter or Meter()
     provider = gpu_provider or job.gpu_provider
     gpu = gpu or job.options.get("gpu_type") or DEFAULT_GPU
-    sp = speed_for(gpu, data)
+    sp = speed_for(gpu, data, provider)
     notes: list[str] = []
     lj = data / "work" / "clips" / (job.clip_id or "-") / "job" / "lines.json"
     prepared = lj.exists()

@@ -544,7 +544,10 @@ class JobQueue {
 
 /// `GET /v1/gpu/settings` (M6c): optional ways to skip the Colab setup wait (both off by default).
 class GpuSettings {
-  const GpuSettings({this.keepAfterMin = 0, this.warmupOnFix = false, this.idleUnitsPer10Min});
+  const GpuSettings({this.keepAfterMin = 0, this.warmupOnFix = false, this.idleUnitsPer10Min, this.envCache = const {}});
+
+  /// M7c "Speed up GPU setup": per provider (`colab`, `kaggle`).
+  final Map<String, EnvCache> envCache;
 
   /// 0 or 10: keep a finished job's Colab session set up this long for the next job / re-dub.
   final int keepAfterMin;
@@ -559,5 +562,33 @@ class GpuSettings {
         keepAfterMin: (j['keep_after_min'] as num?)?.toInt() ?? 0,
         warmupOnFix: j['warmup_on_fix'] == true,
         idleUnitsPer10Min: (j['idle_units_per_10min'] as num?)?.toDouble(),
+        envCache: {
+          for (final e in ((j['env_cache'] as Map?) ?? const {}).entries)
+            if (e.value is Map) '${e.key}': EnvCache.fromJson(Map<String, dynamic>.from(e.value as Map)),
+        },
+      );
+}
+
+/// One provider's stored GPU setup (M7c, docs/API.md "Speed up GPU setup").
+class EnvCache {
+  const EnvCache({this.available = true, this.status = 'off', this.bytes, this.savedAt, this.message});
+
+  /// false: this provider cannot keep a copy yet (Colab until Kodama's own Google sign-in); `message` says why.
+  final bool available;
+
+  /// off | on | deleting | unavailable
+  final String status;
+  final int? bytes;
+  final String? savedAt;
+  final String? message;
+
+  bool get on => status == 'on';
+
+  factory EnvCache.fromJson(Map<String, dynamic> j) => EnvCache(
+        available: j['available'] != false,
+        status: j['status'] as String? ?? 'off',
+        bytes: (j['bytes'] as num?)?.toInt(),
+        savedAt: j['saved_at'] as String?,
+        message: j['message'] as String?,
       );
 }

@@ -10,6 +10,8 @@
 #    IndexTTS2 pins (python 3.10/3.11 + torch 2.8); otherwise the venv gets its own torch;
 #  - every file is downloaded once (Whisper: setup only; htdemucs only if the worker needs it).
 # Optional Drive cache: RUNTIME_CACHE_MODE=weights|full (default off) with RUNTIME_CACHE=<dir>.
+# M7c environment cache (Settings "Speed up GPU setup", off by default): ENV_CACHE_IN / ENV_CACHE_OUT (env_cache.py).
+#  One zstd archive of the ready environment replaces the venv build and the system packages; weights still download.
 # Prints the time of every part. Idempotent: re-running in the same session is fast.
 set -uo pipefail
 export UV_LINK_MODE=copy
@@ -41,6 +43,24 @@ SYSPY=$(command -v python3)
 read -r PYV TORCHV < <(python3 -c "import sys, torch; print(f'{sys.version_info[0]}.{sys.version_info[1]}', torch.__version__)")
 echo "Colab: python $PYV, torch $TORCHV | runtime cache: $MODE"
 
+# ---------------------------------------------------------------- M7c: stored environment (env_cache.py)
+EC=0; [ -n "${ENV_CACHE_IN:-}${ENV_CACHE_OUT:-}" ] && [ -f $JOB/env_cache.py ] && EC=1
+EC_RESTORE_PID=""; EC_OK=0
+NOSEP=${SETUP_SKIP_SEPARATOR:-0}   # 1: a re-dub with the separation cached (remote_job.sh): no audio-separator
+if [ $EC = 1 ]; then
+  NOSEP=0   # the stored environment always has everything
+  CUDAV=$(python3 -c "import torch; print(torch.version.cuda)" 2>/dev/null)
+  EC_REV=$(git ls-remote https://github.com/index-tts/index-tts.git HEAD 2>/dev/null | cut -c1-12)
+  # what setup installs besides IndexTTS2's own lock (pinned by the commit): the system packages and how the venv is made
+  EC_REQS=$(echo -n "audio-separator[gpu] openai-whisper onnxruntime-gpu hf_xet colab_torch=${SETUP_COLAB_TORCH:-0}" | sha1sum | cut -c1-12)
+  K_EC=$(python3 $JOB/env_cache.py key "$PYV" "$TORCHV" "${CUDAV:-none}" "${EC_REV:-unknown}" "$EC_REQS")
+  echo "environment cache: key $K_EC (python $PYV, torch $TORCHV, CUDA ${CUDAV:-none}, IndexTTS2 ${EC_REV:-unknown})"
+  python3 $JOB/env_cache.py sys-before
+  if [ -n "$EC_REV" ] && [ -n "${ENV_CACHE_IN:-}" ] && [ ! -f $TTS/.venv/.dubpoc_ok ]; then
+    part env_restore "stored environment (zstd)" python3 $JOB/env_cache.py restore "$K_EC" & EC_RESTORE_PID=$!
+  fi
+fi
+
 # ---------------------------------------------------------------- weights (optional Drive cache)
 w_ok() { [ -f $CKPT/config.yaml ] && [ -f /content/sep-models/model_bs_roformer_ep_317_sdr_12.9755.ckpt ] \
          && ls /root/.cache/whisper/*turbo*.pt >/dev/null 2>&1 && [ -f /root/.cache/dubpoc/models/voxceleb_resnet34_LM.onnx ]; }
@@ -53,7 +73,7 @@ fi
 
 # ---------------------------------------------------------------- start downloads that need nothing else
 # IndexTTS2's code first (seconds): its helper-weight download runs with Colab's python, next to the venv build
-[ -f $TTS/pyproject.toml ] || { rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS; }
+[ -n "$EC_RESTORE_PID" ] || [ -f $TTS/pyproject.toml ] || { rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS; }
 python3 -c "import hf_xet" 2>/dev/null || uv pip install -q --system --break-system-packages hf_xet >/dev/null 2>&1 || true
 helpers_sys() {  # w2v-bert, codec, CAMPPlus, BigVGAN into checkpoints_2/hf_cache (the venv repeats it if this fails)
   # the real folder, not the checkpoints_2 link: through the link IndexTTS2 copies a file onto itself (SameFileError)
@@ -63,7 +83,7 @@ helpers_sys() {  # w2v-bert, codec, CAMPPlus, BigVGAN into checkpoints_2/hf_cach
 PIDS=()
 if [ ! -f $CKPT/config.yaml ]; then
   { part indextts2_weights "download (hf_xet, 16 at a time)" python3 -c "from huggingface_hub import snapshot_download as s; s('IndexTeam/IndexTTS-2', local_dir='$CKPT', max_workers=16)" \
-      && part indextts2_helper_weights "download (next to the venv)" helpers_sys; } &
+      && { [ -n "$EC_RESTORE_PID" ] || part indextts2_helper_weights "download (next to the venv)" helpers_sys; }; } &
   PIDS+=($!)
 fi
 [ -f /root/.cache/dubpoc/models/voxceleb_resnet34_LM.onnx ] && skip speaker_model "already here" || {
@@ -71,7 +91,11 @@ fi
 
 # ---------------------------------------------------------------- system packages (in parallel with the venv)
 # audio-separator[gpu] + Whisper into Colab's python, keeping Colab's torch (constraint file)
-NOSEP=${SETUP_SKIP_SEPARATOR:-0}   # 1: a re-dub with the separation cached (remote_job.sh): no audio-separator
+if [ -n "$EC_RESTORE_PID" ]; then  # the stored environment first (it has the system packages too)
+  wait "$EC_RESTORE_PID" && EC_OK=1
+  [ $EC_OK = 1 ] || { rm -rf $TTS/.venv; }
+  [ -f $TTS/pyproject.toml ] || { rm -rf $TTS && git clone -q --depth 1 https://github.com/index-tts/index-tts.git $TTS; }
+fi
 SYS_PKGS='"audio-separator[gpu]" openai-whisper'; SYS_IMPORT="audio_separator, whisper"
 [ "$NOSEP" = 1 ] && { SYS_PKGS="onnxruntime-gpu openai-whisper"; SYS_IMPORT="whisper"; }
 sys_ok() { python3 -c "import $SYS_IMPORT, onnxruntime as o, sys; sys.exit('CUDAExecutionProvider' not in o.get_available_providers())" 2>/dev/null; }
@@ -99,7 +123,7 @@ after_sysdeps() {  # weights that need audio-separator / whisper
 K_SYS=$(key "sysdeps $FORMAT $PYV $TORCHV audio-separator[gpu] openai-whisper")
 SYS_SAVE=0
 if sys_ok; then
-  skip sysdeps "already here"; after_sysdeps & PIDS+=($!)
+  skip sysdeps "$([ $EC_OK = 1 ] && echo 'stored environment' || echo 'already here')"; after_sysdeps & PIDS+=($!)
 elif [ "$MODE" = full ] && part sysdeps_restore "Drive cache" $RC pip-restore sysdeps "$K_SYS" && sys_ok; then
   after_sysdeps & PIDS+=($!)
 else
@@ -154,7 +178,7 @@ install_tts() {
 }
 TTS_SAVE=0
 if tts_ok; then
-  skip indextts_env "already here"
+  skip indextts_env "$([ $EC_OK = 1 ] && echo 'stored environment' || echo 'already here')"
 elif [ "$MODE" = full ] && [ -n "$REV" ] && part indextts_env_restore "Drive cache" $RC restore env "$K_ENV" $TTS && tts_ok; then
   :
 else
@@ -199,6 +223,19 @@ dl = {p["part"]: p["seconds"] for p in parts if p["source"] == "download"}
 json.dump(dl, open('/content/downloads.json', 'w'))
 json.dump({"seconds": wall, "parts": parts}, open('/content/setup.json', 'w'))
 EOF
+
+# ---------------------------------------------------------------- M7c: store the environment (background, after a normal install)
+EC_DONE=$(python3 -c "import json; print(json.load(open('/content/env_cache_state.json')).get('state', ''))" 2>/dev/null)
+case "$EC_DONE" in saving|saved|restored|skipped) EC_OK=1 ;; esac   # this VM already did it (a reused session)
+if [ $EC = 1 ] && [ $EC_OK = 0 ] && [ -n "${ENV_CACHE_OUT:-}" ] && [ -n "$EC_REV" ] && tts_ok && sys_ok; then
+  UVPY=""; readlink -f $TTS/.venv/bin/python | grep -q "^/root/.local/share/uv/python" && UVPY=/root/.local/share/uv/python
+  python3 -c "import json; json.dump({'state': 'saving'}, open('/content/env_cache_state.json', 'w'))"
+  # nice: the dub starts at once and keeps the CPU; the engine waits for the save before it stops the VM
+  setsid nohup nice -n 10 python3 $JOB/env_cache.py save "$K_EC" $TTS $UVPY > /content/env_cache.log 2>&1 < /dev/null &
+  echo "Storing the environment for the next runs in the background: log /content/env_cache.log"
+elif [ $EC = 1 ] && [ $EC_OK = 0 ]; then
+  python3 -c "import json; json.dump({'state': 'skipped', 'reason': 'setup incomplete or no IndexTTS2 commit'}, open('/content/env_cache_state.json', 'w'))"
+fi
 
 # ---------------------------------------------------------------- optional: save to the Drive cache (background)
 if [ "$MODE" != off ]; then

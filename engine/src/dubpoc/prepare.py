@@ -502,7 +502,7 @@ def main() -> None:
     (job / "lines.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
     (cdir / "job_meta.json").write_text(json.dumps({k: v for k, v in meta.items() if k != "lines"}, indent=2))
     for f in ("colab_worker.py", "speaker_embed.py", "vad.py", "asr.py", "names_check.py", "tts_text.py", "gemini_rest.py", "pack_results.py", "character_bank.py", "placement.py",
-              "groq_rest.py", "runtime_cache.py", "setup_runtime.sh", "remote_job.sh"):
+              "groq_rest.py", "runtime_cache.py", "env_cache.py", "setup_runtime.sh", "remote_job.sh"):
         shutil.copy2(COLAB_DIR / f, job / f)
     from .core import voicelib  # noqa: PLC0415
 

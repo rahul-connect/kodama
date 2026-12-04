@@ -36,6 +36,10 @@ class NotFound(BadRequest):
     status = 404
 
 
+class Conflict(BadRequest):
+    status = 409
+
+
 class Unavailable(BadRequest):
     status = 503
 

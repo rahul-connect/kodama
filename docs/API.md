@@ -407,6 +407,26 @@ Optional ways to skip the Colab setup wait. Both are **off by default**: an idle
 - `idle_units_per_10min`: what 10 idle minutes cost on Colab (from `limits.json`); read-only.
 `PUT` takes any of the first two and answers like `GET`. Errors: `400 bad_option`.
 
+#### Speed up GPU setup (M7c): `env_cache` in `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/cache/{provider}/delete`
+An opt-in copy of the ready GPU environment (IndexTTS2 + the separation and Whisper packages; no model weights) that
+later runs unpack instead of installing it. The first run after turning it on takes as long as before and stores the
+copy afterwards. **Off by default.** Kaggle only for now; Colab is `"available": false` (keeping the copy on Google
+Drive needs Kodama's own Google sign-in, planned for v2). `GET /v1/gpu/settings` also returns:
+```json
+{"env_cache": {
+  "kaggle": {"available": true, "on": false, "status": "off", "bytes": null, "saved_at": null, "message": null},
+  "colab":  {"available": false, "on": false, "status": "unavailable", "bytes": null, "saved_at": null,
+             "message": "Not available yet: keeping a copy on Google Drive needs Kodama's own Google sign-in (planned for version 2)."}}}
+```
+- `status`: `off` | `on` | `deleting` | `unavailable`. `message`: a plain note, e.g. why the last run could not store
+  the copy, or why a provider is not available.
+- `bytes`: the size of the stored copy (Kaggle: the output of one of your private Kaggle notebooks, the run that
+  stored it), `null` before the first run stored it. `saved_at`: ISO time of that run.
+`PUT /v1/gpu/settings` `{"env_cache": {"kaggle": true}}` turns it on (`false`: off; the stored copy is kept until
+Delete). Colab `true` → `400 not_available`.
+`POST /v1/gpu/cache/{provider}/delete` → `202`: turns it off and deletes the private notebook that holds the copy
+(status `deleting`, then `off`). Errors: `400 bad_option`, `400 not_available`, `404 not_found`, `409 busy`.
+
 `POST /v1/gpu/warmup` `{"gpu": "colab"}` → `202 {"status": "warming" | "ready" | "busy" | "unavailable"}`: starts a
 Colab session and runs only its setup (no job); it is kept like `keep_after_min` (at least 10 min) and taken by the
 next Colab job or re-dub. `busy`: a job of this app already holds Colab; `ready`: a set-up session is waiting.

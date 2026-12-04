@@ -22,6 +22,7 @@ import '../../../core/ui/tick_box.dart';
 import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
+import 'gpu_cache_section.dart';
 import 'provider_widgets.dart';
 
 /// `GET /v1/storage`; refreshed after a cleanup.
@@ -158,6 +159,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       ),
       const SizedBox(height: 3),
       Text('Colab starts setting up while you review, so "Apply fixes" starts at once.$cost', style: t.caption1),
+      const SizedBox(height: 16),
+      GpuCacheSection(key: const Key('gpu-cache'), initial: g),
     ];
   }
 

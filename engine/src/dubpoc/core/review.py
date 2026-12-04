@@ -292,7 +292,7 @@ def redub_estimate(j, line_ids: list[int], history: list[dict], store=None) -> d
     steps); otherwise from the pre-flight speeds. `stages` is the plan job.eta counts with while it runs, so
     the time left starts at exactly this estimate."""
     gpu = j.options.get("gpu_type") or preflight.DEFAULT_GPU
-    sp = preflight.speed_for(gpu, DATA_ROOT)
+    sp = preflight.speed_for(gpu, DATA_ROOT, j.gpu_provider)
     lj = _clip(j) / "job" / "lines.json"
     meta = json.loads(lj.read_text()) if lj.exists() else {"lines": [], "duration": j.options.get("duration") or 60}
     video_s = float(meta.get("duration") or 60)

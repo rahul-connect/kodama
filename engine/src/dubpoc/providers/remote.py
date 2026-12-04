@@ -31,6 +31,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from ..core import gpu_cache
 from ..core.events import ErrorInfo
 from ..core.store import Job
 from ..paths import COLAB_DIR, DATA_ROOT
@@ -245,7 +246,7 @@ class ColabGPU(RemoteGPU):
                 "os.makedirs('/content/out', exist_ok=True)\n"
                 f"subprocess.Popen(['setsid', 'nohup', 'bash', '/content/remote_job.sh', {remote_zip!r}, '/content/out',"
                 f" '--tts-quality', {q!r}], stdout=open('/content/remote.log', 'ab'), stderr=subprocess.STDOUT,"
-                " stdin=subprocess.DEVNULL, start_new_session=True)\n"
+                f" stdin=subprocess.DEVNULL, start_new_session=True)\n"
                 f"print({MARK!r} + 'started')\n"), timeout=600)
             if code or f"{MARK}started" not in out:
                 raise GPUProviderError(self.err(out, "starting the worker"))
@@ -321,7 +322,11 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
     def release(self, job: Job, h: dict) -> None:
         self.colab("stop", "-s", h["session"], timeout=300)
 
-    SETUP_FILES = ("setup_runtime.sh", "runtime_cache.py", "speaker_embed.py", "vad.py")
+    # M7c: no stored environment on Colab yet (docs/API.md "Speed up GPU setup": not_available). It needs Google
+    # Drive without a browser OK on every new runtime, i.e. Kodama's own Google sign-in (PRODUCT_SPEC §8, v2);
+    # env_cache.py and setup_runtime.sh are ready for it (ENV_CACHE_IN / ENV_CACHE_OUT).
+
+    SETUP_FILES = ("setup_runtime.sh", "runtime_cache.py", "env_cache.py", "speaker_embed.py", "vad.py")
     WARM = "aidub-warm"
 
     def warmup(self, gpu: str = "T4", poll_s: float = 15.0, max_s: float = 1800.0) -> str:
@@ -392,7 +397,21 @@ os.makedirs("/content", exist_ok=True)
 for c in glob.glob(os.path.join(os.path.dirname(job), "progress_cache*")):
     shutil.copy(c, "/content/cache.tgz")
 rc = subprocess.call(["bash", os.path.join(job, "remote_job.sh"), job, OUT, *ARGS],
-                     env={**os.environ, "RESULTS_ROOT": ROOT})
+                     env={**os.environ, "RESULTS_ROOT": ROOT, **ENVCACHE})
+if ENVCACHE:  # M7c: the environment is stored in the background; this run's output must hold it before it ends
+    import json, time
+    st, end = {}, time.time() + 1200
+    while time.time() < end:
+        try:
+            st = json.load(open("/content/env_cache_state.json"))
+        except (OSError, ValueError):
+            st = {}
+        if st.get("state") != "saving":
+            break
+        time.sleep(10)
+    os.makedirs(os.path.join(OUT, "envcache"), exist_ok=True)
+    json.dump(st, open(os.path.join(OUT, "envcache", "state.json"), "w"))
+    print("environment cache:", st.get("state"), st.get("bytes"))
 if os.path.isdir(ROOT):  # one file, downloaded only for a resume or a second (rewrite) pass
     with tarfile.open(os.path.join(OUT, "progress_cache.tgz"), "w:gz") as t:
         for d in os.listdir(ROOT):
@@ -456,8 +475,22 @@ class KaggleGPU(RemoteGPU):
     def start(self, job: Job, job_zip: Path, cache: Path | None) -> dict:
         user = self.user()
         slug = f"aidub-{job.id.replace('_', '-')}"
-        h = {"provider": self.id, "dataset": f"{user}/{slug}-job", "kernel": f"{user}/{slug}", "clip": job.clip_id,
-             "started": time.time(), "chunk": 0, "chunks": None, "remote_state": "uploading", "log_len": 0}
+        ec = gpu_cache.get(self.id) if gpu_cache.enabled(self.id) else None
+        src = (ec or {}).get("source")
+        kslug = slug
+        if src and src == f"{user}/{slug}":  # a new version would replace the output that holds the stored copy
+            kslug = f"{slug}-b"
+        h = {"provider": self.id, "dataset": f"{user}/{slug}-job", "kernel": f"{user}/{kslug}", "clip": job.clip_id,
+             "started": time.time(), "chunk": 0, "chunks": None, "remote_state": "uploading", "log_len": 0,
+             "env_cache": bool(ec)}
+        if src == h["kernel"]:
+            src = None
+        envc = {}
+        if ec:
+            envc = {"ENV_CACHE_OUT": "/kaggle/working/envcache", "ENV_CACHE_PREFIX": "kaggle"}
+            if src:
+                envc["ENV_CACHE_IN"] = "/kaggle/input"
+                h["env_cache_source"] = src
         with tempfile.TemporaryDirectory(prefix="aidub_kaggle_") as tmp:
             ds, kd = Path(tmp) / "ds", Path(tmp) / "kernel"
             ds.mkdir(), kd.mkdir()
@@ -478,12 +511,22 @@ class KaggleGPU(RemoteGPU):
                     break
                 time.sleep(10)
             q = job.options.get("tts_quality", "fast")
-            (kd / "run.py").write_text(KAGGLE_RUN.replace("*ARGS", f"'--tts-quality', {q!r}"))
-            (kd / "kernel-metadata.json").write_text(json.dumps({
-                "id": h["kernel"], "title": slug, "code_file": "run.py", "language": "python", "kernel_type": "script",
-                "is_private": True, "enable_gpu": True, "enable_internet": True, "machine_shape": "NvidiaTeslaT4",
-                "dataset_sources": [h["dataset"]], "competition_sources": [], "kernel_sources": []}))
+            (kd / "run.py").write_text(KAGGLE_RUN.replace("*ARGS", f"'--tts-quality', {q!r}")
+                                       .replace("**ENVCACHE", f"**{envc!r}").replace("if ENVCACHE:", f"if {bool(envc)!r}:"))
+
+            def meta(sources: list[str]) -> None:
+                (kd / "kernel-metadata.json").write_text(json.dumps({
+                    "id": h["kernel"], "title": kslug, "code_file": "run.py", "language": "python", "kernel_type": "script",
+                    "is_private": True, "enable_gpu": True, "enable_internet": True, "machine_shape": "NvidiaTeslaT4",
+                    "dataset_sources": [h["dataset"]], "competition_sources": [], "kernel_sources": sources}))
+            meta([src] if src else [])
             code, out = self.kg("kernels", "push", "-p", str(kd), timeout=600)
+            if src and (code or "successfully pushed" not in out):  # the stored copy's notebook is gone: without it
+                gpu_cache.update(self.id, source=None, bytes=None, saved_at=None)
+                h.pop("env_cache_source", None)
+                (kd / "run.py").write_text((kd / "run.py").read_text().replace(", 'ENV_CACHE_IN': '/kaggle/input'", ""))
+                meta([])
+                code, out = self.kg("kernels", "push", "-p", str(kd), timeout=600)
             if code or "successfully pushed" not in out:
                 raise GPUProviderError(self.err(out, "starting the GPU notebook"))
             if m := re.search(r"version (\d+)", out):
@@ -529,7 +572,18 @@ class KaggleGPU(RemoteGPU):
         self.kg("kernels", "output", h["kernel"], "-p", str(dest), "-o", "-q", "--file-pattern", pattern, timeout=3600)
 
     def fetch(self, job: Job, h: dict, dest: Path) -> Path | None:
-        self.outputs(h, dest, rf"(remote_state|{re.escape(job.clip_id)}_results\.zip)$")
+        self.outputs(h, dest, rf"(remote_state|{re.escape(job.clip_id)}_results\.zip|envcache/state\.json)$")
+        ecs = dest / "envcache" / "state.json"
+        if h.get("env_cache") and ecs.exists():
+            try:
+                est = json.loads(ecs.read_text())
+            except (OSError, ValueError):
+                est = None
+            if est and est.get("state") == "saved":  # this run's output now holds the stored copy
+                gpu_cache.record_run(self.id, est, source=h["kernel"], key=est.get("key"))
+            else:
+                gpu_cache.record_run(self.id, est)
+        shutil.rmtree(dest / "envcache", ignore_errors=True)
         st = dest / "remote_state"
         if st.exists() and h.get("remote_state") in ("finished", None):
             h["remote_state"] = st.read_text().strip()
@@ -555,6 +609,10 @@ class KaggleGPU(RemoteGPU):
 
     def release(self, job: Job, h: dict) -> None:
         pass  # a Kaggle run ends by itself; the dataset version stays (private) for a resume
+
+    def delete_cache(self, source: str) -> None:
+        """Delete the private notebook whose output holds the stored environment (its job is finished)."""
+        self.kg("kernels", "delete", source, "-y", timeout=300)
 
 
 REMOTE = {"colab": ColabGPU, "kaggle": KaggleGPU}
