@@ -333,8 +333,12 @@ def main() -> None:
                       and abs(x["start"] - l["start"] - start) < 0.6), None)
             l["character"], l["character_confidence"] = (m["character"], m["character_confidence"]) if m else ("unknown", "low")
         trust, model = True, "the full episode's attribution"
-    print(f"Characters guessed by: {model}" + ("" if trust else "  <- WEAK MODEL: the worker will group by voice only and use "
-          "these names just as labels. Re-run with --redo-weak when Gemini quota is available."))
+    if model == "subtitles":
+        print("Characters: named by the subtitle file on every line")
+    else:
+        print(f"Characters guessed by: {model}" + (f" ({characters.from_subtitles(lines)} line(s) named by the subtitle file)"
+              if characters.from_subtitles(lines) else "") + ("" if trust else "  <- WEAK MODEL: the worker will group by "
+              "voice only and use these names just as labels. Re-run with --redo-weak when Gemini quota is available."))
     cast = {l["character"].lower() for l in lines}
     for l in lines:
         if c := l.get("character_override"):
@@ -358,6 +362,9 @@ def main() -> None:
                 print(f"  #{e['line']:>3} {e['gemini']:<12} {e['gemini_similarity'] or 0:.2f} | {e['audio'] or '-':<12} "
                       f"{e['audio_similarity'] or 0:.2f}  {e['rule']:<6} -> {e['applied']:<12} "
                       f"{e.get('clue') or e.get('note') or ''}  \"{e['sub_text'][:50]}\"")
+    speaker_check = characters.check(lines, model)
+    if w := speaker_check["warning"]:
+        print(f"\nWARNING: {w['message']}\n  What to do: {w['action']}")
     if prev:
         report_regeneration(lines, prev, cdir)
     used = sorted({n for l in lines for n in l.get("names", [])})
@@ -372,7 +379,7 @@ def main() -> None:
     episode = media_duration(video)
     meta = {"clip_id": cid, "video": video.name, "stem": video.stem, "start": start, "duration": dur,
             "episode_duration": episode, "full": args.full, "source": str(video), "subs": str(sub_path),
-            "sub_track": None if external else int(re.search(r"track(\d+)", sub_path.name)[1]), "use_clip_overrides": args.use_clip_overrides, "keep_original": keep, "character_trust": trust, "series": g["series"],
+            "sub_track": None if external else int(re.search(r"track(\d+)", sub_path.name)[1]), "use_clip_overrides": args.use_clip_overrides, "keep_original": keep, "character_trust": trust, "speakers": speaker_check, "series": g["series"],
             "glossary": {n: {k: e[k] for k in ("tts", "status", "votes", "retry") if k in e} for n, e in g["names"].items()},
             "stammers": g.get("stammers", {}), "sep_choice": load_sep_choice(), "speaker_decisions": decisions,
             "llm_log": llm.LOG,

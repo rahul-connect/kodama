@@ -283,6 +283,8 @@ class LinesInfo {
     this.evaluated = false,
     this.seriesName,
     this.characters = const [],
+    this.speakers,
+    this.voices = const [],
   });
 
   final List<ReviewLine> lines;
@@ -290,14 +292,78 @@ class LinesInfo {
   final String? seriesName;
   final List<String> characters;
 
+  /// Where the speaker names come from, with a warning when they could not be identified.
+  final SpeakersInfo? speakers;
+
+  /// Each character's voice reference from the GPU run (or why there is none).
+  final List<VoiceRef> voices;
+
   factory LinesInfo.fromJson(Map<String, dynamic> j) => LinesInfo(
         lines: [for (final l in (j['lines'] as List?) ?? const []) ReviewLine.fromJson((l as Map).cast())],
         dubbed: j['dubbed'] as bool? ?? false,
         evaluated: j['evaluated'] as bool? ?? false,
         seriesName: (j['series'] as Map?)?['name'] as String?,
         characters: [for (final c in (j['characters'] as List?) ?? const []) c as String],
+        speakers: j['speakers'] is Map ? SpeakersInfo.fromJson((j['speakers'] as Map).cast()) : null,
+        voices: [for (final v in (j['voices'] as List?) ?? const []) VoiceRef.fromJson((v as Map).cast())],
       );
 }
+
+/// `speakers` of `GET /v1/jobs/{id}/lines`.
+class SpeakersInfo {
+  const SpeakersInfo({this.source, this.model, this.warningMessage, this.warningAction});
+
+  /// `subtitles`, `subtitles + language model`, `language model` or `none`.
+  final String? source;
+  final String? model;
+  final String? warningMessage, warningAction;
+
+  bool get hasWarning => warningMessage != null;
+
+  factory SpeakersInfo.fromJson(Map<String, dynamic> j) {
+    final w = j['warning'] is Map ? (j['warning'] as Map).cast<String, dynamic>() : null;
+    return SpeakersInfo(
+      source: j['source'] as String?,
+      model: j['model'] as String?,
+      warningMessage: w?['message'] as String?,
+      warningAction: w?['action'] as String?,
+    );
+  }
+}
+
+/// One entry of `voices` of `GET /v1/jobs/{id}/lines`.
+class VoiceRef {
+  const VoiceRef({required this.character, this.lines = 0, this.referenceLines = const [], this.seconds, this.warning});
+
+  final String character;
+  final int lines;
+
+  /// The original lines the reference was cut from (empty: no reference).
+  final List<int> referenceLines;
+  final double? seconds;
+  final String? warning;
+
+  factory VoiceRef.fromJson(Map<String, dynamic> j) {
+    final r = j['reference'] is Map ? (j['reference'] as Map).cast<String, dynamic>() : null;
+    return VoiceRef(
+      character: j['character'] as String,
+      lines: j['lines'] as int? ?? 0,
+      referenceLines: [for (final i in (r?['lines'] as List?) ?? const []) i as int],
+      seconds: (r?['seconds'] as num?)?.toDouble(),
+      warning: j['warning'] as String?,
+    );
+  }
+}
+
+/// The quick fix a flag points to (clicking the flag opens it), or null for "pick one".
+String? fixForFlag(String f) => switch (f) {
+      'wrong_words' || 'too_short' || 'japanese_left' => 'wrong_words',
+      'too_long' => 'too_fast',
+      'weak_delivery' => 'wrong_emotion',
+      'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' || 'inconsistent_voice' => 'wrong_voice',
+      'timing' || 'no_voice' => 'cut_off',
+      _ => null,
+    };
 
 /// One name of `GET /v1/jobs/{id}/names`.
 class NameInfo {

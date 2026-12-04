@@ -65,6 +65,9 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
   LaneSelection? _sel;
   String? _kind;
 
+  /// "Describe the problem" is open with this text to start from.
+  String? _describe;
+
   @override
   void initState() {
     super.initState();
@@ -152,6 +155,26 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     setState(() => _kind = kind);
   }
 
+  /// A quick fix for one line (its Fix… menu or a flag): like picking that line on the timeline.
+  void _quickLine(ReviewLine l, String kind) {
+    final off = ref.read(reviewProvider(widget.jobId)).value?.media?.lineOffsetS ?? 0;
+    setState(() {
+      _sel = LaneSelection([l.id], l.start + off, l.end + off);
+      _kind = null;
+    });
+    _pick(kind);
+  }
+
+  void _describeSel() {
+    final sel = _sel;
+    if (sel == null) return;
+    setState(() {
+      _describe = describePrefill(sel.from, sel.to, sel.ids);
+      _sel = null;
+      _kind = null;
+    });
+  }
+
   void _closeQuick() => setState(() {
         _sel = null;
         _kind = null;
@@ -203,7 +226,9 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
             },
             selection: _sel == null ? null : (_sel!.from, _sel!.to),
             onSelect: s.lines.dubbed ? (a, b) => _select(s, media, a, b) : null,
-            menu: _sel == null || _kind != null ? null : QuickMenu(selection: _sel!, onPick: _pick, onClose: _closeQuick),
+            menu: _sel == null || _kind != null
+                ? null
+                : QuickMenu(selection: _sel!, onPick: _pick, onClose: _closeQuick, onDescribe: _describeSel),
           );
     final panel = ReviewPanel(
       jobId: widget.jobId,
@@ -213,6 +238,10 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       onJump: _jump,
       onPlayLine: _playLine,
       atS: () => _player.positionNow.inMilliseconds / 1000,
+      describe: _describe,
+      onDescribe: (text) => setState(() => _describe = text),
+      onDescribeClose: () => setState(() => _describe = null),
+      onQuick: _quickLine,
       quickForm: _sel != null && _kind != null
           ? QuickFixForm(
               key: ValueKey('quick-${_kind!}-${_sel!.ids.join(',')}'),
@@ -262,7 +291,7 @@ class _RedubBanner extends StatelessWidget {
     final t = MacosTheme.of(context).typography;
     final j = view.job;
     final eta = view.live?.etaS ?? j.etaNow;
-    final pct = j.percent;
+    final pct = j.progressPercent;
     return Container(
       key: const Key('redub-banner'),
       margin: const EdgeInsets.only(bottom: 10),

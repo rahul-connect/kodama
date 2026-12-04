@@ -57,6 +57,7 @@ Future<GoRouter> pumpApp(
 }) async {
   final scope = await fakeScope(
     api: api ?? demoApi(),
+    desktop: FakeDesktop(picked: ['/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv']),
     keys: FakeKeysStore()..values['gemini'] = 'k',
     prefs: {'setup_done': setupDone},
   );
@@ -104,8 +105,32 @@ void main() {
   ];
   for (final (label, size, dark) in sizes) {
     testWidgets('screens: $label', (tester) async {
-      final router = await pumpApp(tester, size, dark: dark);
+      // a job waiting for the GPU (no percent) and a job whose speakers could not be identified
+      final api = demoApi()
+        ..jobs['j_wait'] = jobJson('j_wait', 'waiting_gpu', running: true, file: '/Users/me/Videos/Episode 05.mkv',
+            eta: {'percent': 48, 'eta_s': 420, 'stage': 'waiting_gpu'})
+        ..speakersJson = {
+          'source': 'language model',
+          'model': 'groq/openai/gpt-oss-120b',
+          'warning': {
+            'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
+            'action': 'Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its '
+                'quota and prepare the clip again.',
+          },
+        }
+        ..voicesJson = [
+          {'character': 'Aoki', 'lines': 2, 'reference': null,
+           'warning': 'no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice'},
+        ];
+      final router = await pumpApp(tester, size, dark: dark, api: api);
       await capture(tester, '${label}_library');
+      await tester.tap(find.byKey(const Key('add-videos')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('only-clip')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('clip-start')), '1:45');
+      await capture(tester, '${label}_library_clip');
+      router.go('/library');
       router.go('/settings');
       await capture(tester, '${label}_settings');
       router.go('/setup');
@@ -118,11 +143,26 @@ void main() {
       await capture(tester, '${label}_review');
       router.go('/review/j_part');
       await capture(tester, '${label}_review_partial');
+      await tester.ensureVisible(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));
+      await capture(tester, '${label}_review_fix_menu');
+      await tester.ensureVisible(find.byKey(const Key('fixmenu-2-edit')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
       await capture(tester, '${label}_review_fix');
       // M5b: a range on the lines lane → the quick-fix menu → a form; describe the problem; earlier versions
       router.go('/review/j_done');
       await capture(tester, '${label}_review_again');
+      await tester.ensureVisible(find.byKey(const Key('flag-2-wrong_words')));
+      await tester.tap(find.byKey(const Key('flag-2-wrong_words')));
+      await capture(tester, '${label}_review_flag_fix');
+      await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('quick-cancel')));
+      await tester.pump();
       final lane = tester.getRect(find.byKey(const Key('lane')));
       Offset at(double s) => Offset(lane.left + lane.width * s / 81.19, lane.center.dy);
       final g = await tester.startGesture(at(3));
@@ -130,14 +170,31 @@ void main() {
       await g.moveTo(at(7));
       await g.up();
       await capture(tester, '${label}_review_quick_menu');
+      await tester.tap(find.byKey(const Key('quick-describe')));
+      await capture(tester, '${label}_review_describe_range');
+      await tester.ensureVisible(find.byKey(const Key('describe-close')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('describe-close')));
+      await tester.pump();
+      final g2 = await tester.startGesture(at(3));
+      await g2.moveTo(at(5));
+      await g2.moveTo(at(7));
+      await g2.up();
+      await tester.pump();
       await tester.tap(find.byKey(const Key('quick-wrong_voice')));
       await capture(tester, '${label}_review_quick_voice');
+      await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('quick-cancel')));
       await tester.tap(find.byKey(const Key('describe-open')));
       await tester.pump();
       await tester.enterText(find.byKey(const Key('describe')), 'Ippo sounds bored, keep line 3');
+      await tester.ensureVisible(find.byKey(const Key('describe-go')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('describe-go')));
       await capture(tester, '${label}_review_describe');
+      await tester.ensureVisible(find.byKey(const Key('describe-close')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('describe-close')));
       await tester.pump();
       await tester.scrollUntilVisible(find.byKey(const Key('versions-2')), 80,

@@ -128,7 +128,8 @@ def lines(j: Job) -> dict:
     report = json.loads(rep_p.read_text()) if rep_p.exists() else {}
     if report.get("clip_id") not in (None, j.clip_id):
         report = {}
-    src = report.get("lines") or (json.loads(job_p.read_text())["lines"] if job_p.exists() else None)
+    job = json.loads(job_p.read_text()) if job_p.exists() else {}
+    src = report.get("lines") or job.get("lines")
     if src is None:
         raise BadRequest("not_prepared", "This job has no script yet.", "Start the job: the script is made while preparing.")
     doubt = {x.get("line") for x in report.get("speaker_disagreements") or [] if "line" in x}
@@ -137,6 +138,7 @@ def lines(j: Job) -> dict:
     renamed = review.name_pending(j, src) if report else set()
     base = review.baselines(src, metrics) if report else {}
     versions_count = lineversions.counts(j)
+    prepared = {x["id"]: x for x in job.get("lines") or []} if job.get("clip_id") in (None, j.clip_id) else {}
     out = []
     for ln in src:
         m = metrics.get(ln["id"]) or {}
@@ -153,13 +155,47 @@ def lines(j: Job) -> dict:
         row["versions"] = versions_count.get(ln["id"], 0)
         if ln["id"] in renamed:
             row["pending"] = True
+        # prepared again since the GPU run (e.g. speakers identified anew): the next re-dub uses the new speaker
+        if report and "pending" not in row and (p := prepared.get(ln["id"])) and p.get("sub_text") == ln["sub_text"] \
+                and (p.get("character") or None) != (ln.get("character") or None):
+            row["character"], row["pending"] = p.get("character"), True
         out.append(row)
     chars = [s["name"] for s in report.get("speakers") or [] if s.get("type", "character") == "character" and s.get("name")]
     for row in out:
         if row["character"] and row["character"] not in chars:
             chars.append(row["character"])
+    used = {row["character"] for row in out if row["character"]}
+    chars = [c for c in chars if c in used] + [c for c in chars if c not in used]
     return {"job": j.id, "dubbed": bool(report), "evaluated": bool(metrics), "series": review.series(j),
-            "characters": chars, "lines": out}
+            "characters": chars, "speakers": speakers_info(job, out), "voices": voices_info(report, out), "lines": out}
+
+
+def speakers_info(job: dict, rows: list[dict]) -> dict:
+    """Where the speaker names come from and a warning when they could not be identified (docs/API.md)."""
+    sp = job.get("speakers")
+    if not sp:  # prepared before speaker checks existed: judge from the lines themselves
+        from .. import characters  # noqa: PLC0415
+
+        sp = characters.check([{"character": r["character"], "skip": r["skip"]} for r in rows],
+                              "" if job.get("character_trust", True) else "failed")
+    return {"source": sp.get("source"), "model": sp.get("model"), "unknown": sp.get("unknown", 0),
+            "from_subtitles": sp.get("from_subtitles", 0), "warning": sp.get("warning")}
+
+
+def voices_info(report: dict, rows: list[dict]) -> list[dict]:
+    """Each character's voice reference from the GPU run: the lines it was made of, or why there is none."""
+    used = {r["character"] for r in rows if r["character"] and not r["skip"]}
+    out = []
+    for s in report.get("speakers") or []:
+        if s.get("type", "character") != "character" or s.get("name") not in used:
+            continue
+        b = s.get("bank")
+        out.append({"character": s["name"], "lines": len(s.get("lines") or []),
+                    "reference": {"lines": b.get("lines") or [], "seconds": b.get("seconds"), "snr_db": b.get("snr_db")}
+                    if b else None,
+                    "warning": None if b else (s.get("warning") or s.get("note")
+                                               or "no good voice reference; its lines keep their own clip as the voice")})
+    return out
 
 
 def _fields(rule: dict) -> dict:

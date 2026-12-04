@@ -168,7 +168,7 @@ def resolve(lines: list[dict], prev: dict, cdir: Path, cache_dir: Path, series: 
         ln = by_id.get(d.get("line"))
         old = store.get(str(d.get("line")))
         weak = old and old.get("judge_model") and characters.is_weak(old["judge_model"])
-        if ln is None or ln.get("skip") or (old and old["sub_text"] == ln["sub_text"] and not (redo_weak and weak)):
+        if ln is None or ln.get("skip") or ln.get("character_confidence") == "subtitles" or (old and old["sub_text"] == ln["sub_text"] and not (redo_weak and weak)):
             continue
         if any(x["line"] == d["line"] for x in new):
             continue
@@ -180,7 +180,7 @@ def resolve(lines: list[dict], prev: dict, cdir: Path, cache_dir: Path, series: 
     # "continues the previous speaker" must see who that speaker now is)
     labels = {int(k): v["final"] for k, v in store.items() if by_id.get(int(k), {}).get("sub_text") == v["sub_text"]}
     labels |= {d["line"]: d["sounds_like"] for d in new if d["rule"] == "audio"}
-    labels |= {l["id"]: l["character"] for l in lines if l.get("character_confidence") == "manual"}
+    labels |= {l["id"]: l["character"] for l in lines if l.get("character_confidence") in ("manual", "subtitles")}
     verdicts = judge([d for d in new if d["rule"] == "judge"], lines, series, cast, cache_dir, labels, redo_weak) if any(
         d["rule"] == "judge" for d in new) else {}
     for d in new:
@@ -212,6 +212,8 @@ def resolve(lines: list[dict], prev: dict, cdir: Path, cache_dir: Path, series: 
         entry = dict(s)
         if ln.get("character_confidence") == "manual":
             entry.update(applied=ln["character"], note="manual override wins")
+        elif ln.get("character_confidence") == "subtitles":
+            entry.update(applied=ln["character"], note="the subtitle file names the speaker")
         else:
             ln["character"] = s["final"]
             if s["final"] != s["gemini"]:

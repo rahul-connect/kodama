@@ -616,6 +616,7 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                 if old["lines"] != c["bank_lines"]:
                     log("spk", f"{c['name']}: keeping the previous voice reference (lines {old['lines']})")
                 c["bank_lines"], c["bank_shouted"] = old["lines"], old.get("shouted", c.get("bank_shouted"))
+                c["bank_warning"] = None
         for k, c in enumerate(chars):
             ms = [by_all[i] for i in c["lines"]]
             bank = None
@@ -626,7 +627,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                 bank = {"file": f"voices/{f.name}", "seconds": round(dur_of(f), 2), "lines": c["bank_lines"],
                         "shouted": c["bank_shouted"],
                         "snr_db": round(float(np.mean([feats[i]["snr_db"] for i in c["bank_lines"]])), 1),
-                        "source": [f"#{i} {by_all[i]['sub_text']}" for i in c["bank_lines"]]}
+                        "source": [f"#{i} {by_all[i]['sub_text']}" for i in c["bank_lines"]],
+                        "excluded_noisy": c.get("excluded_noisy", []), "excluded_other_voice": c.get("excluded_other_voice", [])}
                 h = file_hash(f)
             for ln in ms:
                 ln["speaker"] = c["name"]
@@ -635,7 +637,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
             named.append({"speaker": c["name"], "name": c["name"], "type": "character", "lines": c["lines"],
                           "line_count": len(ms), "seconds": c["seconds"], "bank": bank, "merged": [], "characters": [c["name"]],
                           "jp_consistency": c["jp_consistency"], "consistency": None,
-                          "note": None if bank else "too little clean speech: lines keep their own clip as voice",
+                          "note": None if bank else (c.get("bank_warning") or "too little clean speech: lines keep their own clip as voice"),
+                          "warning": None if bank else (c.get("bank_warning") or "no good voice reference; its lines keep their own clip as the voice"),
                           "flagged": [x["line"] for x in flags if x["character"] == c["name"]],
                           "samples": [f"#{l['id']} {l['sub_text']}" for l in sorted(
                               sorted(ms, key=lambda l: -l["target_w"])[:3], key=lambda l: l["place"])]})

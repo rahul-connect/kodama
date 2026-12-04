@@ -247,7 +247,7 @@ class _Lane extends StatefulWidget {
 }
 
 class _LaneState extends State<_Lane> {
-  double? _from, _to;
+  double? _from, _to, _down;
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +263,12 @@ class _LaneState extends State<_Lane> {
             key: const Key('lane'),
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => widget.onSelect(at(d.localPosition.dx), at(d.localPosition.dx)),
-            onHorizontalDragStart: (d) => setState(() => _from = _to = at(d.localPosition.dx)),
+            // where the press began, not where the drag was recognised (after a few pixels of movement)
+            onHorizontalDragDown: (d) => _down = at(d.localPosition.dx),
+            onHorizontalDragStart: (d) => setState(() {
+              _from = _down ?? at(d.localPosition.dx);
+              _to = at(d.localPosition.dx);
+            }),
             onHorizontalDragUpdate: (d) => setState(() => _to = at(d.localPosition.dx)),
             onHorizontalDragEnd: (_) {
               final (a, b) = (_from, _to);

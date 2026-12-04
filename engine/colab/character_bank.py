@@ -1,6 +1,8 @@
-"""One voice per character: lines are grouped by Gemini's character name, and each character
-gets a single 6-10 s reference made of their cleanest, calmest, longest lines of the whole
-episode. The voice embeddings only raise flags; they never move a line.
+"""One voice per character: lines are grouped by character name (subtitle file or Gemini), and each
+character gets a single 6-10 s reference made of their cleanest, calmest, longest lines of the whole
+episode. Only clean lines (little music/noise left in the voice after separation) whose audio sounds like the
+character and not like another one are used; with less than 3 s of those the character gets a
+warning and its lines keep their own clip. The voice embeddings only raise flags; they never move a line.
 
 Numpy only (the worker and tests share it)."""
 
@@ -12,7 +14,12 @@ import numpy as np
 
 VERSION = 1
 MIN_S, MAX_S, GAP_S = 6.0, 10.0, 0.2
-MIN_BANK_S = 2.0  # with less clean speech than this, lines keep their own clip
+MIN_BANK_S = 3.0  # with less clean, confirmed speech than this, lines keep their own clip (and a warning)
+# Clean = little music/noise LEFT IN THE SEPARATED VOICE: the quiet instants between syllables stay quiet (floor).
+# A loud arena or music behind the voice is fine as long as separation removed it; only a voice buried far
+# under the background (separation then leaves artefacts) is never a reference either.
+CLEAN_FLOOR_DB, MIN_SNR_DB = 15.0, -3.0
+OTHER_MARGIN = 0.05  # a reference line must sound more like its character than like any other one
 MIN_LINE_S = 0.7
 # a line is flagged when it is far from its own character AND clearly nearer to another one
 FLAG_OWN, FLAG_OTHER, FLAG_MARGIN, FLAG_MIN_S = 0.25, 0.40, 0.25, 1.0
@@ -70,16 +77,26 @@ def build(lines: list[dict], feats: dict[int, dict], embs: dict[int, np.ndarray 
         ids = [l["id"] for l in typical] or [l["id"] for l in ms if l["id"] in unit]
         if ids:
             cents[name] = centroid(np.array([unit[i] for i in ids]), np.array([min(4.0, feats[i]["dur"]) for i in ids]))
+    solid = {n: c for n, c in cents.items() if sum(l["id"] in unit for l in groups[n]) >= 3}
+    for name, ms in groups.items():
+        ids = [l["id"] for l in ms if l["id"] in unit]
         lv = float(np.median([feats[l["id"]]["level_db"] for l in ms]))
         tl = float(np.median([feats[l["id"]]["tilt_db"] for l in ms]))
-        cand = []
+        cand, noisy, other = [], [], []
         for l in ms:
             i, f = l["id"], feats[l["id"]]
             if i not in unit or f["dur"] < MIN_LINE_S:
                 continue
+            if f["floor_db"] < CLEAN_FLOOR_DB or f["snr_db"] < MIN_SNR_DB:
+                noisy.append(i)  # music or noise under the voice: it would end up in every line's timbre
+                continue
+            sim = float(unit[i] @ cents[name])
+            near = max((float(unit[i] @ c) for n, c in solid.items() if n != name), default=-1.0)
+            if near > sim - OTHER_MARGIN:
+                other.append(i)  # the audio does not confirm it is this character
+                continue
             text = l.get("sub_text", "")
             shout = f["level_db"] > lv + 4 or f["tilt_db"] > tl + 6 or "!" in text
-            sim = float(unit[i] @ cents[name])
             score = (2.5 * sim + 0.5 * min(f["dur"], 4.0) + float(np.clip(f["snr_db"], 0, 25)) / 12
                      + float(np.clip(f["floor_db"], 0, 40)) / 16 - 0.12 * max(0.0, f["level_db"] - lv)
                      - 0.08 * max(0.0, f["tilt_db"] - tl) - (2.0 if shout else 0) - (2.0 if f["snr_db"] < 6 else 0)
@@ -94,7 +111,7 @@ def build(lines: list[dict], feats: dict[int, dict], embs: dict[int, np.ndarray 
         # lowered only while there is too little speech, and a short pure reference beats a
         # longer mixed one.
         chosen, total = [], 0.0
-        for bar, enough in ((0.6, MIN_S), (0.5, 4.0), (0.4, MIN_BANK_S)):
+        for bar, enough in ((0.6, MIN_S), (0.5, 4.0), (0.45, MIN_BANK_S)):
             for sc, sim, i, shout in cand:
                 if total >= MIN_S or (bar < 0.6 and total >= enough):
                     break
@@ -102,15 +119,29 @@ def build(lines: list[dict], feats: dict[int, dict], embs: dict[int, np.ndarray 
                     continue
                 chosen.append(i)
                 total += min(feats[i]["dur"], MAX_S) + GAP_S
+        clean_s = sum(feats[i]["dur"] for i in chosen)
+        warning = None
+        if clean_s < MIN_BANK_S:
+            spoken = sum(feats[l["id"]]["dur"] for l in ms)
+            short = sum(feats[l["id"]]["dur"] < MIN_LINE_S for l in ms)
+            why = [f"{len(noisy)} with music or noise left in the voice" if noisy else "",
+                   f"{len(other)} that sound like someone else" if other else "",
+                   f"{short} too short to use" if short else ""]
+            why = [w for w in why if w]
+            warning = (f"no good voice reference: only {spoken:.1f} s of speech" if spoken < MIN_BANK_S + 0.5 else
+                       f"no good voice reference: only {clean_s:.1f} s of clean speech that sounds like the character"
+                       + (f" (of {len(ms)} lines: {', '.join(why)})" if why else ""))
+            warning += "; its lines keep their own clip as the voice"
         info.append({"name": name, "lines": [l["id"] for l in ms], "seconds": round(sum(feats[l["id"]]["dur"] for l in ms), 2),
-                     "bank_lines": sorted(chosen) if sum(feats[i]["dur"] for i in chosen) >= MIN_BANK_S else [],
+                     "bank_lines": sorted(chosen) if clean_s >= MIN_BANK_S else [], "bank_warning": warning,
+                     "excluded_noisy": noisy, "excluded_other_voice": other,
                      "bank_shouted": [i for _, _, i, sh in cand if sh and i in chosen],
                      "voice_match": {l["id"]: round(float(unit[l["id"]] @ cents[name]), 3) for l in ms
                                      if l["id"] in unit and name in cents}})
         vm = list(info[-1]["voice_match"].values())
         info[-1]["jp_consistency"] = round(float(np.median(vm)), 3) if len(vm) > 1 else None
     flags = []
-    solid = {n: c for n, c in cents.items() if sum(i in unit for i in (l["id"] for l in groups[n])) >= 4}
+    solid = {n: c for n, c in cents.items() if sum(i in unit for i in (l["id"] for l in groups[n])) >= 4}  # flags: stricter
     for name, ms in groups.items():
         for l in ms:
             i = l["id"]

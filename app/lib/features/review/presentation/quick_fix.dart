@@ -21,11 +21,14 @@ class LaneSelection {
 
 /// The small menu under the timeline: "Lines 3–5 · Wrong voice · Wrong words · … · ✕".
 class QuickMenu extends StatelessWidget {
-  const QuickMenu({super.key, required this.selection, required this.onPick, required this.onClose});
+  const QuickMenu({super.key, required this.selection, required this.onPick, required this.onClose, this.onDescribe});
 
   final LaneSelection selection;
   final ValueChanged<String> onPick;
   final VoidCallback onClose;
+
+  /// "Describe the problem…" for the picked stretch (also where no line is dubbed).
+  final VoidCallback? onDescribe;
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +60,14 @@ class QuickMenu extends StatelessWidget {
                   onPressed: () => onPick(k),
                   child: Text(fixKindText(k)),
                 ),
+            if (onDescribe != null)
+              PushButton(
+                key: const Key('quick-describe'),
+                controlSize: ControlSize.small,
+                secondary: true,
+                onPressed: onDescribe,
+                child: const Text('Describe the problem…'),
+              ),
           ]),
         ),
         MacosIconButton(
@@ -323,10 +334,14 @@ String _short(String s) => s.length <= 32 ? s : '${s.substring(0, 31)}…';
 
 /// "Describe the problem": the LLM turns the user's words into proposed fixes, shown for confirmation.
 class DescribeBox extends ConsumerStatefulWidget {
-  const DescribeBox({super.key, required this.jobId, required this.state, required this.atS, required this.onClose});
+  const DescribeBox({super.key, required this.jobId, required this.state, required this.atS, required this.onClose,
+      this.initial = ''});
 
   final String jobId;
   final ReviewState state;
+
+  /// What the box starts with, e.g. "From 0:13 to 0:16 (lines 3–5): ".
+  final String initial;
 
   /// The player position (video seconds), sent along so "here" and "now" make sense.
   final double? Function() atS;
@@ -337,7 +352,8 @@ class DescribeBox extends ConsumerStatefulWidget {
 }
 
 class _DescribeBoxState extends ConsumerState<DescribeBox> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.initial)
+    ..selection = TextSelection.collapsed(offset: widget.initial.length);
   bool _busy = false;
   Described? _got;
   String? _error;

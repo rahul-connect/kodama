@@ -126,6 +126,34 @@ def split_speakers(raw: str) -> list[str]:
     return [text]
 
 
+# ASS "Name" (actor) values that say who speaks; abbreviations fansubbers use for roles
+ROLE_NAMES = {"ann": "Announcer", "announcer": "Announcer", "comm": "Commentator", "commentator": "Commentator",
+              "ref": "Referee", "referee": "Referee", "narr": "Narrator", "narrator": "Narrator"}
+NOT_A_SPEAKER = re.compile(r"(?i)^(sign|signs|text|title|note|notes|tl ?note|song|op|ed|lyrics?|karaoke|default|main|"
+                           r"italics?|top|flashback|thoughts?|\?|unknown|n/?a|-+)$")
+
+
+def speaker_name(raw: str) -> str | None:
+    """'Takamura' -> 'Takamura', 'ANN' -> 'Announcer', 'KIMURA' -> 'Kimura'; style-like or empty -> None."""
+    n = re.sub(r"\s+", " ", (raw or "").strip())
+    if not n or len(n) > 40 or NOT_A_SPEAKER.match(n) or not re.search(r"[A-Za-z]", n):
+        return None
+    if n.lower() in ROLE_NAMES:
+        return ROLE_NAMES[n.lower()]
+    if n.isupper() and len(n) > 3:
+        n = " ".join(w.capitalize() for w in n.split())
+    return n
+
+
+def speaker_names(raw: str, count: int) -> list[str]:
+    """The speaker of each of `count` dub lines from one event's Name field ('Aoki/Kimura' for two)."""
+    if count == 1:
+        n = speaker_name(raw)
+        return [n] if n and not re.search(r"[/&+]", n) else []
+    parts = [speaker_name(p) for p in re.split(r"\s*[/&+,;]\s*", raw or "")]
+    return parts if len(parts) == count and all(parts) else []
+
+
 def _proportional_split(start: float, end: float, texts: list[str]) -> list[tuple[float, float]]:
     weights = [max(1, sum(c.isalnum() for c in t)) for t in texts]
     total, dur, out, t = sum(weights), end - start, [], start
@@ -178,16 +206,17 @@ def load_clean_lines(sub_path: Path, start_s: float, duration_s: float) -> tuple
         s_sec, e_sec = round(s / 1000, 3), round(e / 1000, 3)
         display.append({"start": s_sec, "end": e_sec, "sub_text": text})
         speakers = split_speakers(raw)
+        who = speaker_names(ev.name, len(speakers)) if sub_path.suffix.lower() in (".ass", ".ssa") else []
         if len(speakers) == 1:
-            lines.append({"start": s_sec, "end": e_sec, "sub_text": speakers[0]})
+            lines.append({"start": s_sec, "end": e_sec, "sub_text": speakers[0], **({"sub_speaker": who[0]} if who else {})})
             continue
         g = len(display)
         for k, ((a, b), spk) in enumerate(zip(_proportional_split(s_sec, e_sec, speakers), speakers)):
-            lines.append({"start": a, "end": b, "sub_text": spk,
+            lines.append({"start": a, "end": b, "sub_text": spk, **({"sub_speaker": who[k]} if who else {}),
                           "group": {"id": g, "index": k, "count": len(speakers), "start": s_sec, "end": e_sec}})
         print(f"Split dual-speaker subtitle into {len(speakers)} lines: {text}")
 
-    keys = ("id", "start", "end", "duration", "sub_text", "group")
+    keys = ("id", "start", "end", "duration", "sub_text", "sub_speaker", "group")
     for i, ln in enumerate(lines, 1):
         ln["id"] = i
         ln["duration"] = round(ln["end"] - ln["start"], 3)

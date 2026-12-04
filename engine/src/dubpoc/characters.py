@@ -51,9 +51,12 @@ def _render(part: list[dict], lines: list[dict], context: tuple[list[str], list[
         before, after = texts[max(0, a - 8) : a], texts[b + 1 : b + 5]
     payload = {"before": before, "after": after,
                "lines": [{"id": l["id"], "start": round(l["start"], 1), "end": round(l["end"], 1),
-                          "text": l["sub_text"]} for l in part]}
+                          "text": l["sub_text"], **({"speaker": l["sub_speaker"]} if l.get("sub_speaker") else {})}
+                         for l in part]}
     return PROMPT.format(series=series, names=", ".join(people(names)), places=", ".join(places(names)) or "-",
-                         aliases="; ".join(f"{a} = {b}" for a, b in aliases(lines, names).items()) or "-") + json.dumps(payload, ensure_ascii=False, indent=1)
+                         aliases="; ".join(f"{a} = {b}" for a, b in aliases(lines, names).items()) or "-") + (
+        "- A line with \"speaker\" is labelled by the subtitle file itself: that is who says it. Use those names.\n"
+        if any(l.get("sub_speaker") for l in part) else "") + json.dumps(payload, ensure_ascii=False, indent=1)
 
 
 def _prompt(lines: list[dict], context: tuple[list[str], list[str]], series: str, names: dict,
@@ -86,21 +89,37 @@ def is_weak(model: str) -> bool:
     return "lite" in model or model.startswith("failed")
 
 
+def from_subtitles(lines: list[dict]) -> int:
+    """Lines whose speaker the subtitle file names (ASS "Name" field)."""
+    return sum(bool(l.get("sub_speaker")) for l in lines)
+
+
+def all_named(lines: list[dict]) -> bool:
+    return bool(lines) and from_subtitles(lines) == len(lines)
+
+
 def pending(lines: list[dict], context, series: str, names: dict, cache_dir: Path, redo: bool = False) -> int:
     """Requests attribute() will make (the whole episode goes in one, for consistent names)."""
+    if all_named(lines):
+        return 0
     c = _prompt(lines, context, series, names, cache_dir)[1]
     return int(not c.exists() or (redo and is_weak(json.loads(c.read_text())["model"])))
 
 
 def attribute(lines: list[dict], context: tuple[list[str], list[str]], series: str, names: dict,
               cache_dir: Path, redo: bool = False) -> str:
-    """Sets character / character_confidence on every line. Returns the model used."""
-    prompt, cache = _prompt(lines, context, series, names, cache_dir)
-    data = json.loads(cache.read_text()) if cache.exists() else None
-    old = data
-    if data and redo and is_weak(data["model"]):
-        data = None
-    if not data:
+    """Sets character / character_confidence on every line. Returns the model used ("subtitles" when the
+    subtitle file names every speaker; "failed: ..." when nothing answered)."""
+    if all_named(lines):
+        data = old = None
+        cache = None
+    else:
+        prompt, cache = _prompt(lines, context, series, names, cache_dir)
+        data = json.loads(cache.read_text()) if cache.exists() else None
+        old = data
+        if data and redo and is_weak(data["model"]):
+            data = None
+    if not data and cache is not None:
         from . import llm  # noqa: PLC0415
 
         try:
@@ -125,4 +144,38 @@ def attribute(lines: list[dict], context: tuple[list[str], list[str]], series: s
         if l["character"].lower() in not_people:
             l["character"] = "unknown"
         l["character_confidence"] = g.get("confidence", "low")
+        if l.get("sub_speaker"):  # the subtitle file says who speaks: that beats any guess
+            l["character"], l["character_confidence"] = l["sub_speaker"], "subtitles"
+    if all_named(lines):
+        return "subtitles"
     return (data or {}).get("model", "failed: grouping by voice only")
+
+
+def check(lines: list[dict], model: str) -> dict:
+    """Where the speaker names came from and whether they can be trusted. A "warning" (message + action, the
+    API's error shape) is set whenever speakers could not really be identified, so it never fails silently."""
+    dubbed = [l for l in lines if not l.get("skip")] or lines
+    n = len(dubbed)
+    unknown = sum((l.get("character") or "unknown") == "unknown" for l in dubbed)
+    named = from_subtitles(dubbed)
+    counts: dict[str, int] = {}
+    for l in dubbed:
+        counts[l.get("character") or "unknown"] = counts.get(l.get("character") or "unknown", 0) + 1
+    top, top_n = max(counts.items(), key=lambda kv: kv[1]) if counts else ("", 0)
+    source = ("subtitles" if named == n else "subtitles + language model" if named else
+              "none" if model.startswith("failed") else "language model")
+    out = {"source": source, "model": None if source == "subtitles" else model, "lines": n, "unknown": unknown,
+           "from_subtitles": named, "warning": None}
+    by = f" (guessed by {model})" if model and not model.startswith("failed") else ""
+    fix = ("Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its quota "
+           "and prepare the clip again.")
+    if n and source == "none":
+        out["warning"] = {"message": "Speakers could not be identified: no language model answered, so every line "
+                                     "is grouped by voice only.", "action": fix}
+    elif n and unknown / n >= 0.25:
+        out["warning"] = {"message": f"Speakers could not be identified for {unknown} of {n} lines{by}.",
+                       "action": fix}
+    elif n >= 12 and named < n and top != "unknown" and top_n / n >= 0.6 and len(counts) <= 3:
+        out["warning"] = {"message": f"{top_n} of {n} lines were given to one speaker ({top}); the speakers may not "
+                                     f"have been identified{by}.", "action": fix}
+    return out

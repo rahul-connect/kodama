@@ -9,7 +9,8 @@ import '../application/review_controller.dart';
 import 'quick_fix.dart';
 
 /// Every line with time, character, original subtitle, dub text and flags. Click a line to jump there;
-/// play its original or its dub alone; "Fix…" opens the editor (text, character, keep original, names).
+/// play its original or its dub alone; "Fix…" opens a menu (the quick fixes, the editor for text, character, keep
+/// original and names, and "Describe the problem"). A flag is a small warning: clicking it opens the matching fix.
 class ReviewPanel extends ConsumerStatefulWidget {
   const ReviewPanel({
     super.key,
@@ -21,7 +22,19 @@ class ReviewPanel extends ConsumerStatefulWidget {
     required this.busy,
     this.quickForm,
     this.atS,
+    this.describe,
+    this.onDescribe,
+    this.onDescribeClose,
+    this.onQuick,
   });
+
+  /// "Describe the problem" is open with this text to start from (null: closed).
+  final String? describe;
+  final ValueChanged<String>? onDescribe;
+  final VoidCallback? onDescribeClose;
+
+  /// A quick fix picked for one line (from its Fix… menu or one of its flags).
+  final void Function(ReviewLine line, String kind)? onQuick;
 
   /// The details of a timeline quick fix, shown above the lines while open.
   final Widget? quickForm;
@@ -46,7 +59,8 @@ class ReviewPanel extends ConsumerStatefulWidget {
 
 class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   int? _editing;
-  bool _describe = false;
+  int? _fixMenu;
+  String? _preselect;
   final Set<int> _versions = {};
   final _scroll = ScrollController();
 
@@ -56,12 +70,53 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     super.dispose();
   }
 
+  /// A choice in a line's Fix… menu: a quick fix, 'edit' (the editor) or 'describe'.
+  void _choose(ReviewLine l, String choice) {
+    setState(() {
+      _fixMenu = null;
+      _preselect = null;
+      _editing = choice == 'edit' ? l.id : null;
+    });
+    if (choice == 'describe') {
+      final off = widget.state.media?.lineOffsetS ?? 0;
+      widget.onDescribe?.call(describePrefill(l.start + off, l.end + off, [l.id]));
+    } else if (choice != 'edit') {
+      widget.onQuick?.call(l, choice);
+    }
+  }
+
+  /// A flag was clicked: its fix opens at once when it asks something; otherwise the Fix… menu opens with it chosen.
+  void _flag(ReviewLine l, String flag) {
+    final kind = fixForFlag(flag);
+    if (kind != null && kind != 'cut_off' && kind != 'keep_original') {
+      setState(() {
+        _fixMenu = null;
+        _editing = null;
+      });
+      widget.onQuick?.call(l, kind);
+      return;
+    }
+    setState(() {
+      _fixMenu = l.id;
+      _preselect = kind;
+      _editing = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
     final s = widget.state;
     final c = ref.read(reviewProvider(widget.jobId).notifier);
     final shown = s.shown;
+    // the warning and an open form never take the whole panel: each scrolls inside its share, the lines stay visible
+    return LayoutBuilder(builder: (context, box) {
+      final h = box.maxHeight.isFinite ? box.maxHeight : MediaQuery.sizeOf(context).height;
+      return _build(context, t, s, c, shown, h);
+    });
+  }
+
+  Widget _build(BuildContext context, MacosTypography t, ReviewState s, Review c, List<ReviewLine> shown, double h) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text('${s.lines.lines.length} lines', style: t.headline),
@@ -80,31 +135,36 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           ),
         if (!s.lines.evaluated)
           Text('Not checked yet: flags come from the check after dubbing.', style: t.caption1),
-        if (s.lines.dubbed && !_describe)
+        if (s.lines.dubbed && widget.describe == null)
           PushButton(
             key: const Key('describe-open'),
             controlSize: ControlSize.small,
             secondary: true,
-            onPressed: () => setState(() => _describe = true),
+            onPressed: () => widget.onDescribe?.call(''),
             child: const Text('Describe a problem…'),
           ),
       ]),
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: (h * 0.18).clamp(44.0, 140.0)),
+        child: SingleChildScrollView(child: SpeakerNotice(info: s.lines)),
+      ),
       const SizedBox(height: 8),
-      if (widget.quickForm != null || _describe)
-        LayoutBuilder(builder: (context, c) {
-          // never more than about half of the panel: the lines stay visible
-          final max = (MediaQuery.sizeOf(context).height * 0.4).clamp(160.0, 420.0);
+      if (widget.quickForm != null || widget.describe != null)
+        Builder(builder: (context) {
+          final max = (h * 0.42).clamp(90.0, 420.0);
           return ConstrainedBox(
             constraints: BoxConstraints(maxHeight: max),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 ?widget.quickForm,
-                if (_describe)
+                if (widget.describe != null)
                   DescribeBox(
+                    key: ValueKey('describe-${widget.describe}'),
                     jobId: widget.jobId,
                     state: s,
+                    initial: widget.describe!,
                     atS: widget.atS ?? () => null,
-                    onClose: () => setState(() => _describe = false),
+                    onClose: widget.onDescribeClose ?? () {},
                   ),
               ]),
             ),
@@ -131,8 +191,16 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                         l.start + s.media!.lineOffsetS >= s.media!.dubEndS!,
                     onTap: () => widget.onJump(l),
                     onPlay: (original) => widget.onPlayLine(l, original: original),
-                    onEdit: () => setState(() => _editing = _editing == l.id ? null : l.id),
+                    onEdit: () => setState(() {
+                      _fixMenu = _fixMenu == l.id || _editing == l.id ? null : l.id;
+                      _editing = null;
+                      _preselect = null;
+                    }),
                     onDone: () => setState(() => _editing = null),
+                    fixMenu: _fixMenu == l.id,
+                    preselect: _fixMenu == l.id ? _preselect : null,
+                    onFixMenu: (choice) => _choose(l, choice),
+                    onFlag: (f) => _flag(l, f),
                     controller: c,
                     versionsOpen: _versions.contains(l.id),
                     onVersions: () => setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
@@ -163,8 +231,15 @@ class _LineTile extends StatelessWidget {
     required this.versionsOpen,
     required this.onVersions,
     required this.jobId,
+    required this.fixMenu,
+    required this.preselect,
+    required this.onFixMenu,
+    required this.onFlag,
   });
 
+  final bool fixMenu;
+  final String? preselect;
+  final ValueChanged<String> onFixMenu, onFlag;
   final ReviewLine line, original;
   final ReviewState state;
   final bool current, editing, afterDubEnd, versionsOpen;
@@ -204,12 +279,12 @@ class _LineTile extends StatelessWidget {
                   if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
                   if (l.pending) Badge('Fix waiting', CupertinoColors.activeBlue, key: Key('pending-${l.id}')),
                   if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
-                  for (final f in _distinct(l.flags))
-                    Badge(flagText(f), CupertinoColors.systemOrange, key: Key('flag-${l.id}-$f')),
-                  if (state.showHints)
-                    for (final f in _distinct(l.hints, skip: l.flags))
-                      Badge(flagText(f), CupertinoColors.systemGrey, key: Key('hint-${l.id}-$f')),
                 ]),
+                for (final f in _distinct(l.flags))
+                  FlagNote(flag: f, key: Key('flag-${l.id}-$f'), onTap: () => onFlag(f)),
+                if (state.showHints)
+                  for (final f in _distinct(l.hints, skip: l.flags))
+                    FlagNote(flag: f, minor: true, key: Key('hint-${l.id}-$f'), onTap: () => onFlag(f)),
                 const SizedBox(height: 4),
                 Text(l.subText, style: t.caption1.copyWith(color: dim)),
                 const SizedBox(height: 2),
@@ -240,11 +315,12 @@ class _LineTile extends StatelessWidget {
           child: Wrap(spacing: 4, runSpacing: 4, children: [
             _small('▶ Original', () => onPlay(true), Key('play-orig-${l.id}')),
             if (!original.skip) _small('▶ Dub', () => onPlay(false), Key('play-dub-${l.id}')),
-            _small(editing ? 'Close' : 'Fix…', onEdit, Key('fix-${l.id}')),
+            _small(editing || fixMenu ? 'Close' : 'Fix…', onEdit, Key('fix-${l.id}')),
             if (l.versions > 0)
               _small(versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})', onVersions, Key('versions-${l.id}')),
           ]),
         ),
+        if (fixMenu) _FixMenu(line: l, original: original, preselect: preselect, onPick: onFixMenu),
         if (versionsOpen) LineVersions(jobId: jobId, line: l),
         if (editing) _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
       ]),
@@ -264,6 +340,114 @@ class _LineTile extends StatelessWidget {
         onPressed: onPressed,
         child: Text(label),
       );
+}
+
+/// "Fix…" of one line: the quick fixes, the editor, "Describe the problem…".
+class _FixMenu extends StatelessWidget {
+  const _FixMenu({required this.line, required this.original, required this.preselect, required this.onPick});
+
+  final ReviewLine line, original;
+  final String? preselect;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    Widget b(String key, String label) => PushButton(
+          key: Key('fixmenu-${line.id}-$key'),
+          controlSize: ControlSize.small,
+          secondary: preselect != key,
+          onPressed: () => onPick(key),
+          child: Text(label),
+        );
+    return Padding(
+      key: Key('fixmenu-${line.id}'),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text("What's wrong?", style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 4, runSpacing: 4, children: [
+          for (final k in quickKinds)
+            if (k != 'keep_original' || !original.skip) b(k, fixKindText(k)),
+          b('edit', 'Edit text, voice or names…'),
+          b('describe', 'Describe the problem…'),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// A flag on a line: a small warning, not a button. Clicking it opens the matching fix.
+class FlagNote extends StatelessWidget {
+  const FlagNote({super.key, required this.flag, required this.onTap, this.minor = false});
+
+  final String flag;
+  final bool minor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final what = flagText(flag);
+    final text = '${what[0].toLowerCase()}${what.substring(1)}';
+    final color = minor ? CupertinoColors.systemGrey : const Color(0xFFC77700);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text(minor ? 'Minor: $text' : '⚠ Possible problem: $text', style: t.caption1.copyWith(color: color)),
+        ),
+      ),
+    );
+  }
+}
+
+/// A warning above the lines when the speakers could not be identified, or a character has no good voice reference.
+class SpeakerNotice extends StatelessWidget {
+  const SpeakerNotice({super.key, required this.info});
+
+  final LinesInfo info;
+
+  static const maxVoices = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final sp = info.speakers;
+    final voices = [for (final v in info.voices) if (v.warning != null) v];
+    if ((sp == null || !sp.hasWarning) && voices.isEmpty) return const SizedBox.shrink();
+    const color = Color(0xFFC77700);
+    return Container(
+      key: const Key('speaker-notice'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: CupertinoColors.systemOrange.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: CupertinoColors.systemOrange.withValues(alpha: 0.4)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (sp != null && sp.hasWarning) ...[
+          Text('⚠ ${sp.warningMessage}', key: const Key('speaker-warning'), style: t.caption1.copyWith(color: color)),
+          if (sp.warningAction != null) Text('What to do: ${sp.warningAction}', style: t.caption1),
+        ],
+        for (final v in voices.take(maxVoices))
+          Text('⚠ ${v.character}: ${v.warning}', key: Key('voice-warning-${v.character}'),
+              style: t.caption1.copyWith(color: color)),
+        if (voices.length > maxVoices)
+          Text('and ${voices.length - maxVoices} more character(s) without a good voice reference', style: t.caption1),
+      ]),
+    );
+  }
+}
+
+/// "From 0:13 to 0:16 (lines 3–5): " — what "Describe the problem" starts with for a picked stretch (video times).
+String describePrefill(double from, double to, List<int> ids) {
+  final what = ids.isEmpty ? '' : ids.length == 1 ? ' (line ${ids.first})' : ' (lines ${ids.first}–${ids.last})';
+  return (to - from).abs() < 0.05 ? 'At ${clock(from)}$what: ' : 'From ${clock(from)} to ${clock(to)}$what: ';
 }
 
 /// Text, character, keep original, how to say the names in this line.

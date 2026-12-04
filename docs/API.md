@@ -214,10 +214,25 @@ Each problem has a severity: `flags` holds only the **strong** ones (show them b
 `loudness`) is a hint. A code is in at most one of the two lists. `warnings` are the worker's
 own words; `heard` is what speech recognition heard in the dub (`null` without an evaluation).
 `characters` are the job's characters (for "change character"); `series` the series the job belongs to.
+`speakers` says where the speaker names come from: `source` is `subtitles` (the subtitle file names each line's
+speaker, e.g. the ASS "Name" field), `subtitles + language model`, `language model` (guessed from the dialogue;
+`model` names it) or `none` (nothing answered). `warning` (`{"message", "action"}`, like an error) is set whenever
+the speakers could not really be identified (a quarter or more of the lines without a speaker, nothing answered, or
+one speaker given most lines of a scene by a guess); the app shows it, never hides it.
+`voices` lists each character's voice reference from the GPU run: `reference` = the original lines it was cut from
+(clean lines only: little music/noise left after separation, at least 3 s, each line's audio confirmed as that
+character and not another one), or `null` with a `warning` (its lines then use their own clip as the voice).
+`[]` before the first GPU run.
 ```json
 {"job": "j_6ada80", "dubbed": true, "evaluated": true,
  "series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
  "characters": ["Kamogawa", "Ippo", "Yagi"],
+ "speakers": {"source": "language model", "model": "gemini-2.5-flash", "unknown": 0, "from_subtitles": 0,
+              "warning": null},
+ "voices": [{"character": "Kamogawa", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2},
+             "warning": null},
+            {"character": "Yagi", "lines": 2, "reference": null,
+             "warning": "no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice"}],
  "lines": [
   {"id": 22, "start": 74.654, "end": 75.759, "sub_text": "Ryuhei Sawamura?", "dub_text": "Sawamura…?",
    "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long"], "hints": ["weak_voice_match"],
@@ -234,7 +249,8 @@ own words; `heard` is what speech recognition heard in the dub (`null` without a
   Only lines with a take fix get a new cache key on the GPU; every other line stays cached.
 - Each line has `versions` (how many earlier versions are kept, see below).
 - The response is the lines as they are now. Changed lines carry `"pending": true` until the next re-dub
-  (also lines whose name pronunciation changed, see `/names`).
+  (also lines whose name pronunciation changed, see `/names`, and lines whose speaker changed because the clip
+  was prepared again after the GPU run, e.g. speakers identified anew: `character` is then the new one).
 - Fixes are saved in the clip's `work/clips/<clip>/overrides.json` (rules with `"by": "app"`; they win
   over hand-written rules), so the CLI and the app share them.
 

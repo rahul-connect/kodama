@@ -197,11 +197,17 @@ class FakeEngineApi implements EngineApi {
     return MediaInfo.fromJson({...m, 'partial': partial, 'dub_end_s': partial ? 40.0 : null});
   }
 
+  /// `speakers` / `voices` of GET /lines (M5c).
+  Map<String, dynamic>? speakersJson = {'source': 'subtitles', 'model': null, 'warning': null};
+  List<Map<String, dynamic>> voicesJson = [];
+
   LinesInfo _lines() => LinesInfo.fromJson({
         'dubbed': true,
         'evaluated': true,
         'series': {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo'},
         'characters': ['Kamogawa', 'Ippo', 'Aoki'],
+        'speakers': speakersJson,
+        'voices': voicesJson,
         'lines': lineJson,
       });
 

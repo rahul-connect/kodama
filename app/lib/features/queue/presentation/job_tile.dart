@@ -126,7 +126,7 @@ class _Progress extends StatelessWidget {
     final j = view.job;
     final t = MacosTheme.of(context).typography;
     final chunk = view.chunk, chunks = view.chunks;
-    final pct = j.percent;
+    final pct = j.progressPercent;
     final eta = view.live?.etaS ?? j.etaNow;
     final parts = <String>[
       if (j.state != JobState.paused) j.state.label, // the badge already says Paused
@@ -194,6 +194,7 @@ class _StateBadge extends StatelessWidget {
       JobState.paused => 'Paused',
       JobState.partial => 'Partly dubbed',
       JobState.queued => 'Queued',
+      JobState.waitingGpu => 'Waiting',
       _ => 'Dubbing',
     };
     return Container(

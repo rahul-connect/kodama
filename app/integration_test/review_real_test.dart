@@ -118,6 +118,9 @@ void main() {
     final fix = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('fix-'));
     await t.tap(fix.first);
     await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
+        (w.key! as ValueKey<String>).value.startsWith('fixmenu-') && (w.key! as ValueKey<String>).value.endsWith('-edit')));
+    await t.pump(const Duration(milliseconds: 300));
     await t.enterText(find.byKey(const Key('edit-text')), 'A test fix that is never applied.');
     await t.tap(find.byKey(const Key('edit-save')));
     await waitFor(t, () => find.textContaining('About ').evaluate().isNotEmpty, const Duration(seconds: 20), what: 'estimate');

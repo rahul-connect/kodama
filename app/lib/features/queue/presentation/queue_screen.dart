@@ -78,9 +78,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final prefs = ref.read(prefsProvider);
     double? duration;
     if (_clip) {
-      duration = double.tryParse(_duration.text.trim());
-      if (_start.text.trim().isEmpty || duration == null || duration <= 0) {
-        setState(() => _note = 'For a clip, give a start (e.g. 13:30) and a duration in seconds (e.g. 80).');
+      duration = clipLength(_start.text, _duration.text);
+      if (duration == null) {
+        setState(() => _note = 'For a clip, give a start (e.g. 1:45) and an end time (e.g. 3:45) or a length in '
+            'seconds (e.g. 120).');
         return;
       }
     }
@@ -357,16 +358,16 @@ class _QueueViewState extends ConsumerState<QueueView> {
                           child: MacosTextField(
                             key: const Key('clip-start'),
                             controller: _start,
-                            placeholder: 'start 13:30',
+                            placeholder: 'start 1:45',
                           ),
                         ),
                         const SizedBox(width: 6),
                         SizedBox(
-                          width: 70,
+                          width: 124,
                           child: MacosTextField(
                             key: const Key('clip-duration'),
                             controller: _duration,
-                            placeholder: 'sec',
+                            placeholder: 'end 3:45 or 120 s',
                           ),
                         ),
                       ],

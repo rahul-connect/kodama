@@ -112,6 +112,10 @@ class Job {
 
   /// `eta`: overall percent (0–100) and seconds left (null: unknown), as of [fetchedAt].
   final int? percent;
+
+  /// The percent to show: none while waiting for the GPU (allocation and setup), where an overall percent
+  /// would read like dubbing progress.
+  int? get progressPercent => state == JobState.waitingGpu ? null : percent;
   final double? etaS;
   final DateTime? fetchedAt;
 
@@ -251,12 +255,23 @@ typedef KeySources = Map<String, String?>;
 /// "13:30" / "1:02:03" / "75" -> seconds.
 double? parseClock(String t) {
   double secs = 0;
+  if (t.trim().isEmpty) return null;
   for (final p in t.trim().split(':')) {
-    final v = double.tryParse(p);
-    if (v == null) return null;
+    final v = double.tryParse(p.trim());
+    if (v == null || v < 0) return null;
     secs = secs * 60 + v;
   }
   return secs;
+}
+
+/// The clip length from "Only a clip": the second field is an end time when it has a colon ("3:45"), otherwise
+/// seconds ("120"). Null when it does not make a clip (no start, end before start, …).
+double? clipLength(String start, String endOrSeconds) {
+  final a = parseClock(start);
+  final b = endOrSeconds.trim();
+  if (a == null || b.isEmpty) return null;
+  final len = b.contains(':') ? (parseClock(b) ?? -1) - a : double.tryParse(b.replaceAll(RegExp(r'\s*s$'), '')) ?? -1;
+  return len > 0 ? len : null;
 }
 
 /// Seconds -> "13:30" or "1:02:03".

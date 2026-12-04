@@ -37,8 +37,8 @@ void main() {
     expect(tester.getTopLeft(find.byKey(const Key('lines'))).dx, greaterThan(tester.getTopRight(find.byKey(const Key('video'))).dx));
     // flags in plain words, what was heard for unclear words
     expect(find.byKey(const Key('flag-2-wrong_words')), findsOneWidget);
-    expect(find.text('Words not clear'), findsOneWidget);
-    expect(find.text("Doesn't sound like the character"), findsOneWidget); // two checks, one badge
+    expect(find.text('⚠ Possible problem: words not clear'), findsOneWidget); // a small warning, not a button
+    expect(find.text("⚠ Possible problem: doesn't sound like the character"), findsOneWidget); // two checks, one note
     expect(find.text('Heard: "Four times, Erky."'), findsOneWidget);
     // chapters, audio, subtitles menus; partial marker only for partial dubs
     expect(find.byKey(const Key('chapters')), findsOneWidget);
@@ -91,6 +91,8 @@ void main() {
     // line 2: new text + the name's pronunciation for the series
     await tester.tap(find.byKey(const Key('fix-2')));
     await settle(tester);
+    await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
+    await settle(tester);
     await tester.enterText(find.byKey(const Key('edit-text')), 'Four times, Aoki.');
     await tester.enterText(find.byKey(const Key('edit-say-Aoki')), 'Ah-oh-kee');
     await tester.tap(find.byKey(const Key('edit-save')));
@@ -101,11 +103,15 @@ void main() {
     // line 3: keep the original voice; line 4: another character
     await tester.tap(find.byKey(const Key('fix-3')));
     await settle(tester);
+    await tester.tap(find.byKey(const Key('fixmenu-3-edit')));
+    await settle(tester);
     await tester.tap(find.byKey(const Key('edit-keep')));
     await tester.tap(find.byKey(const Key('edit-save')));
     await settle(tester);
     expect(find.text('(the original voice is kept)'), findsOneWidget);
     await tester.tap(find.byKey(const Key('fix-4')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('fixmenu-4-edit')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('edit-character')));
     await settle(tester);
@@ -139,6 +145,8 @@ void main() {
     final api = demoApi();
     await pumpReview(tester, api);
     await tester.tap(find.byKey(const Key('fix-1')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('fixmenu-1-edit')));
     await settle(tester);
     await tester.enterText(find.byKey(const Key('edit-text')), 'Something else.');
     await tester.tap(find.byKey(const Key('edit-save')));
@@ -175,6 +183,11 @@ void main() {
     await pumpReview(tester, demoApi(), size: size);
     expect(tester.getTopLeft(find.byKey(const Key('lines'))).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('video'))).dy));
     await tester.tap(find.byKey(const Key('fix-2')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));
+    await settle(tester);
+    expect(find.byKey(const Key('fixmenu-2-wrong_voice')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
     await settle(tester);
     expect(find.byKey(const Key('edit-text')), findsOneWidget);
   });

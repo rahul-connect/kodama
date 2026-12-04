@@ -384,10 +384,21 @@ start makes it early.
 
 ## Character voices (voice bank)
 
-- **One voice per character.** Lines are grouped by the character name Gemini gave them.
+- **Who speaks.** When the subtitle file names the speaker of a line (the ASS "Name"/actor
+  field, e.g. `Takamura`, `ANN` → Announcer), that name is used as is and the LLM is not asked
+  (a file that names every line needs no request at all); otherwise Gemini (or the fallback)
+  guesses from the dialogue. `prepare` records where the names came from in `lines.json`
+  (`speakers`) and prints a WARNING when they could not really be identified (a quarter or more
+  of the lines unknown, nothing answered, or one guessed speaker given most of a scene); the
+  app shows the same warning above the lines.
+- **One voice per character.** Lines are grouped by character name.
   Each character has one 6-10 s reference, built from their cleanest, calmest, longest
-  lines of the whole episode. Lines that don't sound like the character, shouting, crowd
-  noise and music bleed are avoided; a short pure reference beats a longer mixed one.
+  lines of the whole episode. Only lines with little music/noise left in the separated voice
+  (the quiet instants between syllables stay quiet) are used, and only lines whose audio
+  sounds like that character and not like another one; shouting is avoided; a short pure
+  reference beats a longer mixed one. With less than 3 s of such speech the character gets
+  no reference and a warning (`report.json` → `speakers[].warning`, shown in the app) and
+  its lines use their own clip, rather than a reference of the wrong or a noisy voice.
 - **Emotion still comes from each line's own clip.**
 - **Wrong speakers are only listed, never moved.** `assemble` prints lines that clearly
   don't sound like their character, with who they sound like. Check them by ear with:
