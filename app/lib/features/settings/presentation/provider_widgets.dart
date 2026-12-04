@@ -91,6 +91,7 @@ class TestResults extends Notifier<Map<String, ProviderTest>> {
   Map<String, ProviderTest> build() => const {};
 
   void put(ProviderTest r) => state = {...state, r.id: r};
+  void drop(String id) => state = {...state}..remove(id);
 }
 
 class TestResultLine extends ConsumerWidget {
@@ -212,11 +213,31 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
   final _code = TextEditingController();
   SignInState? _s;
   bool _busy = false;
+  bool _checking = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
 
   @override
   void dispose() {
     _code.dispose();
     super.dispose();
+  }
+
+  /// Who is signed in now (the engine asks the Colab tool).
+  Future<void> _load() async {
+    final api = ref.read(engineApiProvider);
+    try {
+      final s = await api?.colabSignInState();
+      if (mounted && _s == null && s != null) setState(() => _s = s);
+    } on ApiError {
+      // unknown: the sign-in button stays
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _go({String? code}) async {
@@ -238,16 +259,63 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
     }
   }
 
+  Future<void> _signOut() async {
+    final ok = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (ctx) => MacosAlertDialog(
+        appIcon: const MacosIcon(CupertinoIcons.person_crop_circle_badge_xmark, size: 48),
+        title: const Text('Sign out of Colab?'),
+        message: const Text('Jobs can no longer run on your Colab until you sign in again. '
+            'A dub that is running on Colab now goes on.'),
+        primaryButton: PushButton(
+          key: const Key('confirm-colab-signout'),
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Sign out'),
+        ),
+        secondaryButton: PushButton(
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    setState(() => _busy = true);
+    try {
+      await api.colabSignOut();
+      ref.read(testResultsProvider.notifier).drop('colab');
+      setState(() => _s = const SignInState('signed_out'));
+    } on ApiError catch (e) {
+      setState(() => _s = SignInState('failed', message: e.message, action: e.action));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
     final s = _s;
-    final signedIn = s?.state == 'signed_in' || (ref.watch(testResultsProvider)['colab']?.ok ?? false);
+    final signedIn = s?.state == 'signed_in';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(width: KeyRow.labelWidth - 8, child: Text('Colab', style: t.body)),
-        if (signedIn)
-          const Badge('Signed in', CupertinoColors.systemGreen, key: Key('colab-signed-in'))
+        if (signedIn) ...[
+          Text(s!.account == null ? 'Signed in' : 'Signed in as ${s.account}',
+              key: const Key('colab-signed-in'), style: t.body.copyWith(color: CupertinoColors.systemGreen)),
+          PushButton(
+            key: const Key('colab-signout'),
+            controlSize: ControlSize.regular,
+            secondary: true,
+            onPressed: _busy ? null : _signOut,
+            child: const Text('Sign out'),
+          ),
+        ] else if (_checking && s == null)
+          Text('Checking…', style: t.body.copyWith(color: MacosColors.secondaryLabelColor))
         else
           PushButton(
             key: const Key('colab-signin'),

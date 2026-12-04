@@ -44,6 +44,23 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) live in `.env` locally and in Colab Secrets. They
   never go into a job zip, a log or a commit.
 - Keep summaries short; put long outputs in files.
+- **Real GPU tests use only the 60–120 s test clips below, never full episodes.**
 - **Commit at the end of every milestone** (git, branch `main`): one commit per milestone, after
   `uv run pytest` and `flutter test` pass and the §7 status line is updated. Message: `M<n>: <what>` + a
   short body. Never commit user data or `.env` (check `git status` before committing).
+
+## Test clips
+
+`input/` holds 4 episodes of one series (Japanese audio + text English subtitles; none has an English dub).
+For real GPU runs use only these dialogue scenes (several characters, no OP/ED):
+
+| File | Clip | What |
+|---|---|---|
+| `Hajime_no_Ippo_sample.mkv` | `--start 00:13:30 --duration 80` | Kamogawa, Ippo, Yagi (the existing 1330 clip) |
+| `Hajime_no_Ippo_New_Challenger_24.mkv` | `--start 00:02:38 --duration 100` | Kimura, Ippo, Aoki, Itagaki talking at ringside |
+| `Hajime_no_Ippo_Rising_02.mkv` | `--start 00:10:40 --duration 90` | corner advice between rounds + commentators |
+| `Hajime_no_Ippo_S03E02.mkv` | `--start 00:04:20 --duration 100` | Ippo, Kamogawa, Shimabukuro, commentators |
+
+`Rising_02` and `S03E02` are the same episode in two releases (different subtitle translations); Rising_02's
+audio track has no language tag (the engine uses the first audio track).
+

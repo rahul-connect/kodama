@@ -28,6 +28,8 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
+from .core import colab_account, quickfix
+from .core import versions as lineversions
 from .core import keys as appkeys
 from .core import preflight, review, service, storage
 from .core import progress as jobprogress
@@ -171,7 +173,7 @@ async def auth_and_errors(request: web.Request, handler):
     except InvalidTransition as e:
         return err(409, "invalid_transition", str(e), "Check the job's state first (GET /v1/jobs/{id}).")
     except service.BadRequest as e:
-        return err(400, e.code, e.message, e.action)
+        return err(e.status, e.code, e.message, e.action)
     except gpus.GPUProviderError as e:
         return err(400, e.err.code, e.err.message, e.err.action)
     except json.JSONDecodeError:
@@ -362,6 +364,60 @@ async def patch_lines(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(service.patch_lines, j, b.get("lines")))
 
 
+def _lid(request: web.Request, key: str = "line") -> int:
+    try:
+        return int(request.match_info[key])
+    except ValueError:
+        raise service.BadRequest("bad_request", f"\"{key}\" must be a number.", "Use the ids from /lines.") from None
+
+
+@routes.get(f"/{API}/jobs/{{id}}/lines/{{line}}/voices")
+async def line_voices(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    return web.json_response(await in_thread(quickfix.voices, j, _lid(request)))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/lines/{{line}}/adapt")
+async def line_adapt(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    b = await body(request)
+    return web.json_response(await in_thread(quickfix.adapt, j, _lid(request), b.get("mode")))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/describe")
+async def describe(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    b = await body(request)
+    at = b.get("at_s")
+    if at is not None and not isinstance(at, (int, float)):
+        raise service.BadRequest("bad_request", "\"at_s\" must be seconds.", "Send the player position, or leave it out.")
+    return web.json_response(await in_thread(quickfix.describe, j, b.get("text"), at))
+
+
+@routes.get(f"/{API}/jobs/{{id}}/lines/{{line}}/versions")
+async def line_versions(request: web.Request) -> web.Response:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    return web.json_response(lineversions.listing(j, _lid(request)))
+
+
+@routes.get(f"/{API}/jobs/{{id}}/lines/{{line}}/versions/{{n}}/audio")
+async def line_version_audio(request: web.Request) -> web.StreamResponse:
+    j = request.app[ENGINE].store.get(request.match_info["id"])
+    p = lineversions.audio_path(j, _lid(request), _lid(request, "n"))
+    if p is None:
+        return err(404, "version_not_found", "That version's voice was not kept.", "Use a version with \"audio\": true.")
+    return web.FileResponse(p, headers={"Content-Type": "audio/wav"})
+
+
+@routes.post(f"/{API}/jobs/{{id}}/lines/{{line}}/versions/{{n}}/revert")
+async def line_version_revert(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    if eng.running(j.id) and j.state in (S.PREPARING, S.ASSEMBLING):
+        return err(409, "job_busy", "The job is preparing or assembling right now.", "Try again when it has finished that step.")
+    return web.json_response(await in_thread(service.revert_line, j, _lid(request), _lid(request, "n")))
+
+
 @routes.get(f"/{API}/jobs/{{id}}/media")
 async def get_media(request: web.Request) -> web.Response:
     j = request.app[ENGINE].store.get(request.match_info["id"])
@@ -399,12 +455,16 @@ def _line_ids(raw) -> list[int]:
         raise service.BadRequest("bad_request", "\"line_ids\" must be line numbers.", "Use the ids from /lines.") from None
 
 
+def _estimate(st: Store, j, ids: list[int], history: list[dict]) -> dict:
+    return review.redub_estimate(j, ids, history, st)  # st: this thread's own store (past runs' times)
+
+
 @routes.get(f"/{API}/jobs/{{id}}/redub")
 async def redub_estimate(request: web.Request) -> web.Response:
     eng: Engine = request.app[ENGINE]
     j = eng.store.get(request.match_info["id"])
     ids = _line_ids(request.query.get("line_ids", ""))
-    return web.json_response(await in_thread(review.redub_estimate, j, ids, eng.store.history(j.id)))
+    return web.json_response(await in_thread(_with_store, _estimate, j, ids, eng.store.history(j.id)))
 
 
 @routes.post(f"/{API}/jobs/{{id}}/redub")
@@ -418,12 +478,18 @@ async def redub(request: web.Request) -> web.Response:
     if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
         return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
     try:  # job.eta counts with the re-dub's own estimate, not a whole new dub
-        est = await in_thread(review.redub_estimate, j, ids, eng.store.history(j.id))
+        est = await in_thread(_with_store, _estimate, j, ids, eng.store.history(j.id))
         eng._est[j.id] = (True, est["setup_s"] + est["gpu_s"], est["setup_s"])
+        plan = est["stages"]
     except Exception:  # noqa: BLE001 - only the progress bar depends on it
         log.exception("redub estimate %s", j.id)
+        plan = None
+    try:  # keep each changed line as it is now, so it can be reverted (docs/API.md "Line versions")
+        await in_thread(lineversions.snapshot, j, ids)
+    except Exception:  # noqa: BLE001 - the re-dub itself does not depend on it
+        log.exception("versions %s", j.id)
     eng.store.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
-                         progress={"redub_lines": ids}, output=None)
+                         progress={"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}, output=None)
     eng.run_job(j.id)
     return web.json_response(job_out(eng, j.id), status=202)
 
@@ -456,11 +522,23 @@ async def test_provider(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(provsetup.test, request.match_info["id"]))
 
 
+def _signin_state() -> dict:
+    a = colab_account.account()
+    return {"state": "signed_in", "account": a["account"]} if a["signed_in"] else {"state": "signed_out"}
+
+
 @routes.get(f"/{API}/providers/colab/signin")
 async def colab_signin_state(request: web.Request) -> web.Response:
     s = provsetup.COLAB_SIGNIN
-    waiting = s.proc is not None and s.proc.poll() is None and s.url
-    return web.json_response({"state": "needs_code", "url": s.url} if waiting else {"state": "idle"})
+    if s.proc is not None and s.proc.poll() is None and s.url:
+        return web.json_response({"state": "needs_code", "url": s.url})
+    return web.json_response(await in_thread(_signin_state))
+
+
+@routes.delete(f"/{API}/providers/colab/signin")
+async def colab_signout(request: web.Request) -> web.Response:
+    await in_thread(colab_account.sign_out)
+    return web.json_response({"state": "signed_out"})
 
 
 @routes.post(f"/{API}/providers/colab/signin")
@@ -470,7 +548,11 @@ async def colab_signin(request: web.Request) -> web.Response:
     if code is not None and (not isinstance(code, str) or not code.strip() or len(code) > 2048):
         raise service.BadRequest("bad_request", "\"code\" must be the code Google showed.", "Paste the code again.")
     s = provsetup.COLAB_SIGNIN
-    return web.json_response(await in_thread(s.finish, code) if code else await in_thread(s.begin))
+    r = await in_thread(s.finish, code) if code else await in_thread(s.begin)
+    if r.get("state") == "signed_in":
+        colab_account.forget()
+        r = {**r, **await in_thread(_signin_state)}
+    return web.json_response(r)
 
 
 @routes.get(f"/{API}/series")

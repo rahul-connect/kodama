@@ -8,18 +8,89 @@ import '../../queue/application/queue_controller.dart';
 
 part 'review_controller.g.dart';
 
-/// A fix the user made to one line, not yet sent: only the changed fields.
+/// A fix the user made to one line, not yet sent: only the changed fields (the PATCH /lines words).
 class LineFix {
-  const LineFix({this.dubText, this.character, this.skip});
+  const LineFix({
+    this.dubText,
+    this.character,
+    this.skip,
+    this.emotion,
+    this.newTake,
+    this.strongerEmotion,
+    this.emotionFrom,
+    this.moreRoom,
+  });
 
-  final String? dubText, character;
-  final bool? skip;
+  final String? dubText, character, emotion;
+  final bool? skip, newTake, strongerEmotion, moreRoom;
+  final int? emotionFrom;
 
-  bool get isEmpty => dubText == null && character == null && skip == null;
+  bool get isEmpty =>
+      dubText == null && character == null && skip == null && emotion == null && !hasTake;
 
-  Map<String, Object?> toJson(int id) =>
-      {'id': id, 'dub_text': ?dubText, 'character': ?character, 'skip': ?skip};
+  bool get hasTake => newTake != null || strongerEmotion != null || emotionFrom != null || moreRoom != null;
+
+  /// [o]'s fields win where set.
+  LineFix merge(LineFix o) => LineFix(
+        dubText: o.dubText ?? dubText,
+        character: o.character ?? character,
+        skip: o.skip ?? skip,
+        emotion: o.emotion ?? emotion,
+        newTake: o.newTake ?? newTake,
+        strongerEmotion: o.strongerEmotion ?? strongerEmotion,
+        emotionFrom: o.emotionFrom ?? emotionFrom,
+        moreRoom: o.moreRoom ?? moreRoom,
+      );
+
+  /// Only the text / voice / keep-original part (the line editor's fields) replaced by [o]'s.
+  LineFix withBasics(LineFix o) => LineFix(
+        dubText: o.dubText,
+        character: o.character,
+        skip: o.skip,
+        emotion: emotion,
+        newTake: newTake,
+        strongerEmotion: strongerEmotion,
+        emotionFrom: emotionFrom,
+        moreRoom: moreRoom,
+      );
+
+  factory LineFix.fromChange(Map<String, Object?> c) => LineFix(
+        dubText: c['dub_text'] as String?,
+        character: c['character'] as String?,
+        skip: c['skip'] as bool?,
+        emotion: c['emotion'] as String?,
+        newTake: c['new_take'] as bool?,
+        strongerEmotion: c['stronger_emotion'] as bool?,
+        emotionFrom: c['emotion_from'] as int?,
+        moreRoom: c['more_room'] as bool?,
+      );
+
+  Map<String, Object?> toJson(int id) => {
+        'id': id,
+        'dub_text': ?dubText,
+        'character': ?character,
+        'skip': ?skip,
+        'emotion': ?emotion,
+        'new_take': ?newTake,
+        'stronger_emotion': ?strongerEmotion,
+        'emotion_from': ?emotionFrom,
+        'more_room': ?moreRoom,
+      };
+
+  /// The take part as the line will get it.
+  LineTake? take(LineTake? was) {
+    if (!hasTake) return was;
+    return LineTake(
+      newTake: newTake ?? was?.newTake ?? false,
+      strongerEmotion: strongerEmotion ?? was?.strongerEmotion ?? false,
+      emotionFrom: emotionFrom ?? was?.emotionFrom,
+      moreRoom: moreRoom ?? was?.moreRoom ?? false,
+    );
+  }
 }
+
+/// The local pending fixes at one moment (for Undo).
+typedef FixSnapshot = (Map<int, LineFix>, Map<String, String?>);
 
 class ReviewState {
   const ReviewState({
@@ -29,9 +100,11 @@ class ReviewState {
     this.fixes = const {},
     this.nameFixes = const {},
     this.onlyFlagged = false,
+    this.showHints = false,
     this.estimate,
     this.applying = false,
     this.error,
+    this.undo = const [],
   });
 
   /// `null` while the job has no video (e.g. it is being re-dubbed and was never finished).
@@ -45,12 +118,20 @@ class ReviewState {
   /// Name → how to say it (`null`: back to automatic).
   final Map<String, String?> nameFixes;
   final bool onlyFlagged;
+
+  /// Minor hints are shown too (and count as flagged).
+  final bool showHints;
   final RedubEstimate? estimate;
   final bool applying;
   final ApiError? error;
 
-  int get flaggedCount => lines.lines.where((l) => l.flagged).length;
-  List<ReviewLine> get shown => onlyFlagged ? lines.lines.where((l) => l.flagged).toList() : lines.lines;
+  /// Earlier states of the pending fixes, newest last.
+  final List<FixSnapshot> undo;
+
+  bool isFlagged(ReviewLine l) => l.flagged || (showHints && l.hints.isNotEmpty);
+  int get flaggedCount => lines.lines.where(isFlagged).length;
+  int get hintCount => lines.lines.where((l) => l.hints.isNotEmpty).length;
+  List<ReviewLine> get shown => onlyFlagged ? lines.lines.where(isFlagged).toList() : lines.lines;
 
   /// Lines the next re-dub regenerates: fixed here, saved earlier but not re-dubbed, or using a renamed name.
   List<int> get redubIds {
@@ -75,12 +156,15 @@ class ReviewState {
       subText: l.subText,
       dubText: f.dubText ?? l.dubText,
       character: f.character ?? l.character,
-      emotion: l.emotion,
+      emotion: f.emotion ?? l.emotion,
       skip: f.skip ?? l.skip,
       flags: l.flags,
+      hints: l.hints,
       warnings: l.warnings,
       heard: l.heard,
       pending: true,
+      take: f.take(l.take),
+      versions: l.versions,
     );
   }
 
@@ -91,11 +175,13 @@ class ReviewState {
     Map<int, LineFix>? fixes,
     Map<String, String?>? nameFixes,
     bool? onlyFlagged,
+    bool? showHints,
     RedubEstimate? estimate,
     bool clearEstimate = false,
     bool? applying,
     ApiError? error,
     bool clearError = false,
+    List<FixSnapshot>? undo,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -104,10 +190,27 @@ class ReviewState {
         fixes: fixes ?? this.fixes,
         nameFixes: nameFixes ?? this.nameFixes,
         onlyFlagged: onlyFlagged ?? this.onlyFlagged,
+        showHints: showHints ?? this.showHints,
         estimate: clearEstimate ? null : (estimate ?? this.estimate),
         applying: applying ?? this.applying,
         error: clearError ? null : (error ?? this.error),
+        undo: undo ?? this.undo,
       );
+
+  /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
+  /// takes the line playing then, else the nearest one within a second.
+  List<int> linesIn(double fromS, double toS) {
+    final a = fromS < toS ? fromS : toS, b = fromS < toS ? toS : fromS;
+    final hit = [for (final l in lines.lines) if (l.end >= a && l.start <= b) l.id];
+    if (hit.isNotEmpty || b - a > 0.05) return hit;
+    ReviewLine? best;
+    var d = 1.0;
+    for (final l in lines.lines) {
+      final x = a < l.start ? l.start - a : a - l.end;
+      if (x <= d) (best, d) = (l, x);
+    }
+    return best == null ? const [] : [best.id];
+  }
 }
 
 /// The review screen of one job: video info, lines, names, the pending fixes and "Apply fixes"
@@ -133,20 +236,110 @@ class Review extends _$Review {
     if (s != null) state = AsyncData(s.copyWith(onlyFlagged: v));
   }
 
+  void setShowHints(bool v) {
+    final s = _s;
+    if (s != null) state = AsyncData(s.copyWith(showHints: v));
+  }
+
+  List<FixSnapshot> _pushed(ReviewState s) {
+    final u = [...s.undo, (s.fixes, s.nameFixes)];
+    return u.length > 50 ? u.sublist(u.length - 50) : u;
+  }
+
   /// Save a fix for a line; fields equal to the line as it is are dropped (so undoing an edit clears it).
+  /// Take fixes made from the timeline stay.
   void fix(int id, {String? dubText, String? character, bool? skip}) {
     final s = _s;
     if (s == null) return;
     final l = s.lines.lines.firstWhere((x) => x.id == id);
-    final f = LineFix(
+    final basics = LineFix(
       dubText: dubText == null || dubText.trim() == l.dubText ? null : dubText.trim(),
       character: character == null || character == l.character ? null : character,
       skip: skip == null || skip == l.skip ? null : skip,
     );
+    final f = (s.fixes[id] ?? const LineFix()).withBasics(basics);
     final fixes = {...s.fixes}..remove(id);
     if (!f.isEmpty) fixes[id] = f;
-    state = AsyncData(s.copyWith(fixes: fixes, clearError: true));
+    state = AsyncData(s.copyWith(fixes: fixes, clearError: true, undo: _pushed(s)));
     _estimate();
+  }
+
+  /// Add [add] to each line's pending fix (one Undo step for all of them).
+  void addFixes(Map<int, LineFix> add, {Map<String, String?> names = const {}}) {
+    final s = _s;
+    if (s == null || (add.isEmpty && names.isEmpty)) return;
+    final fixes = {...s.fixes};
+    for (final e in add.entries) {
+      final l = s.lines.lines.where((x) => x.id == e.key).firstOrNull;
+      if (l == null) continue;
+      var f = (fixes[e.key] ?? const LineFix()).merge(e.value);
+      // drop what is the line already
+      f = LineFix(
+        dubText: f.dubText == null || f.dubText!.trim() == l.dubText ? null : f.dubText!.trim(),
+        character: f.character == l.character ? null : f.character,
+        skip: f.skip == l.skip ? null : f.skip,
+        emotion: f.emotion == l.emotion ? null : f.emotion,
+        newTake: f.newTake,
+        strongerEmotion: f.strongerEmotion,
+        emotionFrom: f.emotionFrom,
+        moreRoom: f.moreRoom,
+      );
+      if (f.isEmpty) {
+        fixes.remove(e.key);
+      } else {
+        fixes[e.key] = f;
+      }
+    }
+    final nameFixes = {...s.nameFixes};
+    for (final e in names.entries) {
+      final n = s.names.where((x) => x.name == e.key).firstOrNull;
+      if (n != null && e.value != null && e.value!.trim().isNotEmpty && e.value!.trim() != n.say) {
+        nameFixes[e.key] = e.value!.trim();
+      }
+    }
+    state = AsyncData(s.copyWith(fixes: fixes, nameFixes: nameFixes, clearError: true, undo: _pushed(s)));
+    _estimate();
+  }
+
+  /// A timeline quick fix on [ids]. Wrong voice: [character]; wrong words / too fast: [texts] per line;
+  /// wrong emotion: a new take with a stronger emotion reference, optionally like line [emotionFrom].
+  void quick(String kind, List<int> ids, {String? character, Map<int, String>? texts, int? emotionFrom, String? emotion}) {
+    final f = switch (kind) {
+      'wrong_voice' => {for (final id in ids) id: LineFix(character: character)},
+      'wrong_words' || 'too_fast' => {for (final e in (texts ?? const <int, String>{}).entries) e.key: LineFix(dubText: e.value)},
+      'cut_off' => {for (final id in ids) id: const LineFix(moreRoom: true, newTake: true)},
+      'wrong_emotion' => {
+          for (final id in ids)
+            id: LineFix(newTake: true, strongerEmotion: true, emotionFrom: emotionFrom == id ? null : emotionFrom,
+                emotion: emotion == null || emotion.trim().isEmpty ? null : emotion.trim()),
+        },
+      'keep_original' => {for (final id in ids) id: const LineFix(skip: true)},
+      _ => const <int, LineFix>{},
+    };
+    addFixes(f);
+  }
+
+  /// Back to the pending fixes as they were before the last change.
+  void undo() {
+    final s = _s;
+    if (s == null || s.undo.isEmpty) return;
+    final (fixes, names) = s.undo.last;
+    state = AsyncData(s.copyWith(fixes: fixes, nameFixes: names, undo: s.undo.sublist(0, s.undo.length - 1), clearError: true));
+    _estimate();
+  }
+
+  /// An earlier version's settings become the line's pending fix (saved in the engine).
+  Future<void> revert(int lineId, int version) async {
+    final s = _s, api = ref.read(engineApiProvider);
+    if (s == null || api == null) return;
+    try {
+      final lines = await api.revertLine(jobId, lineId, version);
+      final fixes = {...(_s ?? s).fixes}..remove(lineId);
+      state = AsyncData((_s ?? s).copyWith(lines: lines, fixes: fixes, clearError: true));
+      _estimate();
+    } on ApiError catch (e) {
+      state = AsyncData((_s ?? s).copyWith(error: e));
+    }
   }
 
   /// How to say a name for the whole series; `null` = back to automatic.
@@ -157,14 +350,14 @@ class Review extends _$Review {
     final t = say?.trim();
     final m = {...s.nameFixes}..remove(name);
     if (t == null ? n.setByYou : (t.isNotEmpty && t != n.say)) m[name] = t;
-    state = AsyncData(s.copyWith(nameFixes: m, clearError: true));
+    state = AsyncData(s.copyWith(nameFixes: m, clearError: true, undo: _pushed(s)));
     _estimate();
   }
 
   void discard() {
     final s = _s;
     if (s == null) return;
-    state = AsyncData(s.copyWith(fixes: const {}, nameFixes: const {}, clearEstimate: true, clearError: true));
+    state = AsyncData(s.copyWith(fixes: const {}, nameFixes: const {}, clearEstimate: true, clearError: true, undo: _pushed(s)));
     _estimate();
   }
 
@@ -195,14 +388,16 @@ class Review extends _$Review {
       final ids = s.redubIds;
       var lines = s.lines;
       if (s.fixes.isNotEmpty) {
-        lines = await api.patchLines(jobId, [for (final e in s.fixes.entries) e.value.toJson(e.key)]);
+        final ids = s.fixes.keys.toList()..sort();
+        lines = await api.patchLines(jobId, [for (final id in ids) s.fixes[id]!.toJson(id)]);
       }
       var names = s.names;
       if (s.nameFixes.isNotEmpty) names = await api.setNames(jobId, s.nameFixes);
       final job = await api.redub(jobId, ids);
       ref.read(queueProvider.notifier).put(job);
       state = AsyncData(s.copyWith(
-          lines: lines, names: names, fixes: const {}, nameFixes: const {}, applying: false, clearEstimate: true));
+          lines: lines, names: names, fixes: const {}, nameFixes: const {}, applying: false, clearEstimate: true,
+          undo: const []));
       return true;
     } on ApiError catch (e) {
       // what was saved stays saved in the engine (shown as pending after a reload)

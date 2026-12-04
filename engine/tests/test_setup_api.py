@@ -151,3 +151,24 @@ def test_gpu_fallback_to_the_next_provider(setup):  # noqa: F811
         mp.undo()
 
 
+
+
+def test_colab_account_and_sign_out_with_a_fake_python(tmp_path, monkeypatch):
+    """Settings → Colab: who is signed in (the CLI's own Python prints only the email), and sign out."""
+    from dubpoc.core import colab_account
+
+    state = tmp_path / "signed_in"
+    state.write_text("1")
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\n"
+                    f"case \"$2\" in *delete_password*) rm -f {state}; echo '{{\"signed_in\": false}}'; exit 0;; esac\n"
+                    f"if [ -f {state} ]; then echo '{{\"signed_in\": true, \"account\": \"me@example.com\"}}';"
+                    " else echo '{\"signed_in\": false}'; fi\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("AIDUB_COLAB_PYTHON", str(fake))
+    monkeypatch.setattr(colab_account, "LEGACY", tmp_path / "token.json")
+    colab_account.forget()
+    assert colab_account.account() == {"signed_in": True, "account": "me@example.com"}
+    assert colab_account.sign_out() == {"signed_in": False, "account": None}
+    assert colab_account.account() == {"signed_in": False, "account": None}
+    colab_account.forget()

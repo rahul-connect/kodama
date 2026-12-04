@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,4 +83,32 @@ class MediaKitPlayer implements DubPlayer {
 
   @override
   Future<void> dispose() => _player.dispose();
+}
+
+/// Plays a short sound on its own (an earlier version of a line). The app uses media_kit; tests a fake.
+abstract class ClipPlayer {
+  Future<void> play(Uint8List wav);
+  Future<void> dispose();
+}
+
+final clipPlayerProvider = Provider<ClipPlayer>((ref) {
+  final p = MediaKitClipPlayer();
+  ref.onDispose(p.dispose);
+  return p;
+});
+
+class MediaKitClipPlayer implements ClipPlayer {
+  Player? _player;
+  var _n = 0;
+
+  @override
+  Future<void> play(Uint8List wav) async {
+    final f = File('${Directory.systemTemp.path}/aidub_clip_${pid}_${_n++ % 4}.wav');
+    await f.writeAsBytes(wav, flush: true);
+    final p = _player ??= Player(configuration: const PlayerConfiguration(title: 'AI Dub Studio'));
+    await p.open(Media(Uri.file(f.path).toString()));
+  }
+
+  @override
+  Future<void> dispose() async => _player?.dispose();
 }

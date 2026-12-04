@@ -141,4 +141,28 @@ void main() {
     expect(api.cleaned, ['gpu_downloads']);
     expect(text(tester, 'cleaned'), 'Freed 76 MB.');
   });
+
+  testWidgets('settings: Colab shows who is signed in + Sign out; Manual shows a note, not a quota', (tester) async {
+    final api = FakeEngineApi([])..colabAccount = 'me@example.com';
+    final scope = await fakeScope(api: api, keys: FakeKeysStore());
+    await tester.binding.setSurfaceSize(const Size(1100, 3200));
+    await tester.pumpWidget(ProviderScope(
+      retry: (_, _) => null,
+      overrides: scope,
+      child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+    ));
+    await settle(tester);
+    expect(text(tester, 'colab-signed-in'), 'Signed in as me@example.com');
+    expect(find.byKey(const Key('colab-signin')), findsNothing);
+    expect(find.textContaining('compute units'), findsOneWidget); // Colab's quota, once
+    expect(find.textContaining('not tracked here'), findsOneWidget); // Manual: a plain note
+
+    await tester.tap(find.byKey(const Key('colab-signout')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('confirm-colab-signout')));
+    await settle(tester);
+    expect(api.signins, ['signout']);
+    expect(find.byKey(const Key('colab-signed-in')), findsNothing);
+    expect(find.byKey(const Key('colab-signin')), findsOneWidget);
+  });
 }

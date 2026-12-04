@@ -11,13 +11,15 @@ import 'fakes.dart';
 import 'queue_screen_test.dart' show fakeScope, settle, text;
 
 /// The review of job [id] alone (no window chrome), at [size].
+final clips = FakeClipPlayer();
+
 Future<FakePlayer> pumpReview(WidgetTester tester, FakeEngineApi api, {String id = 'j_done', Size size = const Size(1500, 950)}) async {
   final player = FakePlayer();
   await tester.binding.setSurfaceSize(size);
   final scope = await fakeScope(api: api);
   await tester.pumpWidget(ProviderScope(
     retry: (_, _) => null,
-    overrides: [...scope, playerFactoryProvider.overrideWithValue(() => player)],
+    overrides: [...scope, playerFactoryProvider.overrideWithValue(() => player), clipPlayerProvider.overrideWithValue(clips)],
     child: MacosApp(home: MacosWindow(child: ReviewView(jobId: id)), debugShowCheckedModeBanner: false),
   ));
   await settle(tester);
@@ -56,6 +58,14 @@ void main() {
     expect(find.byKey(const Key('line-1')), findsNothing);
     expect(find.byKey(const Key('line-2')), findsOneWidget);
     expect(find.text('Only flagged lines (2)'), findsOneWidget);
+
+    // minor hints are hidden until asked for; then they count as flagged too
+    expect(find.byKey(const Key('hint-2-inconsistent_voice')), findsNothing);
+    await tester.tap(find.byKey(const Key('show-hints')));
+    await settle(tester);
+    expect(find.byKey(const Key('hint-2-inconsistent_voice')), findsOneWidget);
+    expect(find.byKey(const Key('line-1')), findsOneWidget);
+    expect(find.text('Only flagged lines (3)'), findsOneWidget);
   });
 
   testWidgets('play a line alone: the original voice, then back to the dub track', (tester) async {
@@ -135,6 +145,16 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('apply-bar')), findsOneWidget);
     await tester.tap(find.byKey(const Key('discard')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(find.byKey(const Key('pending-1')), findsNothing);
+    expect(find.byKey(const Key('apply')), findsNothing);
+    // undo brings the discarded fix back; undo again goes back to no fixes
+    await tester.tap(find.byKey(const Key('undo')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(text(tester, 'dub-1'), 'Something else.');
+    await tester.tap(find.byKey(const Key('undo')));
     await tester.pump(const Duration(milliseconds: 300));
     await settle(tester);
     expect(find.byKey(const Key('apply-bar')), findsNothing);

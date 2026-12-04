@@ -321,18 +321,22 @@ class SystemInfo {
 }
 
 class ProviderStatus {
-  const ProviderStatus({required this.id, required this.status, this.message, this.quota});
+  const ProviderStatus({required this.id, required this.status, this.message, this.quota, this.note});
 
   final String id;
   final String status; // ready | unavailable | not_implemented
   final String? message;
   final String? quota;
 
+  /// A plain note where no quota can be tracked (manual).
+  final String? note;
+
   factory ProviderStatus.fromJson(Map<String, dynamic> j) => ProviderStatus(
         id: j['id'] as String,
         status: j['status'] as String? ?? 'unavailable',
         message: j['message'] as String?,
         quota: j['quota'] as String?,
+        note: j['note'] as String?,
       );
 }
 
@@ -359,15 +363,16 @@ class ProviderTest {
 
 /// `POST /v1/providers/colab/signin`.
 class SignInState {
-  const SignInState(this.state, {this.url, this.message, this.action});
+  const SignInState(this.state, {this.url, this.message, this.action, this.account});
 
-  final String state; // signed_in | needs_code | failed | idle
+  final String state; // signed_in | signed_out | needs_code | failed
   final String? url;
+  final String? account; // signed_in: the Google account, when known
   final String? message;
   final String? action;
 
   factory SignInState.fromJson(Map<String, dynamic> j) => SignInState(j['state'] as String? ?? 'failed',
-      url: j['url'] as String?, message: j['message'] as String?, action: j['action'] as String?);
+      url: j['url'] as String?, message: j['message'] as String?, action: j['action'] as String?, account: j['account'] as String?);
 }
 
 /// `GET /v1/storage`.

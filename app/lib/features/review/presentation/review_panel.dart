@@ -6,6 +6,7 @@ import '../../../core/api/models.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
 import '../application/review_controller.dart';
+import 'quick_fix.dart';
 
 /// Every line with time, character, original subtitle, dub text and flags. Click a line to jump there;
 /// play its original or its dub alone; "Fix…" opens the editor (text, character, keep original, names).
@@ -18,7 +19,15 @@ class ReviewPanel extends ConsumerStatefulWidget {
     required this.onJump,
     required this.onPlayLine,
     required this.busy,
+    this.quickForm,
+    this.atS,
   });
+
+  /// The details of a timeline quick fix, shown above the lines while open.
+  final Widget? quickForm;
+
+  /// The player position (video seconds) for "Describe the problem".
+  final double? Function()? atS;
 
   final String jobId;
   final ReviewState state;
@@ -37,6 +46,8 @@ class ReviewPanel extends ConsumerStatefulWidget {
 
 class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   int? _editing;
+  bool _describe = false;
+  final Set<int> _versions = {};
   final _scroll = ScrollController();
 
   @override
@@ -60,10 +71,45 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           onChanged: c.setOnlyFlagged,
           label: Text('Only flagged lines (${s.flaggedCount})', style: t.body),
         ),
+        if (s.hintCount > 0)
+          TickBox(
+            key: const Key('show-hints'),
+            value: s.showHints,
+            onChanged: c.setShowHints,
+            label: Text('Show minor hints', style: t.body),
+          ),
         if (!s.lines.evaluated)
           Text('Not checked yet: flags come from the check after dubbing.', style: t.caption1),
+        if (s.lines.dubbed && !_describe)
+          PushButton(
+            key: const Key('describe-open'),
+            controlSize: ControlSize.small,
+            secondary: true,
+            onPressed: () => setState(() => _describe = true),
+            child: const Text('Describe a problem…'),
+          ),
       ]),
       const SizedBox(height: 8),
+      if (widget.quickForm != null || _describe)
+        LayoutBuilder(builder: (context, c) {
+          // never more than about half of the panel: the lines stay visible
+          final max = (MediaQuery.sizeOf(context).height * 0.4).clamp(160.0, 420.0);
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: max),
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ?widget.quickForm,
+                if (_describe)
+                  DescribeBox(
+                    jobId: widget.jobId,
+                    state: s,
+                    atS: widget.atS ?? () => null,
+                    onClose: () => setState(() => _describe = false),
+                  ),
+              ]),
+            ),
+          );
+        }),
       Expanded(
         child: shown.isEmpty
             ? Center(child: Text(s.onlyFlagged ? 'No flagged lines. 🎉' : 'No lines.', style: t.body))
@@ -88,6 +134,9 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                     onEdit: () => setState(() => _editing = _editing == l.id ? null : l.id),
                     onDone: () => setState(() => _editing = null),
                     controller: c,
+                    versionsOpen: _versions.contains(l.id),
+                    onVersions: () => setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
+                    jobId: widget.jobId,
                   );
                 },
               ),
@@ -111,12 +160,16 @@ class _LineTile extends StatelessWidget {
     required this.onEdit,
     required this.onDone,
     required this.controller,
+    required this.versionsOpen,
+    required this.onVersions,
+    required this.jobId,
   });
 
   final ReviewLine line, original;
   final ReviewState state;
-  final bool current, editing, afterDubEnd;
-  final VoidCallback onTap, onEdit, onDone;
+  final bool current, editing, afterDubEnd, versionsOpen;
+  final VoidCallback onTap, onEdit, onDone, onVersions;
+  final String jobId;
   final ValueChanged<bool> onPlay;
   final Review controller;
 
@@ -153,12 +206,27 @@ class _LineTile extends StatelessWidget {
                   if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
                   for (final f in _distinct(l.flags))
                     Badge(flagText(f), CupertinoColors.systemOrange, key: Key('flag-${l.id}-$f')),
+                  if (state.showHints)
+                    for (final f in _distinct(l.hints, skip: l.flags))
+                      Badge(flagText(f), CupertinoColors.systemGrey, key: Key('hint-${l.id}-$f')),
                 ]),
                 const SizedBox(height: 4),
                 Text(l.subText, style: t.caption1.copyWith(color: dim)),
                 const SizedBox(height: 2),
                 Text(l.skip ? '(the original voice is kept)' : l.dubText, key: Key('dub-${l.id}'), style: t.body),
-                if (l.heard != null && l.flags.contains('wrong_words'))
+                if (l.pending && (l.take != null || l.emotion != original.emotion))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Fix: ${[
+                        if (l.emotion != original.emotion && l.emotion != null) 'sound ${l.emotion}',
+                        if (l.take != null) l.take!.text,
+                      ].join(', ')}',
+                      key: Key('take-${l.id}'),
+                      style: t.caption1.copyWith(color: CupertinoColors.activeBlue),
+                    ),
+                  ),
+                if (l.heard != null && (l.flags.contains('wrong_words') || l.hints.contains('wrong_words')))
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text('Heard: "${l.heard}"', style: t.caption1.copyWith(color: dim, fontStyle: FontStyle.italic)),
@@ -173,16 +241,19 @@ class _LineTile extends StatelessWidget {
             _small('▶ Original', () => onPlay(true), Key('play-orig-${l.id}')),
             if (!original.skip) _small('▶ Dub', () => onPlay(false), Key('play-dub-${l.id}')),
             _small(editing ? 'Close' : 'Fix…', onEdit, Key('fix-${l.id}')),
+            if (l.versions > 0)
+              _small(versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})', onVersions, Key('versions-${l.id}')),
           ]),
         ),
+        if (versionsOpen) LineVersions(jobId: jobId, line: l),
         if (editing) _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
       ]),
     );
   }
 
   /// One badge per wording (two checks can say the same thing in plain words).
-  static List<String> _distinct(List<String> flags) {
-    final seen = <String>{};
+  static List<String> _distinct(List<String> flags, {List<String> skip = const []}) {
+    final seen = {for (final f in skip) flagText(f)};
     return [for (final f in flags) if (seen.add(flagText(f))) f];
   }
 
@@ -320,7 +391,7 @@ class _ApplyBar extends StatelessWidget {
     final t = MacosTheme.of(context).typography;
     final n = state.pendingCount;
     final err = state.error;
-    if (n == 0 && err == null) return const SizedBox.shrink();
+    if (n == 0 && err == null && state.undo.isEmpty) return const SizedBox.shrink();
     return Container(
       key: const Key('apply-bar'),
       margin: const EdgeInsets.only(top: 8),
@@ -349,15 +420,25 @@ class _ApplyBar extends StatelessWidget {
             child: Text('${err.message} ${err.action}', key: const Key('apply-error'),
                 style: t.caption1.copyWith(color: CupertinoColors.systemRed)),
           ),
-        if (n > 0) ...[
+        if (n == 0 && state.undo.isNotEmpty) Text('No fixes waiting.', style: t.caption1),
+        if (n > 0 || state.undo.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [
+            if (n > 0)
             PushButton(
               key: const Key('apply'),
               controlSize: ControlSize.regular,
               onPressed: busy || state.applying ? null : controller.apply,
               child: Text(state.applying ? 'Starting…' : 'Apply fixes'),
             ),
+            if (state.undo.isNotEmpty)
+              PushButton(
+                key: const Key('undo'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: state.applying ? null : controller.undo,
+                child: const Text('Undo'),
+              ),
             if (state.fixes.isNotEmpty || state.nameFixes.isNotEmpty)
               PushButton(
                 key: const Key('discard'),

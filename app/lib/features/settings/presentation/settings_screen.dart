@@ -528,7 +528,7 @@ class _GpuOrder extends ConsumerWidget {
         ? (test.ok, test.ok ? test.message : '${test.message}${(test.action ?? '').isEmpty ? '' : '  ${test.action}'}')
         : scan == null
         ? (null, null)
-        : (scan.status == 'ready', scan.status == 'ready' ? (scan.quota ?? 'Ready') : (scan.message ?? 'Not set up'));
+        : (scan.status == 'ready', scan.status == 'ready' ? (scan.quota ?? scan.note ?? 'Ready') : (scan.message ?? 'Not set up'));
     if (text == null) return const SizedBox.shrink();
     final color = ok! ? CupertinoColors.systemGreen : CupertinoColors.systemOrange;
     return Padding(

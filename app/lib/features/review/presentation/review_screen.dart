@@ -11,6 +11,7 @@ import '../../queue/presentation/job_tile.dart' show timeLeft;
 import '../application/review_controller.dart';
 import '../data/dub_player.dart';
 import 'player_panel.dart';
+import 'quick_fix.dart';
 import 'review_panel.dart';
 
 /// Watch a finished or partial dub and fix lines (PRODUCT_SPEC §5.4, §5.5).
@@ -59,6 +60,10 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
   int? _subs;
   int? _current;
   StreamSubscription<Duration>? _pos, _lineStop;
+
+  /// Picked on the timeline's lines lane, and the quick fix chosen for it (while its form is open).
+  LaneSelection? _sel;
+  String? _kind;
 
   @override
   void initState() {
@@ -127,6 +132,31 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     });
   }
 
+  void _select(ReviewState s, MediaInfo m, double from, double to) {
+    final ids = s.linesIn(from - m.lineOffsetS, to - m.lineOffsetS);
+    setState(() {
+      _sel = LaneSelection(ids, from < to ? from : to, from < to ? to : from);
+      _kind = null;
+    });
+    if ((to - from).abs() < 0.05) unawaited(_player.seek(Duration(milliseconds: (from * 1000).round())));
+  }
+
+  void _pick(String kind) {
+    final sel = _sel;
+    if (sel == null) return;
+    if (kind == 'cut_off' || kind == 'keep_original') {  // nothing to choose: a fix at once (Undo takes it back)
+      ref.read(reviewProvider(widget.jobId).notifier).quick(kind, sel.ids);
+      setState(() => _sel = null);
+      return;
+    }
+    setState(() => _kind = kind);
+  }
+
+  void _closeQuick() => setState(() {
+        _sel = null;
+        _kind = null;
+      });
+
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
@@ -171,6 +201,9 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
               setState(() => _subs = i);
               _player.setSubtitles(i);
             },
+            selection: _sel == null ? null : (_sel!.from, _sel!.to),
+            onSelect: s.lines.dubbed ? (a, b) => _select(s, media, a, b) : null,
+            menu: _sel == null || _kind != null ? null : QuickMenu(selection: _sel!, onPick: _pick, onClose: _closeQuick),
           );
     final panel = ReviewPanel(
       jobId: widget.jobId,
@@ -179,6 +212,17 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       busy: busy,
       onJump: _jump,
       onPlayLine: _playLine,
+      atS: () => _player.positionNow.inMilliseconds / 1000,
+      quickForm: _sel != null && _kind != null
+          ? QuickFixForm(
+              key: ValueKey('quick-${_kind!}-${_sel!.ids.join(',')}'),
+              jobId: widget.jobId,
+              kind: _kind!,
+              ids: _sel!.ids,
+              state: s,
+              onDone: _closeQuick,
+            )
+          : null,
     );
 
     return Padding(

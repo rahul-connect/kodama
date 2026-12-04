@@ -30,6 +30,7 @@ from ..paths import DATA_ROOT
 from ..providers import gpu as gpus
 from ..providers.remote import RemoteGPU
 from .appdata import logs_dir
+from . import timings
 from .events import ErrorInfo
 from .states import InvalidTransition, State
 from .store import Job, Store
@@ -406,8 +407,9 @@ class Runner:
         done, total = len(report["chunks"]), report.get("chunks_total") or len(report["chunks"])
         prog = {"stage": "dubbing", "chunk": done, "chunks": total, "results_zip": str(zip_path.resolve()),
                 "dub_end": report.get("dub_end"), "gpu_hours_added": round(hours, 2)}
-        if j.progress.get("remote"):
-            prog["remote"] = j.progress["remote"]
+        for k in ("remote", "plan", "redub_lines", "gpu_tried"):
+            if j.progress.get(k):
+                prog[k] = j.progress[k]
         if j.state != S.DUBBING:
             j = self.move(j, S.DUBBING, j.state, "results imported", progress=prog)
         else:
@@ -437,6 +439,15 @@ class Runner:
             raise Stopped("partial: waiting for more GPU results")
         self.move(j, S.EVALUATING, S.ASSEMBLING, output=mkv)
 
+    def record_timings(self, j: Job) -> None:
+        """Keep this run's real times for the next re-dub estimate (core/timings.py)."""
+        try:
+            rep = DATA_ROOT / "work" / "clips" / (j.clip_id or "-") / "results" / "report.json"
+            report = json.loads(rep.read_text()) if rep.exists() else None
+            timings.record(j, self.store.history(j.id), report, j.progress.get("redub_lines"))
+        except Exception as e:  # noqa: BLE001 - only the estimate depends on it
+            self.say(f"  (run times not saved: {e})")
+
     def deliver(self, j: Job, mkv: Path) -> str:
         """Copy to the job's output folder as '<name> [EN dub].mkv' (PRODUCT_SPEC §5.2)."""
         d = Path(j.output_dir)
@@ -458,5 +469,6 @@ class Runner:
             if code:  # the dub itself is fine: a failed evaluation is a warning, not a failed job
                 self.store.bus.warning(j.id, "evaluate_failed", self.step_error("evaluate", code, out, j).message)
         self.move(self.store.get(j.id), S.DONE, S.EVALUATING, owner_pid=None)
+        self.record_timings(self.store.get(j.id))
         self.store.bus.finished(j.id, j.output)
         self.say(f"Done: {j.output}")

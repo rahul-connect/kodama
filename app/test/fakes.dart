@@ -113,7 +113,7 @@ class FakeEngineApi implements EngineApi {
       'gpu': [
         {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
         {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
-        {'id': 'manual', 'status': 'ready'},
+        {'id': 'manual', 'status': 'ready', 'note': 'You run the notebook yourself; its GPU time is not tracked here.'},
         {'id': 'local_nvidia', 'status': 'not_implemented'},
       ],
     },
@@ -149,7 +149,23 @@ class FakeEngineApi implements EngineApi {
   Future<SignInState> colabSignIn({String? code}) async {
     signins.add(code ?? 'begin');
     if (code == null) return const SignInState('needs_code', url: 'https://accounts.google.com/o/x');
-    return code == 'good' ? const SignInState('signed_in') : const SignInState('failed', message: 'Bad code.', action: 'Again.');
+    if (code == 'good') colabAccount = 'me@example.com';
+    return code == 'good'
+        ? SignInState('signed_in', account: colabAccount)
+        : const SignInState('failed', message: 'Bad code.', action: 'Again.');
+  }
+
+  /// Signed in to Colab as this account (null: signed out).
+  String? colabAccount;
+
+  @override
+  Future<SignInState> colabSignInState() async =>
+      colabAccount == null ? const SignInState('signed_out') : SignInState('signed_in', account: colabAccount);
+
+  @override
+  Future<void> colabSignOut() async {
+    signins.add('signout');
+    colabAccount = null;
   }
 
   @override
@@ -197,8 +213,13 @@ class FakeEngineApi implements EngineApi {
     patches.add(changes);
     for (final c in changes) {
       final l = lineJson.firstWhere((x) => x['id'] == c['id']);
+      const takeKeys = {'new_take', 'stronger_emotion', 'emotion_from', 'more_room'};
       for (final e in c.entries.where((e) => e.key != 'id')) {
-        l[e.key] = e.value;
+        if (takeKeys.contains(e.key)) {
+          l['take'] = {...((l['take'] as Map?) ?? const {}), e.key: e.value};
+        } else {
+          l[e.key] = e.value;
+        }
       }
       l['pending'] = true;
     }
@@ -227,6 +248,64 @@ class FakeEngineApi implements EngineApi {
         totalS: 540,
         setupS: 350,
         summary: 'About 9 min: GPU setup ~6 min, ${lineIds.length} lines ~2 min, finishing on this Mac ~1 min.');
+  }
+
+  // ---- M5b quick fixes
+  final List<String> quick = [];
+  Described described = const Described(
+    fixes: [
+      ProposedFix(line: 2, kind: 'wrong_emotion', change: {'new_take': true, 'stronger_emotion': true, 'emotion': 'excited'},
+          why: 'Ippo should sound fired up.'),
+      ProposedFix(line: 3, kind: 'keep_original', change: {'skip': true}, why: 'Keep the shout.'),
+    ],
+    names: [ProposedName(name: 'Aoki', say: 'Ah-oh-kee', lines: [2], why: 'The name was read wrong.')],
+    note: 'Could not turn into a fix: the music.',
+  );
+  Map<int, List<Map<String, dynamic>>> versionJson = {
+    2: [
+      {'version': 1, 'at': 1764850000.0, 'dub_text': 'F-F-Four times.', 'character': 'Ippo', 'emotion': 'nervous',
+       'skip': false, 'take': null, 'audio': true},
+    ],
+  };
+
+  @override
+  Future<List<VoiceMatch>> lineVoices(String id, int line) async {
+    quick.add('voices $line');
+    return const [VoiceMatch('Aoki', 0.74), VoiceMatch('Ippo', 0.41)];
+  }
+
+  @override
+  Future<AdaptedLine> adaptLine(String id, int line, String mode) async {
+    quick.add('adapt $line $mode');
+    return AdaptedLine(line: line, dubText: mode == 'shorter' ? 'Short $line.' : 'Readapted $line.', words: '2-3 words');
+  }
+
+  @override
+  Future<Described> describe(String id, String text, {double? atS}) async {
+    quick.add('describe $text @${atS?.toStringAsFixed(1)}');
+    return described;
+  }
+
+  @override
+  Future<List<LineVersion>> lineVersions(String id, int line) async =>
+      [for (final v in versionJson[line] ?? const <Map<String, dynamic>>[]) LineVersion.fromJson(v)];
+
+  @override
+  Future<Uint8List> versionAudio(String id, int line, int version) async {
+    quick.add('audio $line v$version');
+    return Uint8List.fromList([82, 73, 70, 70]);
+  }
+
+  @override
+  Future<LinesInfo> revertLine(String id, int line, int version) async {
+    quick.add('revert $line v$version');
+    final v = versionJson[line]!.firstWhere((x) => x['version'] == version);
+    final l = lineJson.firstWhere((x) => x['id'] == line);
+    l
+      ..['dub_text'] = v['dub_text']
+      ..['take'] = v['take']
+      ..['pending'] = true;
+    return _lines();
   }
 
   @override
@@ -262,11 +341,11 @@ Map<String, dynamic> demoMedia() => {
 List<Map<String, dynamic>> demoLines() => [
       {'id': 1, 'start': 0.85, 'end': 4.27, 'sub_text': 'How many title defenses have you fought as a Japan champion?',
        'dub_text': 'How many title defenses have you fought as a Japan champion?', 'character': 'Kamogawa',
-       'emotion': 'stern', 'skip': false, 'flags': <String>[], 'warnings': <String>[], 'heard': 'How many title defenses…'},
+       'emotion': 'stern', 'skip': false, 'flags': <String>[], 'hints': ['timing'], 'warnings': <String>[], 'heard': 'How many title defenses…'},
       {'id': 2, 'start': 5.1, 'end': 6.4, 'sub_text': 'F-F-Four times.', 'dub_text': 'F-F-Four times, Aoki.',
        'character': 'Ippo', 'emotion': 'nervous', 'skip': false,
-       'flags': ['wrong_words', 'timing', 'weak_voice_match', 'voice_mismatch'],
-       'warnings': <String>[], 'heard': 'Four times, Erky.'},
+       'flags': ['wrong_words', 'timing', 'weak_voice_match', 'voice_mismatch'], 'hints': ['inconsistent_voice'],
+       'warnings': <String>[], 'heard': 'Four times, Erky.', 'versions': 1},
       {'id': 3, 'start': 12.0, 'end': 14.5, 'sub_text': 'Now, choose one.', 'dub_text': 'Now, choose one.',
        'character': 'Kamogawa', 'emotion': 'calm', 'skip': false, 'flags': ['too_long'],
        'warnings': ['needs rewrite: too long'], 'heard': null},
@@ -402,4 +481,14 @@ class FakePlayer implements DubPlayer {
 
   @override
   Future<void> dispose() async => calls.add('dispose');
+}
+
+class FakeClipPlayer implements ClipPlayer {
+  final List<int> played = [];
+
+  @override
+  Future<void> play(Uint8List wav) async => played.add(wav.length);
+
+  @override
+  Future<void> dispose() async {}
 }

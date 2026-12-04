@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .. import glossary
 from ..paths import DATA_ROOT
-from . import preflight
+from . import preflight, timings
 from .progress import stage_seconds
 from .states import State as S
 
@@ -109,6 +109,84 @@ def eval_flags(m: dict) -> list[str]:
     return out
 
 
+# Severity: "flags" are strong problems (shown by default), "hints" minor ones. Voice checks are judged against
+# the character's own baseline in this clip: some voices always score low, so an absolute bar flags most lines.
+STRONG_WER = 0.4
+STRONG_TIMING_MS = 600
+STRONG_LENGTH = 1.3  # got/target (too long) or target/got (too short)
+VOICE_REL, VOICE_ABS = 0.6, 0.35
+VOICE_CODES = {"voice_mismatch": "voice_sim", "inconsistent_voice": "consistency"}
+
+
+def _median(xs: list[float]) -> float | None:
+    xs = sorted(xs)
+    if not xs:
+        return None
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def baselines(src: list[dict], metrics: dict[int, dict]) -> dict[tuple[str, str], float]:
+    """Median voice scores per (character, metric) in this clip."""
+    vals: dict[tuple[str, str], list[float]] = {}
+    for ln in src:
+        ch = ln.get("character") or (metrics.get(ln["id"]) or {}).get("speaker")
+        m = metrics.get(ln["id"]) or {}
+        for key, v in (("voice_sim", m.get("voice_sim")), ("consistency", m.get("consistency")),
+                       ("worker_sim", ln.get("voice_sim"))):
+            if ch and isinstance(v, (int, float)):
+                vals.setdefault((ch, key), []).append(float(v))
+    return {k: med for k, v in vals.items() if (med := _median(v)) is not None}
+
+
+def _low_voice(value, ch: str | None, key: str, base: dict) -> bool:
+    if not isinstance(value, (int, float)):
+        return False
+    med = base.get((ch, key)) if ch else None
+    return value < VOICE_ABS and (med is None or value < VOICE_REL * med)
+
+
+def line_flags(ln: dict, m: dict, doubt: bool, base: dict) -> tuple[list[str], list[str]]:
+    """(strong flags, minor hints) of one dubbed line."""
+    strong: list[str] = []
+    minor: list[str] = []
+
+    def add(code: str, is_strong: bool) -> None:
+        if code in strong or code in minor:
+            if is_strong and code in minor:
+                minor.remove(code)
+                strong.append(code)
+            return
+        (strong if is_strong else minor).append(code)
+
+    ch = ln.get("character") or m.get("speaker")
+    if nr := ln.get("needs_rewrite"):
+        long = nr.get("problem") == "too long"
+        t, g = nr.get("target_s"), nr.get("got_s")
+        ratio = (g / t if long else t / g) if t and g else None
+        add("too_long" if long else "too_short", ratio is None or ratio >= STRONG_LENGTH)
+    if doubt:
+        add("wrong_voice?", False)
+    if isinstance(ln.get("voice_sim"), (int, float)) and ln["voice_sim"] < 0.3:
+        add("weak_voice_match", _low_voice(ln["voice_sim"], ch, "worker_sim", base))
+    for code in eval_flags(m):
+        if code in ("no_voice", "japanese_left"):
+            add(code, True)
+        elif code == "wrong_words":
+            add(code, (m.get("wer") or 0) >= STRONG_WER)
+        elif code == "timing":
+            so, eo = m.get("start_off_ms"), m.get("end_off_ms")
+            add(code, so is not None and max(abs(so), abs(eo or 0)) > STRONG_TIMING_MS)
+        elif code in VOICE_CODES:
+            add(code, _low_voice(m.get(VOICE_CODES[code]), ch, VOICE_CODES[code], base))
+        elif code == "weak_delivery":
+            j = m.get("judge") or {}
+            add(code, bool(j) and min(j.get("emotion_match", 5), j.get("naturalness", 5)) <= 2)
+        else:
+            add(code, False)
+    return strong, minor
+
+
 # --------------------------------------------------------------------- series + names
 def stem(j) -> str:
     meta = _clip(j) / "job_meta.json"
@@ -199,7 +277,11 @@ def _last_stage_seconds(history: list[dict]) -> dict[S, float]:
     return out
 
 
-def redub_estimate(j, line_ids: list[int], history: list[dict]) -> dict:
+def redub_estimate(j, line_ids: list[int], history: list[dict], store=None) -> dict:
+    """What a re-dub of these lines takes. Calibrated from real runs on the job's GPU provider when there are
+    any (core/timings.py: setup, the fixed part of a re-dub's GPU stage, seconds per regenerated line, Mac
+    steps); otherwise from the pre-flight speeds. `stages` is the plan job.eta counts with while it runs, so
+    the time left starts at exactly this estimate."""
     gpu = j.options.get("gpu_type") or preflight.DEFAULT_GPU
     sp = preflight.speed_for(gpu, DATA_ROOT)
     lj = _clip(j) / "job" / "lines.json"
@@ -208,13 +290,25 @@ def redub_estimate(j, line_ids: list[int], history: list[dict]) -> dict:
     chosen = [ln for ln in meta["lines"] if ln["id"] in set(line_ids) and not ln.get("skip")]
     speech = sum(float(ln.get("target") or ln.get("duration") or 0) for ln in chosen)
     share = min(1.0, speech / max(1.0, video_s))
+    cal = timings.calibrate(store, j.gpu_provider, gpu) if store is not None else None
     setup = sp.session_fixed_s  # setup + model loads: once per GPU session
     gpu_s = sp.tts_per_speech_s * speech + sp.per_s.get("mix", 0.12) * video_s \
         + sum(v for k, v in sp.per_s.items() if k != "mix") * video_s * share + 20
+    if cal and cal["setup_s"]:
+        setup = cal["setup_s"]
+    if cal and cal["gpu_fixed_s"]:
+        per_line = cal["per_line_s"] or (sp.tts_per_speech_s * speech / len(chosen) if chosen else 8.0)
+        gpu_s = cal["gpu_fixed_s"] + per_line * len(chosen)
     last = _last_stage_seconds(history)
     guess = stage_seconds(j, None, None)
-    mac = sum(min(last.get(s, guess[s]), guess[s]) for s in (S.PREPARING, S.ASSEMBLING, S.EVALUATING)
-              if s != S.EVALUATING or j.options.get("evaluate", True))
+    mac_st = {}
+    for st in (S.PREPARING, S.ASSEMBLING, S.EVALUATING):
+        if st == S.EVALUATING and not j.options.get("evaluate", True):
+            mac_st[st.value] = 0.0
+            continue
+        real = (cal or {}).get("mac", {}).get(st.value)
+        mac_st[st.value] = real if real is not None else min(last.get(st, guess[st]), guess[st])
+    mac = sum(mac_st.values())
     total = setup + gpu_s + mac
 
     def mins(x: float) -> str:
@@ -225,5 +319,9 @@ def redub_estimate(j, line_ids: list[int], history: list[dict]) -> dict:
                f"{mins(gpu_s)}, finishing on this Mac {mins(mac)}.")
     if j.gpu_provider == "manual":
         summary += " You run the notebook yourself."
+    stages = {S.PREPARING.value: round(mac_st[S.PREPARING.value], 1), S.WAITING_GPU.value: round(setup, 1),
+              S.DUBBING.value: round(gpu_s, 1), S.ASSEMBLING.value: round(mac_st[S.ASSEMBLING.value], 1),
+              S.EVALUATING.value: round(mac_st[S.EVALUATING.value], 1)}
     return {"job": j.id, "lines": n, "gpu_provider": j.gpu_provider, "gpu": gpu, "setup_s": round(setup),
-            "gpu_s": round(gpu_s), "mac_s": round(mac), "total_s": round(total), "summary": summary}
+            "gpu_s": round(gpu_s), "mac_s": round(mac), "total_s": round(total), "summary": summary,
+            "stages": stages, "calibrated_from": (cal or {}).get("runs", 0)}

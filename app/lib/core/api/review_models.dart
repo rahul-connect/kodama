@@ -95,9 +95,12 @@ class ReviewLine {
     this.emotion,
     this.skip = false,
     this.flags = const [],
+    this.hints = const [],
     this.warnings = const [],
     this.heard,
     this.pending = false,
+    this.take,
+    this.versions = 0,
   });
 
   final int id;
@@ -105,12 +108,22 @@ class ReviewLine {
   final String subText, dubText;
   final String? character, emotion;
   final bool skip;
+  /// Strong problems (shown by default).
   final List<String> flags;
+
+  /// Minor hints (behind "Show minor hints").
+  final List<String> hints;
   final List<String> warnings;
   final String? heard;
 
   /// Fixed but not re-dubbed yet (saved in the engine).
   final bool pending;
+
+  /// The line's take fixes (new seed, stronger emotion, another emotion clip, more room), if any.
+  final LineTake? take;
+
+  /// How many earlier versions the engine keeps (`/lines/{line}/versions`).
+  final int versions;
 
   bool get flagged => flags.isNotEmpty;
 
@@ -124,11 +137,144 @@ class ReviewLine {
         emotion: j['emotion'] as String?,
         skip: j['skip'] as bool? ?? false,
         flags: [for (final f in (j['flags'] as List?) ?? const []) f as String],
+        hints: [for (final f in (j['hints'] as List?) ?? const []) f as String],
         warnings: [for (final w in (j['warnings'] as List?) ?? const []) w as String],
         heard: j['heard'] as String?,
         pending: j['pending'] as bool? ?? false,
+        take: j['take'] is Map ? LineTake.fromJson((j['take'] as Map).cast()) : null,
+        versions: j['versions'] as int? ?? 0,
       );
 }
+
+/// The take fixes of a line (`take` in `/lines`, the same words as the PATCH fields).
+class LineTake {
+  const LineTake({this.newTake = false, this.strongerEmotion = false, this.emotionFrom, this.moreRoom = false});
+
+  final bool newTake, strongerEmotion, moreRoom;
+  final int? emotionFrom;
+
+  factory LineTake.fromJson(Map<String, dynamic> j) => LineTake(
+        newTake: j['new_take'] as bool? ?? false,
+        strongerEmotion: j['stronger_emotion'] as bool? ?? false,
+        emotionFrom: j['emotion_from'] as int?,
+        moreRoom: j['more_room'] as bool? ?? false,
+      );
+
+  /// In plain words: "new take, stronger emotion (like line 12), more room".
+  String get text => [
+        if (newTake) 'new take',
+        if (strongerEmotion) 'stronger emotion',
+        if (emotionFrom != null) 'emotion like line $emotionFrom',
+        if (moreRoom) 'more room',
+      ].join(', ');
+}
+
+/// `GET /v1/jobs/{id}/lines/{line}/voices`: who the line's original voice sounds like.
+class VoiceMatch {
+  const VoiceMatch(this.character, this.score);
+
+  final String character;
+  final double score;
+
+  factory VoiceMatch.fromJson(Map<String, dynamic> j) =>
+      VoiceMatch(j['character'] as String, (j['score'] as num?)?.toDouble() ?? 0);
+}
+
+/// `POST /v1/jobs/{id}/lines/{line}/adapt`: a proposed English line (not saved).
+class AdaptedLine {
+  const AdaptedLine({required this.line, required this.dubText, this.words = ''});
+
+  final int line;
+  final String dubText, words;
+
+  factory AdaptedLine.fromJson(Map<String, dynamic> j) =>
+      AdaptedLine(line: j['line'] as int, dubText: j['dub_text'] as String? ?? '', words: j['words'] as String? ?? '');
+}
+
+/// One fix proposed by `POST /v1/jobs/{id}/describe`.
+class ProposedFix {
+  const ProposedFix({required this.line, required this.kind, required this.change, this.why = ''});
+
+  final int line;
+  final String kind; // wrong_voice | wrong_words | too_fast | cut_off | wrong_emotion | keep_original
+  final Map<String, Object?> change; // the PATCH fields
+  final String why;
+
+  factory ProposedFix.fromJson(Map<String, dynamic> j) => ProposedFix(
+        line: j['line'] as int,
+        kind: j['kind'] as String,
+        change: ((j['change'] as Map?) ?? const {}).cast<String, Object?>(),
+        why: j['why'] as String? ?? '',
+      );
+}
+
+class ProposedName {
+  const ProposedName({required this.name, required this.say, this.lines = const [], this.why = ''});
+
+  final String name, say, why;
+  final List<int> lines;
+
+  factory ProposedName.fromJson(Map<String, dynamic> j) => ProposedName(
+        name: j['name'] as String,
+        say: j['say'] as String,
+        lines: [for (final i in (j['lines'] as List?) ?? const []) i as int],
+        why: j['why'] as String? ?? '',
+      );
+}
+
+class Described {
+  const Described({this.fixes = const [], this.names = const [], this.note = ''});
+
+  final List<ProposedFix> fixes;
+  final List<ProposedName> names;
+  final String note;
+
+  factory Described.fromJson(Map<String, dynamic> j) => Described(
+        fixes: [for (final f in (j['fixes'] as List?) ?? const []) ProposedFix.fromJson((f as Map).cast())],
+        names: [for (final n in (j['names'] as List?) ?? const []) ProposedName.fromJson((n as Map).cast())],
+        note: j['note'] as String? ?? '',
+      );
+}
+
+/// One earlier version of a line (`/lines/{line}/versions`).
+class LineVersion {
+  const LineVersion({
+    required this.version,
+    required this.dubText,
+    this.character,
+    this.emotion,
+    this.skip = false,
+    this.take,
+    this.audio = false,
+  });
+
+  final int version;
+  final String dubText;
+  final String? character, emotion;
+  final bool skip, audio;
+  final LineTake? take;
+
+  factory LineVersion.fromJson(Map<String, dynamic> j) => LineVersion(
+        version: j['version'] as int,
+        dubText: j['dub_text'] as String? ?? '',
+        character: j['character'] as String?,
+        emotion: j['emotion'] as String?,
+        skip: j['skip'] as bool? ?? false,
+        take: j['take'] is Map ? LineTake.fromJson((j['take'] as Map).cast()) : null,
+        audio: j['audio'] as bool? ?? false,
+      );
+}
+
+/// The quick-fix kinds in plain words (timeline menu, proposals).
+String fixKindText(String k) => switch (k) {
+      'wrong_voice' => 'Wrong voice',
+      'wrong_words' => 'Wrong words',
+      'too_fast' => 'Too fast',
+      'cut_off' => 'Cut off',
+      'wrong_emotion' => 'Wrong emotion',
+      'keep_original' => 'Keep original',
+      final other => other.replaceAll('_', ' '),
+    };
 
 class LinesInfo {
   const LinesInfo({

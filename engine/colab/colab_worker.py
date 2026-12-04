@@ -62,6 +62,8 @@ MIN_WPS, MAX_WPS = 2.0, 3.2  # same word budget as prepare (for rewrite suggesti
 REF_PAD = 0.10
 SHORT_REF_S = 1.5
 GAP_TO_NEXT = 0.05  # seconds kept free before the next dubbed line
+MAX_ROOM_S = 1.5  # a "cut off" fix may run on this far into free time after the Japanese end
+TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")  # per-line fixes from the app (absent = default)
 FADE_S = 0.08
 XFADE_S = 0.04  # crossfade between original vocals and a dubbed line
 DUCK_PAD_S = 0.05  # original vocals muted this much around each dubbed line's slot
@@ -522,7 +524,12 @@ def measure_voice(lines: list[dict], res: Path, job: Path, sep_cli: str, total: 
     by_time = sorted(lines, key=lambda l: l["place"])
     for k, ln in enumerate(by_time):
         nxt = by_time[k + 1]["place"] if k + 1 < len(by_time) else total
-        ln["runon"] = round(float(np.clip(nxt - GAP_TO_NEXT - ln["place_end"], 0.0, RUNON_S)), 3)
+        room = max(RUNON_S, min(MAX_ROOM_S, float(ln.get("room_s") or 0)))  # "cut off" fix: more of the gap
+        ln["runon"] = round(float(np.clip(nxt - GAP_TO_NEXT - ln["place_end"], 0.0, room)), 3)
+    by_id = {l["id"]: l for l in lines}
+    for ln in lines:  # "wrong emotion" fix: another clip of the same character as the emotion reference
+        if (o := by_id.get(ln.get("emo_ref_line"))) is not None and o is not ln:
+            ln["emo_ref_window"] = [o["place"], o["place_end"], o["start"], o["end"]]
     if shifts:
         log("vad", f"Japanese voice starts {np.median(shifts) * 1000:+.0f} ms after the subtitle (median over "
                    f"{len(shifts)} dubbed lines); English is placed there")
@@ -843,10 +850,31 @@ def atempo(src: Path, dst: Path, tempo: float) -> None:
 def ref_window(ln: dict, n_samples: int) -> tuple[int, int]:
     """Emotion reference = the Japanese voiced span (+pad). If that is short, widen to
     the subtitle slot so there is enough audio."""
-    a, b = ln["place"] - REF_PAD, ln["place_end"] + REF_PAD
-    if b - a < SHORT_REF_S:
-        a, b = min(a, ln["start"] - REF_PAD), max(b, ln["end"] + REF_PAD)
+    place, place_end, start, end = ln.get("emo_ref_window") or (ln["place"], ln["place_end"], ln["start"], ln["end"])
+    pad = 0.4 if ln.get("emo_wide") else REF_PAD  # "wrong emotion" fix: more of the original delivery
+    a, b = place - pad, place_end + pad
+    if b - a < SHORT_REF_S or ln.get("emo_wide"):
+        a, b = min(a, start - pad), max(b, end + pad)
     return max(0, int(round(a * SR))), min(n_samples, int(round(b * SR)))
+
+
+def take_fix(ln: dict) -> dict:
+    """The app's per-line fixes that change the take (empty for every other line: their keys stay the same)."""
+    return {k: ln[k] for k in TAKE_KEYS if ln.get(k) is not None}
+
+
+def seed_all(seed: int) -> None:
+    import random  # noqa: PLC0415
+
+    random.seed(seed)
+    np.random.seed(seed % 2**32)
+    try:
+        import torch  # noqa: PLC0415
+
+        torch.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+    except Exception:  # noqa: BLE001 - no torch (remix-only)
+        pass
 
 
 def tts_text(ln: dict) -> str:
@@ -870,6 +898,8 @@ def line_key(ln: dict, ref: tuple[int, int], sep_key: str) -> str:
         "vocals": sep_key,  # which audio + separation model the references came from
         "voice": VOICE_SETTINGS,
     }
+    if fix := take_fix(ln):
+        ident["take"] = fix  # only for fixed lines: every other line keeps its cache key
     return hashlib.sha1(json.dumps(ident, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
@@ -914,6 +944,8 @@ def process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key: 
     for attempt in range(VOICE_SETTINGS["takes"]):  # retake once if stretching can't fix it
         raw, trimmed = tmp / f"{lid}_raw{attempt}.wav", tmp / f"{lid}_trim{attempt}.wav"
         t = time.time()
+        if ln.get("take_seed") is not None:
+            seed_all(int(ln["take_seed"]) + attempt)
         tts.generate(spk, emo, text, raw, target)
         dt = time.time() - t
         gen_time += dt
@@ -1563,12 +1595,15 @@ def chunk_key(chunk: tuple[float, float], lines: list[dict], sep_key: str) -> st
                l.get("spk_ref_hash", "own")] for l in lines]]
     if cands := [REWRITE_CANDIDATES[l["id"]] for l in lines if l["id"] in REWRITE_CANDIDATES]:
         ident.append(cands)  # only then: a chunk without the Mac's rewrites keeps its key
+    if fixes := [[l["id"], take_fix(l)] for l in lines if take_fix(l)]:
+        ident.append(fixes)  # the same: only chunks with a fixed line get a new key
     return hashlib.sha1(json.dumps(ident, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 LINE_KEYS = ("id", "start", "end", "duration", "sub_text", "dub_text", "tts_text", "skip", "emotion_hint", "split_method",
              "place", "place_end", "voice_source", "jp_start", "jp_end", "speaker", "names", "character",
-             "character_confidence", "speaker_like", "character_override", "chant", "rewritten_from", "text_override")
+             "character_confidence", "speaker_like", "character_override", "chant", "rewritten_from", "text_override",
+             *TAKE_KEYS)
 
 
 def fmt_min(sec: float) -> str:

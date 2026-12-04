@@ -214,7 +214,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
           selected: p.id == chosen,
           enabled: p.id != 'local_nvidia' || (nvidia && st(p.id)?.status == 'ready'),
           recommended: p.id == 'colab' && !nvidia,
-          note: p.id == 'local_nvidia' ? null : st(p.id)?.quota,
+          note: p.id == 'local_nvidia' ? null : (st(p.id)?.quota ?? st(p.id)?.note),
           onTap: () => ref.read(prefsProvider.notifier).setGpu(p.id),
         ),
     ]);

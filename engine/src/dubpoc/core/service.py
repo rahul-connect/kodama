@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import random
 import re
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from ..paths import DATA_ROOT
 from . import review
+from . import versions as lineversions
 from ..providers import gpu as gpus
 from . import preflight
 from .runner import clip_id_for
@@ -23,9 +25,19 @@ S = State
 
 
 class BadRequest(Exception):
+    status = 400
+
     def __init__(self, code: str, message: str, action: str):
         super().__init__(message)
         self.code, self.message, self.action = code, message, action
+
+
+class NotFound(BadRequest):
+    status = 404
+
+
+class Unavailable(BadRequest):
+    status = 503
 
 
 def duration(file: str) -> float | None:
@@ -123,24 +135,22 @@ def lines(j: Job) -> dict:
     pend = {r["id"]: r for r in _read_overrides(j)["lines"] if "id" in r and "match" not in r and r.get("by") == "app"}
     metrics = review.eval_metrics(j) if report else {}
     renamed = review.name_pending(j, src) if report else set()
+    base = review.baselines(src, metrics) if report else {}
+    versions_count = lineversions.counts(j)
     out = []
     for ln in src:
-        flags = []
-        if ln.get("needs_rewrite"):
-            flags.append("too_long" if ln["needs_rewrite"].get("problem") == "too long" else "too_short")
-        if ln["id"] in doubt:
-            flags.append("wrong_voice?")
-        if isinstance(ln.get("voice_sim"), (int, float)) and ln["voice_sim"] < 0.3:
-            flags.append("weak_voice_match")
         m = metrics.get(ln["id"]) or {}
-        flags += [f for f in review.eval_flags(m) if f not in flags]
+        flags, hints = review.line_flags(ln, m, ln["id"] in doubt, base) if report else ([], [])
         row = {"id": ln["id"], "start": ln["start"], "end": ln["end"], "sub_text": ln["sub_text"],
                "dub_text": ln.get("dub_text", ""), "character": ln.get("character"),
-               "emotion": ln.get("emotion_hint"), "skip": bool(ln.get("skip")), "flags": flags,
+               "emotion": ln.get("emotion_hint"), "skip": bool(ln.get("skip")), "flags": flags, "hints": hints,
                "warnings": ln.get("warnings") or [], "heard": m.get("heard")}
-        if (r := pend.get(ln["id"])) and any(row[k] != v for k, v in _fields(r).items()):
+        row["take"] = _take(ln)
+        if (r := pend.get(ln["id"])) and (any(row[k] != v for k, v in _fields(r).items()) or _take(r) != row["take"]):
             row.update(_fields(r))
+            row["take"] = _take(r)
             row["pending"] = True
+        row["versions"] = versions_count.get(ln["id"], 0)
         if ln["id"] in renamed:
             row["pending"] = True
         out.append(row)
@@ -157,7 +167,27 @@ def _fields(rule: dict) -> dict:
     return {m[k]: v for k, v in rule.items() if k in m}
 
 
-PATCHABLE = {"dub_text": str, "character": str, "emotion": str, "skip": bool}
+PATCHABLE = {"dub_text": str, "character": str, "emotion": str, "skip": bool,
+             "new_take": bool, "stronger_emotion": bool, "more_room": bool, "emotion_from": (int, type(None))}
+MORE_ROOM_S = 1.5
+
+
+def _take(x: dict) -> dict | None:
+    """The take fixes of a line or rule in API words (None: none)."""
+    t = {"new_take": x.get("take_seed") is not None, "stronger_emotion": bool(x.get("emo_wide")),
+         "emotion_from": x.get("emo_ref_line"), "more_room": bool(x.get("room_s"))}
+    return t if any(v not in (None, False) for v in t.values()) else None
+
+
+def _set_take(r: dict, k: str, v) -> None:
+    key, val = {"new_take": ("take_seed", random.randrange(1, 2**31) if v else None),
+                "stronger_emotion": ("emo_wide", True if v else None),
+                "more_room": ("room_s", MORE_ROOM_S if v else None),
+                "emotion_from": ("emo_ref_line", v)}[k]
+    if val is None:
+        r.pop(key, None)
+    else:
+        r[key] = val
 
 
 def patch_lines(j: Job, changes: list[dict]) -> dict:
@@ -173,22 +203,53 @@ def patch_lines(j: Job, changes: list[dict]) -> dict:
         if not isinstance(c, dict) or c.get("id") not in known:
             raise BadRequest("line_not_found", f"No line {c.get('id') if isinstance(c, dict) else c!r} in this job.",
                              "Use the ids from GET /v1/jobs/{id}/lines.")
-        bad = [k for k in c if k != "id" and (k not in PATCHABLE or not isinstance(c[k], PATCHABLE[k]))]
+        bad = [k for k in c if k != "id" and (k not in PATCHABLE or not isinstance(c[k], PATCHABLE[k])
+                                              or (isinstance(c[k], bool) and PATCHABLE[k] is not bool)
+                                              or (k == "emotion_from" and c[k] is not None and (c[k] not in known or c[k] == c["id"])))]
         if bad:
             raise BadRequest("bad_field", f"Line {c['id']}: cannot change {', '.join(bad)} this way.",
-                             "Changeable: dub_text (text), character (text), emotion (text), skip (true/false).")
+                             "Changeable: dub_text (text), character (text), emotion (text), skip, new_take, "
+                             "stronger_emotion, more_room (true/false), emotion_from (another line's id or null).")
         r = next((x for x in rules if x.get("id") == c["id"] and "match" not in x and x.get("by") == "app"), None)
         if r is None:
             r = {"id": c["id"], "by": "app"}
             rules.append(r)  # after the hand-written rules: the app's fix wins
         for k, v in c.items():
-            if k != "id":
+            if k in ("new_take", "stronger_emotion", "more_room", "emotion_from"):
+                _set_take(r, k, v)
+            elif k != "id":
                 r["emotion_hint" if k == "emotion" else k] = v
+    _write_overrides(j, ov)
+    return lines(j)
+
+
+def _write_overrides(j: Job, ov: dict) -> None:
     p = _overrides_path(j)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(ov, ensure_ascii=False, indent=2) + "\n")
     tmp.replace(p)
+
+
+def revert_line(j: Job, lid: int, version: int) -> dict:
+    """Make an earlier version's settings the line's pending fix (docs/API.md "Line versions")."""
+    v = lineversions.get(j, lid, version)
+    if v is None:
+        raise NotFound("version_not_found", f"Line {lid} has no version {version}.",
+                       "Use the versions from GET /v1/jobs/{id}/lines/{line}/versions.")
+    ov = _read_overrides(j)
+    rules = ov.setdefault("lines", [])
+    r = next((x for x in rules if x.get("id") == lid and "match" not in x and x.get("by") == "app"), None)
+    if r is None:
+        r = {"id": lid, "by": "app"}
+        rules.append(r)
+    for k in lineversions.FIELDS:
+        if v.get(k) is not None:
+            r[k] = v[k]
+    for k in lineversions.TAKE_KEYS:
+        r.pop(k, None)
+    r.update(v.get("take") or {})
+    _write_overrides(j, ov)
     return lines(j)
 
 
@@ -218,7 +279,14 @@ def system(meter) -> dict:
 
     from ..providers.llm import default  # noqa: PLC0415
 
-    gpu_prov = [{**gpus.get(p).status(), "label": gpus.get(p).label, "quota": meter.quota_text(p)} for p in gpus.PROVIDERS]
+    gpu_prov = []
+    for p in gpus.PROVIDERS:
+        row = {**gpus.get(p).status(), "label": gpus.get(p).label}
+        if p == "manual":  # the user's own notebook session: nothing the engine can count
+            row["note"] = "You run the notebook yourself; its GPU time is not tracked here."
+        elif p != "local_nvidia":
+            row["quota"] = meter.quota_text(p)
+        gpu_prov.append(row)
     llm = [{"id": p["id"], "status": p.get("status") or "ready", "requests_today": p["requests_today"],
             "limit_per_day": p["limit_per_day"]} for p in default().status(meter)]
     osname = f"macOS {platform.mac_ver()[0]}" if mac else f"{platform.system()} {platform.release()}"

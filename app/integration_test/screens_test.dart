@@ -120,6 +120,30 @@ void main() {
       await capture(tester, '${label}_review_partial');
       await tester.tap(find.byKey(const Key('fix-2')));
       await capture(tester, '${label}_review_fix');
+      // M5b: a range on the lines lane → the quick-fix menu → a form; describe the problem; earlier versions
+      router.go('/review/j_done');
+      await capture(tester, '${label}_review_again');
+      final lane = tester.getRect(find.byKey(const Key('lane')));
+      Offset at(double s) => Offset(lane.left + lane.width * s / 81.19, lane.center.dy);
+      final g = await tester.startGesture(at(3));
+      await g.moveTo(at(5));
+      await g.moveTo(at(7));
+      await g.up();
+      await capture(tester, '${label}_review_quick_menu');
+      await tester.tap(find.byKey(const Key('quick-wrong_voice')));
+      await capture(tester, '${label}_review_quick_voice');
+      await tester.tap(find.byKey(const Key('quick-cancel')));
+      await tester.tap(find.byKey(const Key('describe-open')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('describe')), 'Ippo sounds bored, keep line 3');
+      await tester.tap(find.byKey(const Key('describe-go')));
+      await capture(tester, '${label}_review_describe');
+      await tester.tap(find.byKey(const Key('describe-close')));
+      await tester.pump();
+      await tester.scrollUntilVisible(find.byKey(const Key('versions-2')), 80,
+          scrollable: find.descendant(of: find.byKey(const Key('lines')), matching: find.byType(Scrollable)).first);
+      await tester.tap(find.byKey(const Key('versions-2')));
+      await capture(tester, '${label}_review_versions');
     });
   }
 

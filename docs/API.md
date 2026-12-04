@@ -49,9 +49,10 @@ telling the user what to do. The app shows it as-is.
 |---|---|
 | 400 | `bad_json`, `bad_request`, `bad_key`, `bad_option`, `bad_field`, `video_missing`, `unknown_provider`, `line_not_found`, `bad_name`, `not_prepared`, GPU provider errors |
 | 401 | `unauthorized` |
-| 404 | `job_not_found`, `not_found`, `no_output` |
+| 404 | `job_not_found`, `not_found`, `no_output`, `line_not_found` (in `/lines/{line}/…` paths), `version_not_found` |
 | 409 | `invalid_transition`, `job_busy` |
 | 501 | `not_implemented` (series editing, M6) |
+| 503 | `llm_unavailable` (no language model answered a quick fix) |
 | 500 | `internal_error` (details in `<app-data>/logs/engine.log`) |
 
 Job errors (in `job.error` and in `error` events) also use these codes:
@@ -88,6 +89,8 @@ Hardware scan, installed components and provider status.
  "data_root": "/Users/me/anime-dub-poc", "pid": 67291}
 ```
 GPU provider `status`: `ready`, `unavailable` (tool or token missing: see `message`), `not_implemented`.
+`quota` only where the engine can track it (Colab units, Kaggle hours); `manual` has a plain `note` instead
+(its GPU time is the user's own notebook session).
 
 ### `GET /v1/keys` · `PUT /v1/keys`
 The app hands its API keys (from the OS keychain) to the engine after every start. The engine keeps
@@ -202,7 +205,13 @@ After a GPU run these are the dubbed lines with flags; before it, the prepared s
 `flags` from the GPU run: `too_long`, `too_short`, `wrong_voice?`, `weak_voice_match`. From the evaluator
 (after `evaluating`): `timing` (starts/ends off the Japanese voice), `wrong_words` (what was heard differs from
 `dub_text`), `japanese_left`, `voice_mismatch`, `inconsistent_voice` (differs from the character's other lines),
-`loudness`, `weak_delivery` (the judge's emotion/naturalness score is low), `no_voice`. `warnings` are the worker's
+`loudness`, `weak_delivery` (the judge's emotion/naturalness score is low), `no_voice`.
+Each problem has a severity: `flags` holds only the **strong** ones (show them by default), `hints` the minor ones
+(behind "Show minor hints"). Strong: `no_voice`, `japanese_left`; `wrong_words` with ≥ 40 % of the words wrong;
+`timing` off by more than 0.6 s; `too_long`/`too_short` by ≥ 30 %; `weak_delivery` with a judge score ≤ 2;
+`voice_mismatch`/`inconsistent_voice`/`weak_voice_match` only when clearly below **that character's own baseline**
+(under 0.6 × the character's median in this clip and under 0.35). Everything else (including `wrong_voice?` and
+`loudness`) is a hint. A code is in at most one of the two lists. `warnings` are the worker's
 own words; `heard` is what speech recognition heard in the dub (`null` without an evaluation).
 `characters` are the job's characters (for "change character"); `series` the series the job belongs to.
 ```json
@@ -211,16 +220,62 @@ own words; `heard` is what speech recognition heard in the dub (`null` without a
  "characters": ["Kamogawa", "Ippo", "Yagi"],
  "lines": [
   {"id": 22, "start": 74.654, "end": 75.759, "sub_text": "Ryuhei Sawamura?", "dub_text": "Sawamura…?",
-   "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long", "weak_voice_match"],
+   "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long"], "hints": ["weak_voice_match"],
    "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"], "heard": "Sawamura?"}]}
 ```
 - PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`
-  (`skip: true` = keep the original voice for this line).
-  `{"lines": [{"id": 22, "dub_text": "Sawamura?", "emotion": "surprised"}]}`
+  (`skip: true` = keep the original voice for this line), and the take fixes (M5b):
+  `new_take` (true: a new random take, i.e. a new seed), `stronger_emotion` (true: a wider emotion reference, more of
+  the original delivery), `emotion_from` (the id of another line of the same character whose original clip becomes
+  the emotion reference; `null` = the line's own clip), `more_room` (true: the line may run on up to 1.5 s into the
+  free time after it, never into the next line's voice). `false`/`null` removes a take fix.
+  `{"lines": [{"id": 22, "dub_text": "Sawamura?", "emotion": "surprised"}, {"id": 7, "new_take": true, "stronger_emotion": true}]}`
+  A line with take fixes carries them in GET as `"take": {"new_take": true, "stronger_emotion": true, "emotion_from": null, "more_room": false}`.
+  Only lines with a take fix get a new cache key on the GPU; every other line stays cached.
+- Each line has `versions` (how many earlier versions are kept, see below).
 - The response is the lines as they are now. Changed lines carry `"pending": true` until the next re-dub
   (also lines whose name pronunciation changed, see `/names`).
 - Fixes are saved in the clip's `work/clips/<clip>/overrides.json` (rules with `"by": "app"`; they win
   over hand-written rules), so the CLI and the app share them.
+
+### Quick fixes (M5b): `GET /v1/jobs/{id}/lines/{line}/voices` · `POST /v1/jobs/{id}/lines/{line}/adapt` · `POST /v1/jobs/{id}/describe`
+The player's timeline menu (Wrong voice / Wrong words / Too fast / Cut off / Wrong emotion / Keep original) turns
+into ordinary line fixes (`PATCH /lines` fields above), collected by the app and applied in one re-dub. A range on
+the timeline selects every line it touches (the app does that from `/lines` and `line_offset_s`). Three helpers:
+
+- **voices** — which characters the line's original (Japanese) voice sounds like, best first, compared with each
+  character's voice bank (speaker embeddings on this Mac, no GPU). `[]` before the first GPU run.
+  `{"line": 7, "matches": [{"character": "Ippo", "score": 0.71}, {"character": "Kamogawa", "score": 0.32}]}` (at most 3)
+- **adapt** — a new English line from the LLM (Gemini → Groq fallback), **not saved**: the app shows it in the
+  editable text. Body `{"mode": "subtitle"}` (re-adapt from the subtitle) or `{"mode": "shorter"}` (a shorter line
+  that fits the Japanese timing). → `{"line": 7, "dub_text": "Sounds tasty.", "target_s": 1.2, "words": "1-3 words",
+  "provider": "gemini-2.5-flash"}`. Errors: `503 llm_unavailable` (no provider answered; message + what to do).
+- **describe** — the user's own words → proposed fixes, **never saved or applied**: the app lists them for
+  confirmation. Body `{"text": "Ippo sounds bored at 12:40, and Sendo's name is wrong", "at_s": 760.2}` (`at_s`:
+  the player position, optional; times in the text are video times). →
+  ```json
+  {"fixes": [{"line": 31, "kind": "wrong_emotion", "change": {"new_take": true, "stronger_emotion": true,
+              "emotion": "excited"}, "why": "Ippo at 12:40 should sound fired up, not bored."}],
+   "names": [{"name": "Sendo", "say": "Sen-doh", "lines": [33, 40], "why": "The name was read wrong."}],
+   "note": "", "provider": "gemini-2.5-flash"}
+  ```
+  `kind` is one of `wrong_voice`, `wrong_words`, `too_fast`, `cut_off`, `wrong_emotion`, `keep_original`; `change`
+  is the PATCH fields the fix would set (for `too_fast` the shorter text is already in `dub_text`). `names` are
+  name-spelling changes (`PATCH /names`). `note` explains anything that could not be turned into a fix.
+  Errors: `400 bad_request` (empty / over 1000 chars), `503 llm_unavailable`.
+
+### Line versions: `GET /v1/jobs/{id}/lines/{line}/versions` · `GET …/versions/{n}/audio` · `POST …/versions/{n}/revert`
+Before a re-dub changes a line, the engine keeps the line as it was: its text, character, emotion, keep-original,
+take fixes, and its generated voice (`audio`). Oldest first; the current line is not in the list.
+```json
+{"line": 7, "versions": [{"version": 1, "at": 1764850000.5, "dub_text": "S-Sounds tasty.", "character": "Ippo",
+  "emotion": "nervous", "skip": false, "take": null, "audio": true}]}
+```
+- `…/audio`: that version's voice alone (`audio/wav`; `404` when it was not kept).
+- `…/revert`: makes that version's settings the line's pending fix (as a PATCH would) → the lines (like PATCH).
+  The next "Apply fixes" re-dubs it with those settings; a version made with a fixed seed (`new_take`) comes back
+  as the same take, an older one is generated again with the same text, voice and emotion.
+- Errors: `404 version_not_found`.
 
 ### `GET /v1/jobs/{id}/names` · `PATCH /v1/jobs/{id}/names`
 How the names in this job are pronounced: one spelling for the voice model per name, for the whole series
@@ -238,14 +293,19 @@ automatic checks. → the same as GET. Errors: `400 bad_name` (not a name of thi
 GET: what a re-dub of these lines would take, before starting it (all of it is one GPU run):
 ```json
 {"job": "j_6ada80", "lines": 2, "gpu_provider": "colab", "gpu": "Tesla T4",
- "setup_s": 350, "gpu_s": 95, "mac_s": 70, "total_s": 515,
- "summary": "About 9 min: GPU setup ~6 min, 2 lines ~2 min, finishing on this Mac ~1 min."}
+ "setup_s": 397, "gpu_s": 210, "mac_s": 87, "total_s": 694, "calibrated_from": 4,
+ "stages": {"preparing": 4, "waiting_gpu": 397, "dubbing": 210, "assembling": 3, "evaluating": 80},
+ "summary": "About 12 min: GPU setup ~7 min, 2 lines ~4 min, finishing on this Mac ~1 min."}
 ```
+Calibrated from real runs on the job's GPU provider (`calibrated_from` = how many; 0 = the pre-flight's speeds):
+every finished run keeps its wall-clock seconds per state, the GPU, and each regenerated line's generation
+seconds in `<app-data>/timings.json` (older runs are read from the job history). `stages` is the plan the
+running re-dub's `job.eta` counts with, so the time left starts at `total_s` and only counts down.
 POST body (optional): `{"line_ids": [22]}`. For a job that is `done`, `partial` or `failed`: → `queued` → the
 full pipeline with the saved fixes and name spellings, in one GPU run. Prepare applies them, and the GPU
 regenerates only lines whose text, voice or keep-original changed; the rest come from the cache (Colab keeps a
 copy of each job's cache). The new video replaces the old one at the same path when it is ready (the old file
-is not changed in place, so a player that has it open keeps working). `job.eta` counts with the re-dub estimate.
+is not changed in place, so a player that has it open keeps working). `job.eta` counts with the re-dub estimate's `stages`.
 → `202` with the job. While the job is running → `409 job_busy`.
 
 ### `GET /v1/storage` · `POST /v1/storage/cleanup`
@@ -272,12 +332,16 @@ login valid), `kaggle` (is the token accepted), `manual`, `local_nvidia`. Always
 `source` (keys only): where the key comes from, as in `/v1/keys`. Codes: `key_missing`, `key_rejected`,
 `unreachable`, `<tool>_cli_missing`, the GPU codes above.
 
-### `GET|POST /v1/providers/colab/signin`
-The one-time Google login of the Colab tool, in two steps. The code and tokens are never logged.
-1. `POST {}` → `{"state": "signed_in"}` (already), or `{"state": "needs_code", "url": "https://accounts.google.com/…"}`:
-   open the URL; the user signs in and Google shows a code.
-2. `POST {"code": "4/0A…"}` → `{"state": "signed_in"}` or `{"state": "failed", "message": "…", "action": "…"}`.
-`GET` → `{"state": "needs_code", "url": …}` while step 2 is waiting, else `{"state": "idle"}`.
+### `GET|POST|DELETE /v1/providers/colab/signin`
+The Google login of the Colab tool. The code and tokens are never logged or returned.
+- `GET` → `{"state": "signed_in", "account": "me@gmail.com"}` (`account` may be `null` when Google cannot be
+  asked right now), `{"state": "signed_out"}`, or `{"state": "needs_code", "url": …}` while a sign-in waits for its code.
+- Sign in, in two steps:
+  1. `POST {}` → `{"state": "signed_in", "account": …}` (already), or `{"state": "needs_code", "url": "https://accounts.google.com/…"}`:
+     open the URL; the user signs in and Google shows a code.
+  2. `POST {"code": "4/0A…"}` → `{"state": "signed_in", "account": …}` or `{"state": "failed", "message": "…", "action": "…"}`.
+- `DELETE` → `{"state": "signed_out"}`: removes this Mac's Colab login (the token in the macOS Keychain). Running
+  Colab jobs are not stopped; the next Colab job needs a new sign-in.
 
 ### `GET /v1/series` · `PATCH|DELETE /v1/series/{id}`
 Read-only until M6:

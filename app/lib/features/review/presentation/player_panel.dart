@@ -16,7 +16,19 @@ class PlayerPanel extends StatelessWidget {
     required this.subtitles,
     required this.onAudio,
     required this.onSubtitles,
+    this.selection,
+    this.onSelect,
+    this.menu,
   });
+
+  /// The selected stretch on the lines lane (video seconds), if any.
+  final (double, double)? selection;
+
+  /// Click (from == to) or drag on the lines lane, in video seconds.
+  final void Function(double from, double to)? onSelect;
+
+  /// The quick-fix menu for the selection, under the timeline.
+  final Widget? menu;
 
   final DubPlayer player;
   final MediaInfo media;
@@ -46,9 +58,12 @@ class PlayerPanel extends StatelessWidget {
           position: (snap.data ?? player.positionNow).inMilliseconds / 1000,
           media: media,
           lines: lines,
+          selection: selection,
+          onSelect: onSelect,
           onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
         ),
       ),
+      ?menu,
       if (media.partial && media.dubEndS != null)
         Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -141,7 +156,8 @@ class _Menu<T> extends StatelessWidget {
 }
 
 /// The time bar: click or drag to seek. Chapter starts are ticks, flagged lines orange marks, fixed lines
-/// blue marks; in a partial dub the part after the end of the dub is hatched.
+/// blue marks; in a partial dub the part after the end of the dub is hatched. Above it, the lines lane: one
+/// block per dubbed line; click a moment or drag a range there to pick lines for a quick fix.
 class Timeline extends StatelessWidget {
   const Timeline({
     super.key,
@@ -150,15 +166,27 @@ class Timeline extends StatelessWidget {
     required this.media,
     required this.lines,
     required this.onSeek,
+    this.selection,
+    this.onSelect,
   });
 
   final double duration, position;
   final MediaInfo media;
   final List<ReviewLine> lines;
   final ValueChanged<double> onSeek;
+  final (double, double)? selection;
+  final void Function(double from, double to)? onSelect;
 
   @override
   Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (onSelect != null)
+        _Lane(duration: duration, media: media, lines: lines, selection: selection, onSelect: onSelect!),
+      _bar(context),
+    ]);
+  }
+
+  Widget _bar(BuildContext context) {
     final theme = MacosTheme.of(context);
     return LayoutBuilder(builder: (context, c) {
       void seekAt(double x) => onSeek((x / c.maxWidth).clamp(0.0, 1.0) * duration);
@@ -201,6 +229,109 @@ class Timeline extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+/// The lines lane above the time bar.
+class _Lane extends StatefulWidget {
+  const _Lane({required this.duration, required this.media, required this.lines, required this.selection, required this.onSelect});
+
+  final double duration;
+  final MediaInfo media;
+  final List<ReviewLine> lines;
+  final (double, double)? selection;
+  final void Function(double from, double to) onSelect;
+
+  @override
+  State<_Lane> createState() => _LaneState();
+}
+
+class _LaneState extends State<_Lane> {
+  double? _from, _to;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MacosTheme.of(context);
+    return LayoutBuilder(builder: (context, c) {
+      double at(double x) => (x / c.maxWidth).clamp(0.0, 1.0) * widget.duration;
+      final sel = _from != null && _to != null ? (_from!, _to!) : widget.selection;
+      return MacosTooltip(
+        message: 'Click a line or drag across lines to fix them',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.precise,
+          child: GestureDetector(
+            key: const Key('lane'),
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (d) => widget.onSelect(at(d.localPosition.dx), at(d.localPosition.dx)),
+            onHorizontalDragStart: (d) => setState(() => _from = _to = at(d.localPosition.dx)),
+            onHorizontalDragUpdate: (d) => setState(() => _to = at(d.localPosition.dx)),
+            onHorizontalDragEnd: (_) {
+              final (a, b) = (_from, _to);
+              setState(() => _from = _to = null);
+              if (a != null && b != null) widget.onSelect(a, b);
+            },
+            child: SizedBox(
+              height: 18,
+              child: CustomPaint(
+                size: Size(c.maxWidth, 18),
+                painter: _LanePainter(
+                  duration: widget.duration,
+                  blocks: [
+                    for (final l in widget.lines)
+                      (l.start + widget.media.lineOffsetS, l.end + widget.media.lineOffsetS,
+                          l.pending ? 2 : (l.skip ? 3 : (l.flagged ? 1 : 0))),
+                  ],
+                  selection: sel,
+                  accent: theme.primaryColor,
+                  plain: theme.brightness.isDark ? const Color(0x55FFFFFF) : const Color(0x33000000),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _LanePainter extends CustomPainter {
+  _LanePainter({required this.duration, required this.blocks, required this.selection, required this.accent, required this.plain});
+
+  final double duration;
+  final List<(double, double, int)> blocks; // start, end, kind: 0 plain, 1 flagged, 2 fix waiting, 3 original voice
+  final (double, double)? selection;
+  final Color accent, plain;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double x(double s) => (s / (duration <= 0 ? 1 : duration)).clamp(0.0, 1.0) * size.width;
+    if (selection case (final a, final b)) {
+      final l = x(a < b ? a : b), r = x(a < b ? b : a);
+      canvas.drawRect(Rect.fromLTRB(l - 1, 0, (r - l < 2 ? l + 2 : r) + 1, size.height), Paint()..color = accent.withValues(alpha: 0.25));
+    }
+    for (final (a, b, k) in blocks) {
+      final color = switch (k) {
+        1 => CupertinoColors.systemOrange,
+        2 => CupertinoColors.activeBlue,
+        3 => CupertinoColors.systemGrey,
+        _ => plain,
+      };
+      final l = x(a), r = x(b);
+      canvas.drawRRect(RRect.fromLTRBR(l, 5, (r - l < 2 ? l + 2 : r), size.height - 5, const Radius.circular(2)),
+          Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LanePainter o) =>
+      o.selection != selection || o.blocks.length != blocks.length || o.duration != duration || o.accent != accent ||
+      !_sameKinds(o.blocks, blocks);
+
+  static bool _sameKinds(List<(double, double, int)> a, List<(double, double, int)> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].$3 != b[i].$3) return false;
+    }
+    return true;
   }
 }
 

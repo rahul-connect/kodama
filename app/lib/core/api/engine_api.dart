@@ -50,6 +50,12 @@ abstract class EngineApi {
 
   /// No [code]: start (or check) the Colab sign-in. With [code]: finish it.
   Future<SignInState> colabSignIn({String? code});
+
+  /// Who is signed in to Colab on this Mac (signed_in + account | signed_out | needs_code).
+  Future<SignInState> colabSignInState();
+
+  /// Remove this Mac's Colab login.
+  Future<void> colabSignOut();
   Future<List<StorageItem>> storage();
   Future<int> cleanup(List<String> items);
 
@@ -66,6 +72,23 @@ abstract class EngineApi {
   Future<List<NameInfo>> setNames(String id, Map<String, String?> say);
   Future<RedubEstimate> redubEstimate(String id, List<int> lineIds);
   Future<Job> redub(String id, List<int> lineIds);
+
+  // ---- M5b quick fixes
+  /// Who the line's original voice sounds like, best first (at most 3).
+  Future<List<VoiceMatch>> lineVoices(String id, int line);
+
+  /// A new English line, not saved. [mode]: `subtitle` (re-adapt) or `shorter` (fits the Japanese timing).
+  Future<AdaptedLine> adaptLine(String id, int line, String mode);
+
+  /// The user's words → proposed fixes, never saved.
+  Future<Described> describe(String id, String text, {double? atS});
+  Future<List<LineVersion>> lineVersions(String id, int line);
+
+  /// The voice of an earlier version (WAV bytes).
+  Future<Uint8List> versionAudio(String id, int line, int version);
+
+  /// That version's settings become the line's pending fix → the lines.
+  Future<LinesInfo> revertLine(String id, int line, int version);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -159,6 +182,13 @@ class HttpEngineApi implements EngineApi {
       (d) => SignInState.fromJson(_map(d)));
 
   @override
+  Future<SignInState> colabSignInState() => _call(() => _dio.get('/providers/colab/signin',
+      options: Options(receiveTimeout: const Duration(minutes: 1))), (d) => SignInState.fromJson(_map(d)));
+
+  @override
+  Future<void> colabSignOut() => _call(() => _dio.delete('/providers/colab/signin'), (_) {});
+
+  @override
   Future<List<StorageItem>> storage() => _call(() => _dio.get('/storage'),
       (d) => [for (final i in (_map(d)['items'] as List)) StorageItem.fromJson((i as Map).cast<String, dynamic>())]);
 
@@ -196,6 +226,36 @@ class HttpEngineApi implements EngineApi {
   Future<RedubEstimate> redubEstimate(String id, List<int> lineIds) => _call(
       () => _dio.get('/jobs/$id/redub', queryParameters: {'line_ids': lineIds.join(',')}),
       (d) => RedubEstimate.fromJson(_map(d)));
+
+  @override
+  Future<List<VoiceMatch>> lineVoices(String id, int line) => _call(() => _dio.get('/jobs/$id/lines/$line/voices'),
+      (d) => [for (final m in (_map(d)['matches'] as List?) ?? const []) VoiceMatch.fromJson(_map(m))]);
+
+  @override
+  Future<AdaptedLine> adaptLine(String id, int line, String mode) => _call(
+      () => _dio.post('/jobs/$id/lines/$line/adapt',
+          data: {'mode': mode}, options: Options(receiveTimeout: const Duration(minutes: 2))),
+      (d) => AdaptedLine.fromJson(_map(d)));
+
+  @override
+  Future<Described> describe(String id, String text, {double? atS}) => _call(
+      () => _dio.post('/jobs/$id/describe',
+          data: {'text': text, 'at_s': ?atS}, options: Options(receiveTimeout: const Duration(minutes: 2))),
+      (d) => Described.fromJson(_map(d)));
+
+  @override
+  Future<List<LineVersion>> lineVersions(String id, int line) => _call(() => _dio.get('/jobs/$id/lines/$line/versions'),
+      (d) => [for (final v in (_map(d)['versions'] as List?) ?? const []) LineVersion.fromJson(_map(v))]);
+
+  @override
+  Future<Uint8List> versionAudio(String id, int line, int version) => _call(
+      () => _dio.get<List<int>>('/jobs/$id/lines/$line/versions/$version/audio',
+          options: Options(responseType: ResponseType.bytes)),
+      (d) => Uint8List.fromList(d as List<int>));
+
+  @override
+  Future<LinesInfo> revertLine(String id, int line, int version) =>
+      _call(() => _dio.post('/jobs/$id/lines/$line/versions/$version/revert'), (d) => LinesInfo.fromJson(_map(d)));
 
   @override
   Future<Job> redub(String id, List<int> lineIds) =>

@@ -313,6 +313,9 @@ def mark_chants(lines: list[dict[str, Any]], names: list[str]) -> list[int]:
     return found
 
 
+TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")  # the app's take fixes (colab_worker.TAKE_KEYS)
+
+
 def apply_overrides(lines: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:
     """Merge manual fixes from work/overrides.json.
 
@@ -339,7 +342,7 @@ def apply_overrides(lines: list[dict[str, Any]], path: Path) -> list[dict[str, A
             if "occurrence" in r and seen[i] != r["occurrence"]:
                 continue
             used[i] = True
-            for k in ("dub_text", "emotion_hint", "skip", "speaker_like", "character"):
+            for k in ("dub_text", "emotion_hint", "skip", "speaker_like", "character", *TAKE_KEYS):
                 if k in r:
                     ln["character_override" if k == "character" else k] = r[k]
             if "dub_text" in r and "skip" not in r:
