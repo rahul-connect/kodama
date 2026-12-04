@@ -93,6 +93,9 @@ abstract class EngineApi {
   // M6: series and the voice library
   Future<List<SeriesInfo>> listSeries();
   Future<SeriesGuess> guessSeries(String file);
+
+  /// M6b: the video's tracks and how its English is made (no GPU).
+  Future<SourceInfo> sourceInfo(String file);
   Future<SeriesInfo> setSeriesKeep(String id, bool keep);
 
   /// Deletes the voice library only (the name pronunciations stay) → bytes freed.
@@ -290,6 +293,11 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<SeriesGuess> guessSeries(String file) =>
       _call(() => _dio.post('/series/guess', data: {'file': file}), (d) => SeriesGuess.fromJson(_map(d)));
+
+  @override
+  Future<SourceInfo> sourceInfo(String file) =>
+      _call(() => _dio.post('/source', data: {'file': file}, options: Options(receiveTimeout: const Duration(minutes: 5))),
+          (d) => SourceInfo.fromJson(_map(d)));
 
   @override
   Future<SeriesInfo> setSeriesKeep(String id, bool keep) =>

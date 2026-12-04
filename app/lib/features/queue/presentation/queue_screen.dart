@@ -54,6 +54,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
   String? _editing;
   String? _seriesPick;
   final _newSeries = TextEditingController();
+  // M6b: what each staged file can be dubbed from (POST /v1/source); "Only English subtitles" mode
+  final Map<String, SourceInfo> _source = {};
+  final Set<String> _sourceFailed = {};
+  bool _subsOnly = false;
 
   @override
   void dispose() {
@@ -72,6 +76,25 @@ class _QueueViewState extends ConsumerState<QueueView> {
     } on ApiError {
       // no guess: the engine recognises the series from the file name by itself
     }
+  }
+
+  Future<void> _checkSource(String file) async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    try {
+      final s = await api.sourceInfo(file);
+      if (mounted) setState(() => _source[file] = s);
+    } on ApiError {
+      if (mounted) setState(() => _sourceFailed.add(file)); // the job itself still says what is wrong
+    }
+  }
+
+  /// Whether a staged file goes into this run (English-only videos cannot be dubbed; videos with English
+  /// subtitles need no subtitles-only run). Unknown yet: it goes, and the engine decides.
+  bool _usable(String f) {
+    final s = _source[f];
+    if (s == null) return true;
+    return _subsOnly ? s.canSubtitle : s.canDub;
   }
 
   String? _seriesOf(String f) => _chosen[f] ?? _guess[f]?.series.name;
@@ -100,6 +123,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         if (!_staged.contains(v)) {
           _staged.add(v);
           _guessSeries(v);
+          _checkSource(v);
         }
       }
       _note = skipped > 0 ? '$skipped file(s) skipped: not a video.' : null;
@@ -132,9 +156,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
       quality: prefs.quality,
       start: _clip ? _start.text.trim() : null,
       duration: duration,
+      subtitlesOnly: _subsOnly,
     );
     final groups = <String?, List<String>>{};
-    for (final f in _staged) {
+    for (final f in _staged.where(_usable)) {
       groups.putIfAbsent(_seriesOf(f), () => []).add(f); // one request per series
     }
     final done = <String>[];
@@ -152,6 +177,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
       for (final f in done) {
         _guess.remove(f);
         _chosen.remove(f);
+        _source.remove(f);
+        _sourceFailed.remove(f);
       }
       if (_editing != null && done.contains(_editing)) _editing = null;
     });
@@ -357,6 +384,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text('Any language → English for now', key: const Key('any-language'), style: t.caption1),
+        ),
         for (final (i, f) in _staged.indexed) ...[
           Row(
             children: [
@@ -369,6 +400,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               ),
             ],
           ),
+          _sourceLine(t, i, f),
           _seriesLine(t, i, f),
           if (_editing == f) _seriesEditor(t, f),
         ],
@@ -382,6 +414,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  TickBox(
+                    key: const Key('subs-only'),
+                    value: _subsOnly,
+                    onChanged: (v) => setState(() => _subsOnly = v),
+                    label: Text('Only English subtitles (no dub)', style: t.body),
+                  ),
+                  if (!_subsOnly)
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -434,14 +473,53 @@ class _QueueViewState extends ConsumerState<QueueView> {
             PushButton(
               key: const Key('dub'),
               controlSize: ControlSize.large,
-              onPressed: connected && !_busy ? _dub : null,
-              child: Text(_staged.length == 1 ? 'Dub' : 'Dub ${_staged.length} videos'),
+              onPressed: connected && !_busy && _staged.any(_usable) ? _dub : null,
+              child: Text(_actionLabel()),
             ),
           ],
         ),
       ],
     ),
   );
+
+  String _actionLabel() {
+    final n = _staged.where(_usable).length;
+    if (_subsOnly) return n <= 1 ? 'Make subtitles' : 'Make subtitles for $n videos';
+    return n <= 1 ? 'Dub' : 'Dub $n videos';
+  }
+
+  /// "Japanese audio · English subtitles", what may make it weaker, and why it cannot be dubbed.
+  Widget _sourceLine(MacosTypography t, int i, String f) {
+    final s = _source[f];
+    final grey = t.caption1.copyWith(color: CupertinoColors.secondaryLabel.resolveFrom(context));
+    final String text;
+    if (s != null) {
+      text = s.summary;
+    } else if (_sourceFailed.contains(f)) {
+      text = 'Tracks: checked when the job starts';
+    } else {
+      text = 'Checking the audio and subtitles…';
+    }
+    final blocked = s != null && !_usable(f);
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text, key: Key('source-$i'), style: t.caption1),
+          if (s?.note != null && !blocked) Text(s!.note!, key: Key('source-note-$i'), style: grey),
+          if (blocked)
+            Text(
+              _subsOnly
+                  ? 'Skipped: it already has English subtitles.'
+                  : '${s.reason ?? 'It cannot be dubbed.'}${s.canSubtitle ? ' Tick "Only English subtitles" for that.' : ''}',
+              key: Key('source-block-$i'),
+              style: t.caption1.copyWith(color: CupertinoColors.systemOrange.resolveFrom(context)),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _seriesLine(MacosTypography t, int i, String f) {
     final g = _guess[f];

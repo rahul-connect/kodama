@@ -31,7 +31,7 @@ from aiohttp import WSMsgType, web
 from .core import colab_account, quickfix
 from .core import versions as lineversions
 from .core import keys as appkeys
-from .core import preflight, review, service, storage, voicelib
+from .core import colab_share, preflight, review, service, storage, voicelib
 from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
@@ -195,9 +195,22 @@ async def body(request: web.Request) -> dict:
     return d
 
 
+def _colab_ready() -> bool:
+    try:
+        return gpus.get("colab").status().get("status") == "ready"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def job_out(eng: Engine, jid: str) -> dict:
     j = eng.store.get(jid)
-    return {**j.to_dict(), "running": eng.running(jid), "eta": eng.eta(j)}
+    r = j.progress.get("remote") or {}
+    waiting = j.state == S.WAITING_GPU or (j.state == S.DUBBING and r.get("remote_state") in ("queued", "starting", "setup"))
+    move_to = colab_share.move_offer(j, True, eng.store) if j.gpu_provider == "kaggle" else None
+    if move_to and not _colab_ready():
+        move_to = None
+    return {**j.to_dict(), "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
+            "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source")}
 
 
 async def in_thread(fn, *args):
@@ -246,7 +259,8 @@ async def create_jobs(request: web.Request) -> web.Response:
                     sub_track=o.get("sub_track"), subs=o.get("subs"), gpu=o.get("gpu", "manual"),
                     gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
                     evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"),
-                    gpu_fallback=o.get("gpu_fallback"), series=o.get("series"))
+                    gpu_fallback=o.get("gpu_fallback"), series=o.get("series"), mode=o.get("mode", "dub"),
+                    audio_track=o.get("audio_track"))
             finally:
                 st.close()
 
@@ -340,6 +354,23 @@ async def job_action(request: web.Request) -> web.Response:
         eng.run_job(j.id)
     else:
         eng.store.cancel(j.id)  # the thread stops its step; a Colab GPU is released
+    return web.json_response(job_out(eng, j.id))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/move")
+async def job_move(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    gpu = b.get("gpu")
+    if gpu not in gpus.PROVIDERS or gpu == j.gpu_provider:
+        raise service.BadRequest("bad_request", f"Cannot move this job to {gpu!r}.", "Send {\"gpu\": \"colab\"}.")
+    if j.state != S.WAITING_GPU:
+        raise InvalidTransition(j.id, j.state, S.WAITING_GPU)
+    eng.store.update(j.id, gpu_provider=gpu, progress={**j.progress, "notice": {
+        "message": f"Moved to {gpu.capitalize()}.", "details": f"Left the {j.gpu_provider} queue while waiting for a GPU."}})
+    if not eng.running(j.id):
+        eng.run_job(j.id)  # else the job's thread sees the move, leaves the old queue and starts there
     return web.json_response(job_out(eng, j.id))
 
 
@@ -588,6 +619,25 @@ async def guess_series(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(seriesmod.guess, f))
 
 
+@routes.post(f"/{API}/source")
+async def source_info(request: web.Request) -> web.Response:
+    """M6b: the video's tracks and how its English is made (docs/API.md)."""
+    from . import source  # noqa: PLC0415
+
+    b = await body(request)
+    f = b.get("file")
+    if not isinstance(f, str) or not f.strip():
+        raise service.BadRequest("bad_request", "\"file\" must be a video path.",
+                                 "Example: {\"file\": \"/Users/me/Videos/Episode 01.mkv\"}.")
+    p = Path(f).expanduser()
+    if not p.is_file():
+        raise service.BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
+    try:
+        return web.json_response(await in_thread(source.probe, p))
+    except ValueError as e:
+        raise service.BadRequest("not_a_video", str(e), "Pick a video file (mkv, mp4, …).") from e
+
+
 @routes.patch(f"/{API}/series/{{id}}")
 async def patch_series(request: web.Request) -> web.Response:
     name = _series(request)
@@ -746,14 +796,20 @@ def make_app(engine: Engine) -> web.Application:
         engine.loop = asyncio.get_running_loop()
 
         async def cleanup() -> None:  # unused voice libraries (docs/API.md "Automatic cleanup")
+            n = 0
             while True:
                 try:
-                    gone = await asyncio.get_running_loop().run_in_executor(None, voicelib.cleanup)
-                    for g in gone:
-                        log.info("voice library of %s deleted: not used for %d days", g, voicelib.UNUSED_DAYS)
+                    if n % 360 == 0:
+                        gone = await asyncio.get_running_loop().run_in_executor(None, voicelib.cleanup)
+                        for g in gone:
+                            log.info("voice library of %s deleted: not used for %d days", g, voicelib.UNUSED_DAYS)
+                    if stale := colab_share.stale_warm():  # a handed-over Colab session nobody took
+                        await asyncio.get_running_loop().run_in_executor(
+                            None, lambda s=stale: gpus.get("colab").release(None, {"session": s}))
                 except Exception:  # noqa: BLE001
-                    log.exception("voice library cleanup")
-                await asyncio.sleep(6 * 3600)
+                    log.exception("cleanup")
+                n += 1
+                await asyncio.sleep(60)
 
         app[CLEANUP] = asyncio.create_task(cleanup())
 

@@ -108,7 +108,7 @@ def load_version(label: str, mkv: Path, tmp: Path) -> tuple[Version, dict[str, P
     report["lines"].sort(key=lambda l: l["start"])
     v = Version(label, mkv, report, src)
     print(f"[{label}] {mkv.name}: {len(v.lines)} lines ({len(v.dubbed)} dubbed), report: {src}")
-    v.jp = muxer.original_audio(muxer.probe(mkv))  # there may be other original tracks (an English dub)
+    v.jp = muxer.original_audio(muxer.probe(mkv), lang=report.get("source_language"))  # there may be other original tracks (an English dub)
     v.E, v.J = ea.decode(mkv, "0:a:0"), ea.decode(mkv, f"0:{v.jp}")
     v.mkv_offset = report.get("mkv_lead_in", 0.0)  # a clip's copied video starts on an earlier keyframe
     if v.mkv_offset:

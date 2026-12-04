@@ -305,7 +305,7 @@ class _RedubBanner extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
           [
-            'Re-dubbing your fixes: ${j.state.label}',
+            'Re-dubbing your fixes: ${j.statusLabel}',
             if (pct != null) '$pct %',
             if (eta != null) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',
           ].join('  ·  '),

@@ -179,11 +179,11 @@ class Queue extends _$Queue {
     }
   }
 
-  Future<void> act(String id, String action) async {
+  Future<void> act(String id, String action, {String? gpu}) async {
     final api = _api;
     if (api == null) return;
     try {
-      _put(await api.action(id, action), clearLive: action == 'start' || action == 'cancel');
+      _put(await api.action(id, action, gpu: gpu), clearLive: action == 'start' || action == 'cancel' || action == 'move');
       state = state.copyWith(clearError: true);
     } on ApiError catch (e) {
       state = state.copyWith(lastError: e);

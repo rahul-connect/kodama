@@ -4,6 +4,7 @@ library;
 
 export 'review_models.dart';
 export 'series_models.dart';
+export 'source_models.dart';
 
 /// `{"error": {"code", "message", "action"}}`: every engine error, in a response or an event.
 class ApiError implements Exception {
@@ -90,7 +91,33 @@ class Job {
     this.percent,
     this.etaS,
     this.fetchedAt,
+    this.waiting = false,
+    this.notice,
+    this.moveTo,
+    this.source,
+    this.subtitlesOnly = false,
   });
+
+  /// M6b: only an English subtitle track is made (no dub, no GPU).
+  final bool subtitlesOnly;
+
+  /// The engine says the job waits for a GPU (any provider: allocation, a queue, Colab busy, setup).
+  final bool waiting;
+
+  /// One short line about where/how the job runs; the long provider text is [JobNotice.details].
+  final JobNotice? notice;
+
+  /// "colab": offer "Move to Colab" (the job waited long in the Kaggle queue and Colab is free).
+  final String? moveTo;
+
+  /// What the English script was made from (after preparing).
+  final JobSource? source;
+
+  /// Waiting for a GPU: show "Waiting", no percent, no bar.
+  bool get isWaiting => waiting || state == JobState.waitingGpu;
+
+  /// The stage in words ("Waiting for the GPU" while waiting, whatever the state).
+  String get statusLabel => isWaiting ? JobState.waitingGpu.label : state.label;
 
   final String id;
   final JobState state;
@@ -116,7 +143,7 @@ class Job {
 
   /// The percent to show: none while waiting for the GPU (allocation and setup), where an overall percent
   /// would read like dubbing progress.
-  int? get progressPercent => state == JobState.waitingGpu ? null : percent;
+  int? get progressPercent => isWaiting || state == JobState.queued ? null : percent;
   final double? etaS;
   final DateTime? fetchedAt;
 
@@ -146,6 +173,11 @@ class Job {
       chunks: (progress['chunks'] ?? remote['chunks']) as int?,
       stage: progress['stage'] as String?,
       createdAt: j['created_at'] as String?,
+      waiting: j['waiting'] == true,
+      notice: j['notice'] is Map ? JobNotice.fromJson((j['notice'] as Map).cast<String, dynamic>()) : null,
+      moveTo: j['move_to'] as String?,
+      source: j['source'] is Map ? JobSource.fromJson((j['source'] as Map).cast<String, dynamic>()) : null,
+      subtitlesOnly: o['mode'] == 'subtitles',
     );
   }
 
@@ -226,7 +258,11 @@ class EngineEvent {
 
 /// Options for `POST /v1/jobs` (all optional).
 class JobOptions {
-  const JobOptions({this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const [], this.series});
+  const JobOptions(
+      {this.gpu, this.start, this.duration, this.quality, this.gpuFallback = const [], this.series, this.subtitlesOnly = false});
+
+  /// M6b: only make an English subtitle track (`mode: subtitles`): no dub, no GPU.
+  final bool subtitlesOnly;
 
   /// `manual | colab | kaggle`.
   final String? gpu;
@@ -244,11 +280,13 @@ class JobOptions {
   /// The series the user confirmed or typed (M6); null: recognised from the file name.
   final String? series;
 
-  JobOptions withSeries(String? s) =>
-      JobOptions(gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: s);
+  JobOptions withSeries(String? s) => JobOptions(
+      gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: s,
+      subtitlesOnly: subtitlesOnly);
 
   Map<String, dynamic> toJson() => {
         if (series != null && series!.isNotEmpty) 'series': series,
+        if (subtitlesOnly) 'mode': 'subtitles',
         if (gpu != null) 'gpu': gpu,
         if (quality != null) 'quality': quality,
         if (gpuFallback.isNotEmpty) 'gpu_fallback': gpuFallback,
@@ -422,4 +460,25 @@ String bytesText(int b) {
   if (b < 1e6) return '${(b / 1e3).toStringAsFixed(0)} KB';
   if (b < 1e9) return '${(b / 1e6).toStringAsFixed(0)} MB';
   return '${(b / 1e9).toStringAsFixed(1)} GB';
+}
+
+class JobNotice {
+  const JobNotice(this.message, [this.details]);
+
+  final String message;
+  final String? details;
+
+  factory JobNotice.fromJson(Map<String, dynamic> j) => JobNotice(j['message'] as String? ?? '', j['details'] as String?);
+}
+
+/// `source` of a job: `subtitles` | `translated` | `transcribed`, the spoken language, a note.
+class JobSource {
+  const JobSource(this.mode, {this.language, this.note});
+
+  final String mode;
+  final String? language;
+  final String? note;
+
+  factory JobSource.fromJson(Map<String, dynamic> j) =>
+      JobSource(j['mode'] as String? ?? 'subtitles', language: j['language'] as String?, note: j['note'] as String?);
 }

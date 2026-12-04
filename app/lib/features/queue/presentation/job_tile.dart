@@ -25,6 +25,8 @@ class JobTile extends ConsumerWidget {
 
     final buttons = <Widget>[
       if (_canStart(j)) _btn(j.state == JobState.failed ? 'Try again' : 'Start', () => q.act(j.id, 'start'), key: Key('start-${j.id}')),
+      if (j.moveTo == 'colab')
+        _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
@@ -61,15 +63,19 @@ class JobTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _StateBadge(j.state),
+              _StateBadge(j.state, waiting: j.isWaiting),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
+            if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')
+              Text(_sourceText(j.source!), key: Key('source-${j.id}'), style: t.caption1),
             if (working || j.state == JobState.paused) ...[
               const SizedBox(height: 6),
               _Progress(view),
             ],
-            if (view.warning != null && j.state.isActive)
+            if (j.notice != null && j.state.isActive)
+              NoticeLine(j.notice!, id: j.id)
+            else if (view.warning != null && j.state.isActive)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
@@ -87,6 +93,14 @@ class JobTile extends ConsumerWidget {
 
   /// Where the job runs (or ran), in plain words.
   static String _where(Job j) {
+    if (j.subtitlesOnly) {
+      return switch (j.state) {
+        JobState.done => 'English subtitles added (no dub)',
+        JobState.failed => 'Stopped',
+        JobState.queued => 'Waiting to start: English subtitles only, on this Mac',
+        _ => 'Making English subtitles on this Mac (no dub, no GPU)',
+      };
+    }
     final p = providerName(j.gpuProvider);
     final manual = j.gpuProvider == 'manual';
     return switch (j.state) {
@@ -99,6 +113,11 @@ class JobTile extends ConsumerWidget {
       _ => manual ? 'Preparing on this Mac' : 'Running on your $p',
     };
   }
+
+  /// Where the English came from when the video had no English subtitles.
+  static String _sourceText(JobSource s) => s.mode == 'transcribed'
+      ? 'English made from the speech: the quality may be lower than with subtitles'
+      : 'English translated from the video\'s own subtitles';
 
   static bool _canStart(Job j) => switch (j.state) {
         JobState.queued || JobState.waitingGpu || JobState.dubbing => !j.running,
@@ -129,9 +148,9 @@ class _Progress extends StatelessWidget {
     final pct = j.progressPercent;
     final eta = view.live?.etaS ?? j.etaNow;
     final parts = <String>[
-      if (j.state != JobState.paused) j.state.label, // the badge already says Paused
+      if (j.state != JobState.paused) j.statusLabel, // the badge already says Paused
       if (pct != null) '$pct %',
-      if (chunks != null && chunks > 1 && chunk != null && j.state == JobState.dubbing) 'part ${(chunk + 1).clamp(1, chunks)} of $chunks',
+      if (chunks != null && chunks > 1 && chunk != null && j.state == JobState.dubbing && !j.isWaiting) 'part ${(chunk + 1).clamp(1, chunks)} of $chunks',
       if (eta != null && j.running) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -175,9 +194,10 @@ class _Thumb extends ConsumerWidget {
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge(this.state);
+  const _StateBadge(this.state, {this.waiting = false});
 
   final JobState state;
+  final bool waiting;
 
   @override
   Widget build(BuildContext context) {
@@ -186,9 +206,11 @@ class _StateBadge extends StatelessWidget {
       JobState.failed => CupertinoColors.systemRed,
       JobState.paused || JobState.partial => CupertinoColors.systemOrange,
       JobState.queued => CupertinoColors.systemGrey,
+      _ when waiting => CupertinoColors.systemGrey,
       _ => CupertinoColors.systemBlue,
     };
     final label = switch (state) {
+      _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
       JobState.failed => 'Failed',
       JobState.paused => 'Paused',
@@ -222,11 +244,94 @@ class _ErrorBox extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(error.message, style: t.body.copyWith(fontWeight: FontWeight.w600)),
+        _ShortText(error.message, id: 'error', style: t.body.copyWith(fontWeight: FontWeight.w600)),
         if (error.action.isNotEmpty) ...[
           const SizedBox(height: 2),
           Text('What to do: ${error.action}', style: t.body),
         ],
+      ]),
+    );
+  }
+}
+
+/// The first sentence of a long engine message; the rest behind "Details".
+String shortLine(String s, {int max = 90}) {
+  if (s.length <= max) return s;
+  final m = RegExp(r'^(.{20,}?[.!?])(\s|$)').firstMatch(s);
+  final first = m?.group(1) ?? s;
+  return first.length <= max + 30 ? first : '${s.substring(0, max).trimRight()}…';
+}
+
+class _ShortText extends StatefulWidget {
+  const _ShortText(this.text, {required this.id, this.style});
+
+  final String text;
+  final String id;
+  final TextStyle? style;
+
+  @override
+  State<_ShortText> createState() => _ShortTextState();
+}
+
+class _ShortTextState extends State<_ShortText> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final short = shortLine(widget.text);
+    if (short == widget.text) return Text(widget.text, style: widget.style);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_open ? widget.text : short, style: widget.style),
+      _DetailsLink(open: _open, onTap: () => setState(() => _open = !_open), key: Key('${widget.id}-details')),
+    ]);
+  }
+}
+
+class _DetailsLink extends StatelessWidget {
+  const _DetailsLink({super.key, required this.open, required this.onTap});
+
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(open ? 'Hide details' : 'Details',
+              style: MacosTheme.of(context).typography.caption1.copyWith(color: MacosTheme.of(context).primaryColor)),
+        ),
+      );
+}
+
+/// A job's notice: one short line; the provider's full text behind "Details".
+class NoticeLine extends StatefulWidget {
+  const NoticeLine(this.notice, {super.key, required this.id});
+
+  final JobNotice notice;
+  final String id;
+
+  @override
+  State<NoticeLine> createState() => _NoticeLineState();
+}
+
+class _NoticeLineState extends State<NoticeLine> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final d = widget.notice.details;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(shortLine(widget.notice.message), key: Key('notice-${widget.id}'), style: t.caption1),
+          if (d != null && d.isNotEmpty)
+            _DetailsLink(open: _open, onTap: () => setState(() => _open = !_open), key: Key('notice-details-${widget.id}')),
+        ]),
+        if (_open && d != null) Text(d, key: Key('notice-text-${widget.id}'), style: t.caption1),
       ]),
     );
   }

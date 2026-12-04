@@ -38,6 +38,7 @@ void main() {
     final keys = FakeKeysStore();
     final scope = await fakeScope(api: api, desktop: desktop, keys: keys);
     await pumpWizard(tester, scope);
+    expect(find.text('Any language → English for now'), findsOneWidget);
 
     // 1. scan
     expect(text(tester, 'scan-Mac'), 'Apple M1, 8 GB memory, macOS 15.6.1');

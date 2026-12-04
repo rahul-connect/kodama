@@ -74,8 +74,9 @@ class EventBus:
             d["message"] = message
         return self.publish(Event("progress", job, d))
 
-    def warning(self, job: str | None, code: str, message: str) -> Event:
-        return self.publish(Event("warning", job, {"code": code, "message": message}))
+    def warning(self, job: str | None, code: str, message: str, details: str | None = None) -> Event:
+        return self.publish(Event("warning", job, {"code": code, "message": message,
+                                                   **({"details": details} if details else {})}))
 
     def error(self, job: str | None, err: ErrorInfo) -> Event:
         return self.publish(Event("error", job, {"error": err.to_dict()}))

@@ -109,6 +109,8 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                   child: const Text('Skip for now'),
                 ),
               ]),
+              const SizedBox(height: 4),
+              Text('Any language → English for now', key: const Key('setup-languages'), style: t.caption1),
               const SizedBox(height: 12),
               Wrap(spacing: 18, runSpacing: 4, children: [
                 for (final (i, s) in titles.indexed)

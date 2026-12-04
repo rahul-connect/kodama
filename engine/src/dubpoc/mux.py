@@ -9,6 +9,9 @@ from pathlib import Path
 
 DUB = "English (AI dub)"
 SEEK_PAST = 0.2
+LANG3 = {"kor": "ko", "chi": "zh", "zho": "zh", "spa": "es", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de",
+         "por": "pt", "ita": "it", "rus": "ru", "tha": "th", "vie": "vi", "ind": "id", "ara": "ar", "hin": "hi"}
+AI_SUBS = "English (AI)"
 NOT_IN_MKV = {"mov_text": "srt", "tx3g": "srt", "eia_608": "srt"}  # subtitle codecs Matroska cannot hold
 
 
@@ -20,14 +23,20 @@ def probe(path: Path) -> dict:
     return json.loads(r.stdout)
 
 
-def original_audio(info: dict) -> int:
-    """Stream index of the Japanese audio (not the AI dub): what gets dubbed and compared."""
+def original_audio(info: dict, index: int | None = None, lang: str | None = None) -> int:
+    """Stream index of the source-language audio (not the AI dub): what gets dubbed and compared.
+    `index`: the track the job chose (M6b `audio_track`); `lang`: its language (ISO 639-1), default Japanese."""
     st = [s for s in info["streams"] if s["codec_type"] == "audio"
           and not s.get("tags", {}).get("title", "").startswith(DUB)]
     if not st:
         sys.exit("The video has no audio track.")
-    jp = [s for s in st if s.get("tags", {}).get("language") in ("jpn", "ja", "jp")]
+    if index is not None and any(s["index"] == index for s in st):
+        return index
+    tags = {"ja": ("jpn", "ja", "jp")}.get(lang or "ja") or tuple(t for t, c in LANG3.items() if c == lang) + (lang,)
+    jp = [s for s in st if s.get("tags", {}).get("language") in tags]
     main = [s for s in jp if not s.get("disposition", {}).get("comment")]
+    if not jp and lang:  # untagged: the first track that is not tagged English
+        jp = [s for s in st if s.get("tags", {}).get("language") not in ("eng", "en")]
     return (main or jp or st)[0]["index"]
 
 
@@ -73,8 +82,12 @@ def chapters(path: Path, info: dict, start: float, length: float, dub_end: float
         f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(a * 1000)}\nEND={round(b * 1000)}\ntitle={esc(n)}\n" for a, b, n in ch))
 
 
-def mux(source: Path, info: dict, seek: float, length: float, full: bool, dub_wav: Path, dub_srt: Path, chap: Path,
-        extra: list[tuple[Path, str, str]], out: Path, title: str = DUB) -> None:
+def mux(source: Path, info: dict, seek: float, length: float, full: bool, dub_wav: Path | None, dub_srt: Path, chap: Path,
+        extra: list[tuple[Path, str, str]], out: Path, title: str = DUB, ai_subs: Path | None = None,
+        audio_default: int | None = None) -> None:
+    """video, [AI dub audio], every original audio, AI subtitles (`title`), [`ai_subs` "English (AI)": the English
+    the dub was made from when the source had none], every original subtitle, attachments.
+    No `dub_wav` (M6b subtitles-only): the original audio `audio_default` stays the default track."""
     by = {t: [s for s in info["streams"] if s["codec_type"] == t] for t in ("video", "audio", "subtitle", "attachment")}
     # ffmpeg seeks up to 0.13 s before -ss when a video has B-frames, which can land on the
     # keyframe before the wanted one. So: ask for a point after it, keep the packets in between
@@ -82,37 +95,58 @@ def mux(source: Path, info: dict, seek: float, length: float, full: bool, dub_wa
     d = SEEK_PAST if seek else 0.0
     cut = [] if full else (["-ss", f"{seek + d:.6f}"] if seek else []) + ["-t", f"{length - d:.6f}"]
     off = ["-itsoffset", f"{-d:.6f}"] if d else []
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *cut, "-i", str(source),
-           *off, "-i", str(dub_wav), *off, "-i", str(dub_srt), "-f", "ffmetadata", "-i", str(chap)]
+    ins = [p for p in (dub_wav, dub_srt, ai_subs) if p is not None]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *cut, "-i", str(source)]
+    for p in ins:
+        cmd += [*off, "-i", str(p)]
+    nchap = len(ins) + 1
+    cmd += ["-f", "ffmetadata", "-i", str(chap)]
+    i_srt = 2 if dub_wav is not None else 1
     for s in by["video"]:
         cmd += ["-map", f"0:{s['index']}"]
-    cmd += ["-map", "1:a:0"]
+    if dub_wav is not None:
+        cmd += ["-map", "1:a:0"]
     for s in by["audio"]:
         cmd += ["-map", f"0:{s['index']}"]
-    cmd += ["-map", "2:s:0"]
+    cmd += ["-map", f"{i_srt}:s:0"]
+    if ai_subs is not None:
+        cmd += ["-map", f"{i_srt + 1}:s:0"]
     for s in by["subtitle"]:
         cmd += ["-map", f"0:{s['index']}"]
     for s in by["attachment"]:
         cmd += ["-map", f"0:{s['index']}"]
-    cmd += ["-map_metadata", "0", "-map_chapters", "3", "-c", "copy", "-c:a:0", "aac", "-b:a:0", "192k", "-c:s:0", "srt"]
+    a0 = 1 if dub_wav is not None else 0  # first original audio
+    s0 = 2 if ai_subs is not None else 1  # first original subtitle
+    cmd += ["-map_metadata", "0", "-map_chapters", str(nchap), "-c", "copy", "-c:s:0", "srt"]
+    if dub_wav is not None:
+        cmd += ["-c:a:0", "aac", "-b:a:0", "192k"]
+    if ai_subs is not None:
+        cmd += ["-c:s:1", "srt"]
     if d:
         early = f"noise=drop=lt(pts*tb\\,{-d - 0.0015:.6f})"
         cmd += ["-copypriorss", "1", "-output_ts_offset", f"{d:.6f}", "-bsf:v", early]
-        for kind in ("a", "s"):
-            for k in range(1, len(by["audio" if kind == "a" else "subtitle"]) + 1):
-                cmd += [f"-bsf:{kind}:{k}", early]
-    for k, s in enumerate(by["subtitle"], 1):
+        for k in range(a0, a0 + len(by["audio"])):
+            cmd += [f"-bsf:a:{k}", early]
+        for k in range(s0, s0 + len(by["subtitle"])):
+            cmd += [f"-bsf:s:{k}", early]
+    for k, s in enumerate(by["subtitle"], s0):
         if s["codec_name"] in NOT_IN_MKV:
             cmd += [f"-c:s:{k}", NOT_IN_MKV[s["codec_name"]]]
-    # flags: only the two AI dub tracks are default; every other flag stays as it was
+    # flags: only the AI tracks are default; every other flag stays as it was
     for k, s in enumerate(by["video"]):
         cmd += [f"-disposition:v:{k}", _flags(s)]
-    cmd += ["-disposition:a:0", "default", "-disposition:s:0", "default"]
-    for kind, t in (("a", "audio"), ("s", "subtitle")):
-        cmd += [f"-metadata:s:{kind}:0", "language=eng",
-                f"-metadata:s:{kind}:0", f"title={title}"]
-        for k, s in enumerate(by[t], 1):
-            cmd += [f"-disposition:{kind}:{k}", _flags(s)]
+    cmd += ["-disposition:s:0", "default", "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", f"title={title}"]
+    if dub_wav is not None:
+        cmd += ["-disposition:a:0", "default", "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", f"title={title}"]
+    if ai_subs is not None:
+        cmd += ["-disposition:s:1", "0", "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", f"title={AI_SUBS}"]
+    for k, s in enumerate(by["audio"], a0):
+        on = _flags(s)
+        if dub_wav is None and s["index"] == audio_default:
+            on = "default" if on == "0" else f"default+{on}"
+        cmd += [f"-disposition:a:{k}", on]
+    for k, s in enumerate(by["subtitle"], s0):
+        cmd += [f"-disposition:s:{k}", _flags(s)]
     n = len(by["attachment"])
     for k, (path, name, mime) in enumerate(extra):
         cmd += ["-attach", str(path), f"-metadata:s:t:{n + k}", f"mimetype={mime}",

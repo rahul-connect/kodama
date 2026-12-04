@@ -28,6 +28,8 @@ def fake_ask(step, items, render, schema, list_field="lines", **_):
     elif kind == "NameList":
         text = "\n".join(items)
         out = [{"name": n, "kind": "person"} for n in NAMES if re.search(rf"\b{n}\b", text)]
+    elif kind == "_Lines":  # M6b translation: a recognisable English stand-in, one per line
+        out = [{"id": it["id"], "english": f"EN {it['id']}: {it['text']}"} for it in items]
     elif kind == "Guesses":
         out = [{"id": it["id"], "character": NAMES[it["id"] % 2], "confidence": "high"} for it in items]
     else:
@@ -38,11 +40,24 @@ def fake_ask(step, items, render, schema, list_field="lines", **_):
     return schema.model_validate({list_field: out}), "fake/test-llm"
 
 
+def fake_source() -> None:
+    """M6b without models: the spoken language comes from $FAKE_SPOKEN (else the track's tag counts), and
+    "transcription" gives one Japanese segment per speech chunk."""
+    import os  # noqa: PLC0415
+
+    from dubpoc import source  # noqa: PLC0415
+
+    source.DETECT = lambda x: os.environ.get("FAKE_SPOKEN") or None
+    source.speech_chunks = lambda x, **_: [(a, min(a + 2.5, len(x) / 16000)) for a in range(0, int(len(x) / 16000) - 1, 3)]
+    source.TRANSCRIBE = lambda x, lang: [{"start": 0.0, "end": len(x) / 16000, "text": "こんにちは、テストです"}]
+
+
 def main() -> None:
     cmd, args = sys.argv[1], sys.argv[2:]
     from dubpoc import llm  # noqa: PLC0415
 
     llm.ask = fake_ask
+    fake_source()
     sys.argv = [cmd, *args]
     importlib.import_module(f"dubpoc.{cmd}").main()
 

@@ -64,12 +64,116 @@ def run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, text=True)
 
 
-def cut_audio(video: Path, start: float, dur: float, dest: Path) -> None:
+def cut_audio(video: Path, start: float, dur: float, dest: Path, track: int | None = None, lang: str | None = None) -> None:
     r = run_ffmpeg(["-ss", f"{start:.3f}", "-i", str(video), "-t", f"{dur:.3f}",
-                    "-map", f"0:{mux.original_audio(mux.probe(video))}", "-vn", "-ac", "2", "-ar", "44100",
+                    "-map", f"0:{mux.original_audio(mux.probe(video), track, lang)}", "-vn", "-ac", "2", "-ar", "44100",
                     "-c:a", "flac", "-sample_fmt", "s16", "-compression_level", "8", str(dest)])
     if r.returncode:
         sys.exit(f"ffmpeg audio cut failed:\n{r.stderr}")
+
+
+ENGLISH_ONLY = "ALREADY_ENGLISH:"
+
+
+def audio16k(video: Path, start: float, dur: float, track: int) -> "np.ndarray":
+    import numpy as np  # noqa: PLC0415
+
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(video), "-t", f"{dur:.3f}",
+                        "-map", f"0:{track}", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True)
+    return np.frombuffer(r.stdout, np.float32).copy()
+
+
+def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series: str, audio_track: int | None,
+                      subtitles_only: bool) -> tuple[Path, dict]:
+    """M6b: where the English script comes from (source.probe's plan). Returns the subtitle file (absolute
+    episode times) and the job's `source_info` {mode, language, audio_track, note}."""
+    from . import source  # noqa: PLC0415
+
+    print("Looking at the video's tracks (audio language, subtitles)...")
+    p = source.probe(video)
+    pl = p["plan"]
+    for a in p["audio"]:
+        print(f"  audio #{a['index']}: {source.lang_name(a['language'])} (tag {a['tag'] or '-'}, "
+              f"detected {a['detected'] or '-'}){' default' if a['default'] else ''}")
+    for t in p["subtitles"]:
+        print(f"  subtitles #{t['index'] if t['index'] is not None else 'file'}: {source.lang_name(t['language'])}, "
+              f"{t['kind']} ({t['codec']}) {t['title'] or ''}")
+    print(f"  -> {pl['summary']}")
+    if pl["mode"] is None:
+        sys.exit(pl["reason"])
+    track = audio_track if audio_track is not None else pl["audio_track"]
+    lang = next((a["language"] for a in p["audio"] if a["index"] == track), pl["language"])
+    mode = pl["mode"]
+    if mode == "english" or lang == "en":
+        if not subtitles_only:
+            sys.exit(f"{ENGLISH_ONLY} {pl['reason'] or 'This audio track is already English.'}")
+        if not pl["can_subtitle"] and mode != "transcribe":
+            sys.exit(f"{ENGLISH_ONLY} This video is already in English and has English subtitles.")
+        mode = "transcribe"
+    if subtitles_only and mode == "subtitles":
+        sys.exit("ALREADY_SUBTITLED: This video already has English subtitles, so there is nothing to add.")
+    info = {"mode": {"subtitles": "subtitles", "translate": "translated", "transcribe": "transcribed"}[mode],
+            "language": lang, "audio_track": track, "note": source.TRANSCRIBE_NOTE if mode == "transcribe" else None,
+            "summary": pl["summary"]}
+    cache = WORK / "cache" / "source"
+    if mode in ("subtitles", "translate"):
+        if pl.get("subs_file"):
+            sub = Path(pl["subs_file"])
+        else:
+            t = next(t for t in subtitles.list_sub_tracks(video) if t.index == pl["sub_track"])
+            sub = subtitles.extract_track(video, t, WORK)
+        if mode == "subtitles":
+            return sub, info
+        sub_lang = next((t["language"] for t in p["subtitles"] if t["index"] == pl["sub_track"]
+                         and (t.get("file") or None) == pl.get("subs_file")), lang)
+        print(f"Translating the {source.lang_name(sub_lang)} subtitles to English (timing kept)...")
+        return source.translate_subs(sub, sub_lang, start, dur, cdir / "english_ai.ass", cache), info
+    # no usable text subtitles: transcribe on this Mac
+    print(f"No text subtitles: transcribing the {source.lang_name(lang)} speech on this Mac (mlx-whisper)...")
+    x = audio16k(video, start, dur, track)
+    vocals = cdir / "results" / "vocals.flac"
+    old = json.loads((cdir / "job_meta.json").read_text()) if (cdir / "job_meta.json").exists() else {}
+    if vocals.exists() and abs(float(old.get("start", -1)) - start) < 0.01:
+        print("  using the separated voice from this job's earlier GPU run")
+        y = vad.load16k(vocals)
+        x = y[:len(x)] if len(y) >= len(x) * 0.95 else x
+    segs = source.segments_of(cache, x, lang)
+    names = source.library_names(series, x, segs) if not subtitles_only else {}
+    if names:
+        print(f"  {len(names)} segment(s) named from the series' voice library")
+    print(f"  NOTE: {source.TRANSCRIBE_NOTE}")
+    return source.transcribe(x, lang, start, cdir / "english_ai.ass", cache, names), info
+
+
+def subtitles_only(video: Path, sub_path: Path, start: float, dur: float, full: bool, cid: str, info: dict,
+                   cdir: Path) -> None:
+    """M6b: only an English subtitle track, no dub, no GPU: output/<cid>_subtitled.mkv with every original track."""
+    import pysubs2  # noqa: PLC0415
+
+    src = mux.probe(video)
+    seek = 0.0 if full else mux.keyframe_before(video, start, mux.origin(src))
+    lead = start - seek
+    length = lead + dur
+    subs = pysubs2.load(str(sub_path))
+    out = pysubs2.SSAFile()
+    for e in subs.events:
+        if not e.is_comment and e.end > seek * 1000 and e.start < (seek + length) * 1000 and e.plaintext.strip():
+            out.append(pysubs2.SSAEvent(start=max(0, int(e.start - seek * 1000)), end=int(e.end - seek * 1000),
+                                        text=e.plaintext.replace("\n", " ").strip()))
+    if not out.events:
+        sys.exit("No subtitle lines in this window.")
+    srt, chap = cdir / "english_ai.srt", cdir / "chapters.txt"
+    out.save(str(srt))
+    mux.chapters(chap, src, seek, length, None)
+    dest = OUTPUT / f"{cid.removesuffix('_subs')}_subtitled.mkv"
+    OUTPUT.mkdir(exist_ok=True)
+    mux.mux(video, src, seek, length, full, None, srt, chap, [], dest, title=mux.AI_SUBS, audio_default=info["audio_track"])
+    meta = {"clip_id": cid, "video": video.name, "stem": video.stem, "start": start, "duration": dur, "full": full,
+            "source": str(video), "subs": str(sub_path), "sub_track": None, "subtitles_only": True, "source_info": info}
+    (cdir / "job_meta.json").write_text(json.dumps(meta, indent=2))
+    print(f"{len(out.events)} English subtitle line(s)")
+    print(f"Wrote {dest.relative_to(DATA_ROOT)}  (subtitles only: every original track kept)")
+    print(mux.track_table(dest))
 
 
 def estimate_targets(lines: list[dict], audio: Path, dur: float) -> None:
@@ -211,6 +315,9 @@ def main() -> None:
     ap.add_argument("--sub-track", type=int, help="ffprobe stream index of the subtitle track")
     ap.add_argument("--subs", help="external subtitle file (overrides auto-discovery)")
     ap.add_argument("--series", help="the series this video belongs to (default: recognised from the file name)")
+    ap.add_argument("--audio-track", type=int, help="ffprobe stream index of the audio to dub (default: detected)")
+    ap.add_argument("--subtitles-only", action="store_true",
+                    help="only make an English subtitle track (no dub, no GPU): output/<clip>_subtitled.mkv")
     args = ap.parse_args()
 
     require_ffmpeg()
@@ -225,6 +332,8 @@ def main() -> None:
         cid = clip_id(video.stem, start)
     else:
         sys.exit("Pass --full, or --start and --duration.")
+    if args.subtitles_only:
+        cid += "_subs"  # its own clip folder: never touches a dub of the same video
     try:
         for r in args.keep_original:
             if r != "none":
@@ -243,7 +352,8 @@ def main() -> None:
     job.mkdir(parents=True)
     OUTPUT.mkdir(exist_ok=True)
 
-    # --- subtitles (extracted once per video into work/)
+    # --- subtitles (extracted once per video into work/); M6b: translated or transcribed when there are no English ones
+    source_info = {"mode": "subtitles", "language": None, "audio_track": args.audio_track, "note": None}
     if args.subs:
         sub_path = Path(args.subs).resolve()
     elif args.sub_track is not None:
@@ -251,12 +361,12 @@ def main() -> None:
         if args.sub_track not in tracks:
             sys.exit(f"No subtitle stream with index {args.sub_track}. Available: {sorted(tracks)}")
         sub_path = subtitles.extract_track(video, tracks[args.sub_track], WORK)
-    elif ext := subtitles.find_external_subs(video):
-        sub_path = ext
     else:
-        track = subtitles.pick_sub_track(subtitles.list_sub_tracks(video))
-        print(f"Subtitles: embedded stream #{track.index} ({track.language}, {track.codec}, {track.title!r})")
-        sub_path = subtitles.extract_track(video, track, WORK)
+        sub_path, source_info = english_subtitles(video, start, dur, cdir, glossary.load(video.stem)["series"],
+                                                  args.audio_track, args.subtitles_only)
+    if args.subtitles_only:
+        subtitles_only(video, sub_path, start, dur, args.full, cid, source_info, cdir)
+        return
     external = sub_path.parent != WORK
     print(f"Subtitle file: {sub_path.name}")
 
@@ -290,7 +400,7 @@ def main() -> None:
 
     # --- media
     print("Cutting the audio...")
-    cut_audio(video, start, dur, job / "clip_audio.flac")
+    cut_audio(video, start, dur, job / "clip_audio.flac", source_info["audio_track"], source_info["language"])
     print("Estimating Japanese voiced span per line (Silero VAD on the clip audio)...")
     estimate_targets(lines, job / "clip_audio.flac", dur)
     subtitles.write_clip_subs(display, cdir / "clip_subs.srt")  # unsplit, as originally shown
@@ -383,6 +493,7 @@ def main() -> None:
     meta = {"clip_id": cid, "video": video.name, "stem": video.stem, "start": start, "duration": dur,
             "episode_duration": episode, "full": args.full, "source": str(video), "subs": str(sub_path),
             "sub_track": None if external else int(re.search(r"track(\d+)", sub_path.name)[1]), "use_clip_overrides": args.use_clip_overrides, "keep_original": keep, "character_trust": trust, "speakers": speaker_check, "series": g["series"],
+            "audio_track": source_info["audio_track"], "source_info": source_info,
             "glossary": {n: {k: e[k] for k in ("tts", "status", "votes", "retry") if k in e} for n, e in g["names"].items()},
             "stammers": g.get("stammers", {}), "sep_choice": load_sep_choice(), "speaker_decisions": decisions,
             "llm_log": llm.LOG,

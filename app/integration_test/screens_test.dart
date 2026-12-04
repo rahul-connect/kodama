@@ -57,7 +57,11 @@ Future<GoRouter> pumpApp(
 }) async {
   final scope = await fakeScope(
     api: api ?? demoApi(),
-    desktop: FakeDesktop(picked: ['/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv']),
+    desktop: FakeDesktop(picked: [
+      '/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv',
+      '/Users/me/Videos/Some_Korean_Drama_01.mkv',
+      '/Users/me/Videos/An_English_Cartoon_01.mkv',
+    ]),
     keys: FakeKeysStore()..values['gemini'] = 'k',
     prefs: {'setup_done': setupDone},
   );
@@ -123,6 +127,22 @@ void main() {
            'warning': 'no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice'},
         ];
       voicesApi(api); // M6: a series with a voice library
+      // M6b: what each added video is dubbed from; a job on Kaggle waiting, with a short fallback notice
+      api.sources
+        ..['/Users/me/Videos/Some_Korean_Drama_01.mkv'] = sourceJson(mode: 'transcribe', canSubtitle: true,
+            summary: 'Korean audio · image subtitles only (they cannot be read) — English will be made from the speech',
+            note: 'There are no text subtitles: the English is made from the speech (transcribed on this Mac, then '
+                'translated), so the quality may be lower than with subtitles.')
+        ..['/Users/me/Videos/An_English_Cartoon_01.mkv'] = sourceJson(mode: 'english', canDub: false, canSubtitle: true,
+            summary: 'English audio · no English subtitles', reason: 'This video is already spoken in English, so '
+            'there is nothing to dub. You can still add English subtitles made from the speech.');
+      api.jobs['j_kaggle'] = {
+        ...jobJson('j_kaggle', 'dubbing', running: true, gpu: 'kaggle', file: '/Users/me/Videos/Episode 06.mkv',
+            eta: {'percent': 53, 'eta_s': 900, 'stage': 'dubbing'}),
+        'waiting': true,
+        'move_to': 'colab',
+        'notice': {'message': 'Colab had no GPU free, so it runs on Kaggle.', 'details': 'Colab: …'},
+      };
       final router = await pumpApp(tester, size, dark: dark, api: api);
       await capture(tester, '${label}_library');
       await tester.tap(find.byKey(const Key('add-videos')));
@@ -131,6 +151,11 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byKey(const Key('clip-start')), '1:45');
       await capture(tester, '${label}_library_clip');
+      await tester.tap(find.byKey(const Key('subs-only')));
+      await tester.pump();
+      await capture(tester, '${label}_library_subtitles');
+      await tester.tap(find.byKey(const Key('subs-only')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('series-change-0')));
       await tester.pump();
       await capture(tester, '${label}_library_series');

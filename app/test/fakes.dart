@@ -71,8 +71,13 @@ class FakeEngineApi implements EngineApi {
 
   @override
   Future<Job> action(String id, String action, {String? gpu}) async {
-    calls.add('$action $id');
+    calls.add('$action $id${gpu == null ? '' : ' $gpu'}');
     final j = jobs[id]!;
+    if (action == 'move') {
+      j['gpu_provider'] = gpu;
+      j['move_to'] = null;
+      return Job.fromJson(j);
+    }
     j['state'] = switch (action) {
       'pause' => 'paused',
       'resume' || 'start' => 'preparing',
@@ -330,6 +335,13 @@ class FakeEngineApi implements EngineApi {
   Map<String, Map<String, dynamic>> libVoices = {}; // series id -> GET …/voices body
   Map<String, List<Map<String, dynamic>>> namesJson = {};
   Map<String, Map<String, dynamic>> guesses = {}; // file -> guess body
+  Map<String, Map<String, dynamic>> sources = {}; // file -> POST /v1/source body
+
+  @override
+  Future<SourceInfo> sourceInfo(String file) async {
+    calls.add('source $file');
+    return SourceInfo.fromJson(sources[file] ?? sourceJson());
+  }
   final List<Map<String, Object?>> voicePatches = [];
   final List<String> played = [];
 
@@ -646,3 +658,21 @@ class FakeClipPlayer implements ClipPlayer {
   @override
   Future<void> dispose() async {}
 }
+
+
+/// A `POST /v1/source` answer (default: Japanese audio with English subtitles).
+Map<String, dynamic> sourceJson({
+  String mode = 'subtitles',
+  String summary = 'Japanese audio · English subtitles',
+  String? note,
+  bool canDub = true,
+  bool canSubtitle = false,
+  String? reason,
+}) =>
+    {
+      'file': '/v/x.mkv', 'duration_s': 1420.0,
+      'audio': [{'index': 1, 'language': mode == 'english' ? 'en' : 'ja', 'tag': null, 'detected': 'ja', 'title': null, 'default': true}],
+      'subtitles': <Map<String, dynamic>>[],
+      'plan': {'mode': mode, 'audio_track': 1, 'sub_track': null, 'language': 'ja', 'summary': summary, 'note': note,
+               'can_dub': canDub, 'can_subtitle': canSubtitle, 'reason': reason},
+    };

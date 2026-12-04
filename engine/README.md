@@ -424,6 +424,19 @@ start makes it early.
   name. Newer workers also export the clean lines at full rate (`results/library/`). Without a
   library the worker's cache keys are as before. A library not used for 6 weeks is deleted unless
   kept (the app's Voices screen, `PATCH /v1/series/{id}`).
+- **Any video (M6b).** `prepare` first looks at the video (`source.probe`, cached in
+  `work/cache/source/`): the spoken language of each audio track (mlx-whisper on a 30 s sample;
+  the tag is only a fallback), subtitles as text or image (PGS / VobSub cannot be read) and their
+  language from the text. English subtitles → the normal path. Only other-language text
+  subtitles → translated to English by the LLM chain (`llm.ask` step "translate subtitles"; timing,
+  styles and ASS speaker names kept) into `work/clips/<clip>/english_ai.ass`. No usable subtitles →
+  the speech is transcribed on the Mac (Silero VAD chunks ≤ 25 s, mlx-whisper in the detected
+  language; `results/vocals.flac` when an earlier GPU run separated it), segments that clearly match
+  a library voice get that name, then the same translation; the quality may be lower. In both cases
+  the final MKV also gets that English as an "English (AI)" subtitle track. Only English speech →
+  `ALREADY_ENGLISH` (not dubbed). `--subtitles-only` writes `output/<clip>_subtitled.mkv` (no dub,
+  no GPU, every original track kept; English speech is only transcribed). `--audio-track N` picks
+  the audio to dub; the default is the plan's (a non-English track; an English track is kept).
 - **Unnamed minor speakers** ("Spectator 1", any name ending in a number) are grouped by voice.
 - If only the weak Gemini model was available, all lines are grouped by voice instead.
 

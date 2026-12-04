@@ -93,6 +93,15 @@ def add_lead_in(mix: Path, source: Path, audio: int, seek: float, lead: float) -
     return out
 
 
+def shift_srt(src: Path, by: float, dest: Path) -> Path:
+    import pysubs2  # noqa: PLC0415
+
+    subs = pysubs2.load(str(src))
+    subs.shift(s=by)
+    subs.save(str(dest))
+    return dest
+
+
 def find_subs(meta: dict, source: Path, cdir: Path) -> Path:
     """The original English subtitles the dub was made from."""
     if (p := meta.get("subs")) and Path(p).exists() and not meta.get("sub_track"):
@@ -154,7 +163,8 @@ def main() -> None:
     seek = 0.0 if full else muxer.keyframe_before(source, start, muxer.origin(info))
     lead = start - seek
     length = lead + float(meta["duration"])
-    track = add_lead_in(mix, source, muxer.original_audio(info), seek, lead)
+    src_info = meta.get("source_info") or {}
+    track = add_lead_in(mix, source, muxer.original_audio(info, meta.get("audio_track"), src_info.get("language")), seek, lead)
     report.setdefault("start", start)
     report.setdefault("duration", meta["duration"])
     srt, chap = res_dir / "ai_dub.srt", res_dir / "chapters.txt"
@@ -163,12 +173,18 @@ def main() -> None:
     # Evaluation data travels inside the MKV, so the file can be renamed freely.
     attachments = []
     if not args.no_eval_data:
-        (res_dir / "report_mkv.json").write_text(json.dumps({**report, "mkv_lead_in": round(lead, 6)}, ensure_ascii=False))
+        (res_dir / "report_mkv.json").write_text(json.dumps({**report, "mkv_lead_in": round(lead, 6),
+                                                             "source_language": src_info.get("language")}, ensure_ascii=False))
         attachments.append((res_dir / "report_mkv.json", "report.json", "application/json"))
         if (res_dir / "vocals.flac").exists():
             attachments.append((res_dir / "vocals.flac", "vocals.flac", "audio/flac"))
     staged = out.with_name(out.stem + ".new.mkv")
-    muxer.mux(source, info, seek, length, full, track, srt, chap, attachments, staged)
+    # M6b: English made by the app (translated or transcribed) also goes in as its own "English (AI)" track
+    ai = cdir / "clip_subs.srt" if src_info.get("mode") in ("translated", "transcribed") else None
+    if ai is not None and lead > 0.001:
+        ai = shift_srt(ai, lead, res_dir / "english_ai.srt")
+    muxer.mux(source, info, seek, length, full, track, srt, chap, attachments, staged,
+              ai_subs=ai if ai is not None and ai.exists() else None)
     if out.exists() and not partial:  # keep earlier versions for `uv run evaluate`
         n = 1
         while (old := OUTPUT / f"{cid}_dubbed_v{n}.mkv").exists():

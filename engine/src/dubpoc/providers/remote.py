@@ -183,15 +183,31 @@ class ColabGPU(RemoteGPU):
         return ErrorInfo("gpu_remote_failed", f"Colab: {during} failed: {tail(out)}",
                          "Start the job again (it resumes); if it keeps failing use `--gpu manual` (the notebook).")
 
-    def start(self, job: Job, job_zip: Path, cache: Path | None) -> dict:
+    CLEAN = ("import shutil, os, glob\n"
+             "for p in ['/content/out', '/content/job', '/content/remote.log', '/content/cache.tgz', '/content/cache_out.tgz',"
+             " *glob.glob('/content/*_job*.zip')]:\n"
+             "    shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else (os.path.exists(p) and os.remove(p))\n"
+             "print({mark!r} + 'clean')\n")
+
+    def start(self, job: Job, job_zip: Path, cache: Path | None, reuse: str | None = None) -> dict:
+        """A new session, or `reuse` = a session this app's previous Colab job handed over (models and
+        environment already set up: setup_runtime.sh skips what is there)."""
         gpu = GPU_FLAG.get(job.options.get("gpu_type") or "Tesla T4", "T4")
         name = f"aidub-{job.id.replace('_', '-')}"
-        self.colab("stop", "-s", name, timeout=120)  # a leftover session of an earlier attempt
-        code, out = self.colab("new", "-s", name, "--gpu", gpu, timeout=600)
-        if code:
-            raise GPUProviderError(self.err(out, f"allocating a {gpu}"))
+        if reuse:
+            code, out = self.colab("exec", "-s", reuse, "--timeout", "120", stdin=self.CLEAN.format(mark=MARK), timeout=300)
+            if code == 0 and f"{MARK}clean" in out:
+                name = reuse
+            else:  # the handed-over session is gone: a new one
+                self.colab("stop", "-s", reuse, timeout=120)
+                reuse = None
+        if not reuse:
+            self.colab("stop", "-s", name, timeout=120)  # a leftover session of an earlier attempt
+            code, out = self.colab("new", "-s", name, "--gpu", gpu, timeout=600)
+            if code:
+                raise GPUProviderError(self.err(out, f"allocating a {gpu}"))
         before = self.balance()  # measured units: the balance before and after the run
-        h = {"provider": self.id, "session": name, "gpu": gpu, "clip": job.clip_id, "offset": 0,
+        h = {"provider": self.id, "session": name, "gpu": gpu, "clip": job.clip_id, "offset": 0, "reused": bool(reuse),
              "units_before": before and before["units"],
              "started": time.time(), "chunk": 0, "chunks": None, "remote_state": "starting", "cache_chunk": 0}
         try:

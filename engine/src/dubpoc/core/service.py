@@ -53,7 +53,7 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
                keep_original: list[str] | None = None, sub_track: int | None = None, subs: str | None = None,
                gpu: str = "manual", gpu_type: str = preflight.DEFAULT_GPU, output_dir: str | None = None,
                evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None,
-               series: str | None = None) -> Job:
+               series: str | None = None, mode: str = "dub", audio_track: int | None = None) -> Job:
     p = Path(file).expanduser().resolve()
     if not p.exists():
         raise BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
@@ -64,6 +64,12 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
     if not isinstance(fb, list) or any(f not in gpus.PROVIDERS for f in fb):
         raise BadRequest("unknown_provider", f"gpu_fallback must list GPU providers, not {fb!r}.",
                          f"Choose from: {', '.join(gpus.PROVIDERS)}.")
+    if mode not in ("dub", "subtitles"):
+        raise BadRequest("bad_option", f"mode must be dub or subtitles, not {mode!r}.", "Use \"dub\" or \"subtitles\".")
+    if audio_track is not None and (not isinstance(audio_track, int) or isinstance(audio_track, bool) or audio_track < 0):
+        raise BadRequest("bad_option", "audio_track must be a stream index.", "Use an index from POST /v1/source.")
+    if mode == "subtitles":  # no GPU at all
+        gpu, fb = "manual", []
     if tts_quality not in ("fast", "high"):
         raise BadRequest("bad_option", f"quality must be fast or high, not {tts_quality!r}.", "Use \"fast\" or \"high\".")
     opts: dict = {"full": not start, "keep_original": keep_original or [], "gpu_type": gpu_type, "evaluate": evaluate,
@@ -80,6 +86,10 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
         if not isinstance(series, str) or not series.strip() or len(series) > 80 or "\n" in series:
             raise BadRequest("bad_option", "series must be a short name.", "Pick a known series or type a new name.")
         opts["series"] = " ".join(series.split())
+    if mode == "subtitles":
+        opts["mode"] = "subtitles"
+    if audio_track is not None:
+        opts["audio_track"] = audio_track
     if sub_track is not None:
         opts["sub_track"] = sub_track
     if subs:

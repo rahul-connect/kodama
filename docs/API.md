@@ -116,7 +116,13 @@ Create one job per file. `options` are all optional:
 - `quality`: `fast | high`.
 - `gpu_fallback`: other GPU providers to try, in order, when `gpu` cannot run the job at all (no login,
   no quota, no GPU free, tool missing), e.g. `["kaggle", "manual"]`. Only before a remote run starts dubbing;
-  each switch sends a `warning` event with code `gpu_fallback`.
+  each switch sends a `warning` event with code `gpu_fallback` and sets the job's `notice`.
+  **Colab busy with this app** is not a reason to fall back (M6b): the job waits (`waiting_gpu`, `notice`
+  "Waiting for Colab: another dub is using it") and then runs on the **same Colab session** (setup once). A
+  finishing Colab run hands its session to the next waiting Colab job instead of closing it.
+- `mode`: `dub` (default) or `subtitles` — only the English subtitle track, no voices, no GPU: the MKV keeps
+  every original track and gets "English (AI)" (M6b).
+- `audio_track`: the ffprobe index of the audio to dub from (default: from `POST /v1/source`'s plan).
 - `keep_original`: e.g. `["21:30-23:00"]`.
 - `evaluate`: default `true`.
 - `sub_track`, `subs`.
@@ -143,6 +149,14 @@ Create one job per file. `options` are all optional:
  "created_at": "2026-12-03T15:16:03Z", "updated_at": "2026-12-03T15:23:41Z"}
 ```
 - `running`: the engine is working on the job now (a step or watching its GPU run).
+- `waiting`: `true` while the job waits for a GPU on any provider (allocation, a provider's queue, Colab busy with
+  another job, setup): show "Waiting", no percent and no bar (M6b).
+- `notice`: `null` or `{"message": "Colab was busy, so this runs on Kaggle.", "details": "…the provider's full
+  text…"}` — one short line, the long text only behind "Details".
+- `move_to`: `"colab"` when the job has waited in the Kaggle queue for more than 15 min and Colab is free:
+  offer "Move to Colab" (`POST /v1/jobs/{id}/move {"gpu": "colab"}`); else `null`.
+- `source`: what the dub is made from (set after preparing; M6b): `{"mode": "subtitles" | "translated" |
+  "transcribed", "language": "ja", "note": "…" | null}` (`transcribed`: the quality may be lower).
 - `eta`: overall progress for a progress bar: `{"percent": 42, "eta_s": 610, "stage": "dubbing"}`. `percent` is 0–100
   over all stages (preparing → GPU setup → dubbing → assembling → evaluating, sized from the pre-flight estimate);
   `eta_s` is seconds left, or `null` when it cannot be known (queued, paused, failed, a manual GPU). Re-read the job
@@ -174,6 +188,40 @@ A JPEG frame of the job's video, 320 px wide (`image/jpeg`; made once, kept in `
 - `resume`: back to the paused state, and the engine continues.
 - `cancel`: `failed` with `cancelled`; a Colab GPU is released.
 - All return `200` with the job. Invalid moves (e.g. resuming a job that is not paused) get `409`.
+
+### `POST /v1/jobs/{id}/move` (M6b)
+`{"gpu": "colab"}`: a job waiting for its GPU (not yet dubbing) leaves its provider's queue (the Kaggle run is
+cancelled) and runs on that provider instead. → the job. `409 invalid_transition` once it is dubbing; `400
+bad_request` for an unknown provider.
+
+### `POST /v1/source` (M6b): what a video can be dubbed from
+On adding a video, before any job (no GPU; the first call per file takes a few seconds: the spoken language of
+each audio track is detected from a short sample when its tag is missing or does not match the speech).
+Body `{"file": "/Users/me/Videos/Episode 01.mkv"}` →
+```json
+{"file": "/Users/me/Videos/Episode 01.mkv", "duration_s": 1420.5,
+ "audio": [{"index": 1, "language": "ja", "tag": null, "detected": "ja", "title": null, "default": true}],
+ "subtitles": [{"index": 3, "language": "en", "tag": "eng", "kind": "text", "codec": "ass", "title": "Full"},
+               {"index": 4, "language": null, "tag": null, "kind": "image", "codec": "hdmv_pgs_subtitle", "title": null}],
+ "plan": {"mode": "subtitles", "audio_track": 1, "sub_track": 3, "language": "ja",
+          "summary": "Japanese audio · English subtitles", "note": null,
+          "can_dub": true, "can_subtitle": false, "reason": null}}
+```
+- `audio[].language`: the spoken language (ISO 639-1) — the detected one when it differs from the tag.
+- `subtitles[].kind`: `text` or `image` (PGS, VobSub: cannot be read); `language` from the text, else from the tag.
+- `plan.mode` — how the English script is made:
+  - `subtitles`: English text subtitles exist (the normal path).
+  - `translate`: only other-language text subtitles: translated to English with the LLM, timing kept.
+  - `transcribe`: no usable text subtitles (none, image-based or burned in): the speech is transcribed on this Mac
+    (mlx-whisper) and translated; speakers come from the series voice library and the voices. `note` says the
+    quality may be lower.
+  - `english`: the only spoken audio is English: nothing to dub (`can_dub: false`, `reason` says why);
+    `can_subtitle` is true when there are no English subtitles yet.
+  With an English track next to another language, the dub is made from the other one and the English track is
+  kept. `can_subtitle`: the subtitles-only mode can add something (false when English subtitles already exist).
+- In `translate` / `transcribe` the made English subtitles become an "English (AI)" subtitle track of the MKV.
+- Errors: `400 video_missing`, `400 not_a_video` (no audio track).
+- Any language → English for now.
 
 ### `GET /v1/jobs/{id}/preflight`
 ```json
@@ -430,7 +478,7 @@ object per event, for every job the engine runs:
 {"type": "hello", "job": null, "ts": 1796310821.1, "api": "v1"}
 {"type": "state", "job": "j_6ada80", "ts": 1796310968.679, "state": "waiting_gpu", "previous": "preparing", "note": "prepared"}
 {"type": "progress", "job": "j_6ada80", "ts": …, "stage": "dubbing", "chunk": 0, "chunks": 1, "eta_s": null, "message": "Colab (automatic, your Colab account): dubbing"}
-{"type": "warning", "job": "j_6ada80", "ts": …, "code": "llm_fallback", "message": "Gemini is busy; Groq answered."}
+{"type": "warning", "job": "j_6ada80", "ts": …, "code": "gpu_fallback", "message": "Colab could not run this job, so it runs on Kaggle.", "details": "Colab says your compute units / usage limit are used up. …"}
 {"type": "error", "job": "j_88abe4", "ts": 1796310780.578, "error": {"code": "cancelled", "message": "You cancelled this job.", "action": "…"}}
 {"type": "finished", "job": "j_6ada80", "ts": …, "output": "/Users/me/…/Hajime_no_Ippo_sample_1330_dubbed.mkv", "partial": false}
 {"type": "shutdown", "job": null, "ts": 1796310822.331}

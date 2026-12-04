@@ -28,9 +28,9 @@ from pathlib import Path
 
 from ..paths import DATA_ROOT
 from ..providers import gpu as gpus
-from ..providers.remote import RemoteGPU
+from ..providers.remote import GPU_FLAG, RemoteGPU
 from .appdata import logs_dir
-from . import timings
+from . import colab_share, timings
 from .events import ErrorInfo
 from .states import InvalidTransition, State
 from .store import Job, Store
@@ -45,12 +45,13 @@ class Stopped(Exception):
 
 def clip_id_for(file: str, options: dict) -> str:
     stem = Path(file).stem
+    subs = "_subs" if options.get("mode") == "subtitles" else ""
     if options.get("full", True):
-        return f"{stem}_full"
+        return f"{stem}_full{subs}"
     from ..clips import clip_id  # noqa: PLC0415
     from ..prepare import parse_time  # noqa: PLC0415
 
-    return clip_id(stem, parse_time(options["start"]))
+    return clip_id(stem, parse_time(options["start"])) + subs
 
 
 def prepare_args(job: Job) -> list[str]:
@@ -65,6 +66,10 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--subs", o["subs"]]
     if o.get("series"):
         a += ["--series", o["series"]]
+    if o.get("audio_track") is not None:
+        a += ["--audio-track", str(o["audio_track"])]
+    if o.get("mode") == "subtitles":
+        a += ["--subtitles-only"]
     return a
 
 
@@ -76,9 +81,25 @@ KNOWN = [  # (pattern in the step's output, code, message, action)
     (r"Video not found", "video_missing", "The video file is gone.", "Put it back, or create a new job for it."),
     (r"No dialogue lines|No subtitle", "no_subtitles", "No usable subtitles were found in this video.",
      "Add an external subtitle file next to the video (same name, .srt/.ass), then start again."),
+    (r"ALREADY_ENGLISH: (.+)", "already_english", "{0}",
+     "Nothing to dub. To add English subtitles made from the speech, add the video again with \"Subtitles only\"."),
+    (r"ALREADY_SUBTITLED: (.+)", "already_subtitled", "{0}", "Add it with dubbing instead, or pick another video."),
     (r"no provider answered", "llm_unavailable", "No LLM provider answered (overloaded or out of quota).",
      "Start the job again later, or add a Groq key in .env as a fallback."),
 ]
+
+
+NAMES = {"colab": "Colab", "kaggle": "Kaggle", "manual": "the notebook", "local_nvidia": "this computer"}
+
+
+def fallback_line(old: str, new: str, code: str) -> str:
+    """One short line for the app; the provider's full text goes behind "Details"."""
+    a, b = NAMES.get(old, old), NAMES.get(new, new)
+    where = f"you run {b}" if new == "manual" else f"it runs on {b}"
+    why = {"gpu_unavailable": "had no GPU free", "gpu_quota_exhausted": "has no quota left",
+           "gpu_auth_missing": "is not signed in", "gpu_auth_expired": "is not signed in"}.get(
+        code, "is not set up" if code.endswith("_cli_missing") else "could not run this job")
+    return f"{a} {why}, so {where}."
 
 
 class Runner:
@@ -130,8 +151,8 @@ class Runner:
 
     def step_error(self, cmd: str, code: int, out: str, job: Job) -> ErrorInfo:
         for pat, c, msg, action in KNOWN:
-            if re.search(pat, out):
-                return ErrorInfo(c, msg, action)
+            if m := re.search(pat, out):
+                return ErrorInfo(c, msg.format(*(g.strip() for g in m.groups())), action)
         tail = " | ".join(l.strip() for l in out.strip().splitlines()[-3:])[-300:]
         return ErrorInfo(f"{cmd}_failed", f"{cmd} stopped with an error: {tail}",
                          f"See {logs_dir() / (job.id + '.log')}, fix the cause, then `uv run job start {job.id}`.")
@@ -192,9 +213,10 @@ class Runner:
             return None
         old, new = gpus.get(j.gpu_provider).label, gpus.get(nxt).label
         self.say(f"  {old}: {err.message} -> trying {new}")
-        self.store.bus.warning(j.id, "gpu_fallback", f"{old}: {err.message} Trying {new} instead.")
-        progress = {k: v for k, v in j.progress.items() if k != "remote"}
-        self.store.update(j.id, gpu_provider=nxt, progress={**progress, "gpu_tried": tried})
+        notice = {"message": fallback_line(j.gpu_provider, nxt, err.code), "details": f"{old}: {err.message} {err.action}"}
+        self.store.bus.warning(j.id, "gpu_fallback", notice["message"], details=notice["details"])
+        progress = {k: v for k, v in j.progress.items() if k not in ("remote", "colab_claim")}
+        self.store.update(j.id, gpu_provider=nxt, progress={**progress, "gpu_tried": tried, "notice": notice})
         return nxt
 
     def do_prepare(self, j: Job) -> None:
@@ -206,7 +228,31 @@ class Runner:
             raise Stopped("prepare failed")
         if m := re.search(r"Wrote output/(\S+)_job\.zip", out):
             self.store.update(j.id, clip_id=m[1])
+        j = self.store.get(j.id)
+        src = self.source_info(j)
+        if src:
+            self.store.update(j.id, progress={**j.progress, "source": src})
+        if j.options.get("mode") == "subtitles":  # M6b: no dub, no GPU
+            m = re.search(r"Wrote (output/\S+_subtitled\.mkv)", out)
+            mkv = str(DATA_ROOT / m[1]) if m else None
+            if mkv and j.output_dir:
+                mkv = self.deliver(j, Path(mkv))
+            j = self.move(self.store.get(j.id), S.ASSEMBLING, S.PREPARING, "subtitles made", output=mkv)
+            self.move(j, S.EVALUATING, S.ASSEMBLING, output=mkv)
+            return
         self.move(self.store.get(j.id), S.WAITING_GPU, S.PREPARING, "prepared", owner_pid=None)
+
+    @staticmethod
+    def source_info(j: Job) -> dict | None:
+        """Where the English came from (M6b, docs/API.md job `source`), from the clip's job_meta.json."""
+        p = DATA_ROOT / "work" / "clips" / (j.clip_id or "-") / "job_meta.json"
+        try:
+            s = json.loads(p.read_text()).get("source_info") or {}
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not s.get("mode"):
+            return None
+        return {"mode": s["mode"], "language": s.get("language"), "note": s.get("note")}
 
     def do_gpu(self, j: Job) -> Job:
         zp = DATA_ROOT / "output" / f"{j.clip_id}_job.zip"
@@ -224,7 +270,41 @@ class Runner:
 
     def set_remote(self, j: Job, h: dict) -> Job:
         keep = {k: v for k, v in h.items() if k != "new_log"}
-        return self.store.update(j.id, progress={**self.store.get(j.id).progress, "remote": keep})
+        p = {k: v for k, v in self.store.get(j.id).progress.items() if k != "colab_claim"}
+        return self.store.update(j.id, progress={**p, "remote": keep})
+
+    def set_notice(self, j: Job, message: str | None, details: str | None = None) -> None:
+        p = {k: v for k, v in self.store.get(j.id).progress.items() if k != "notice"}
+        if message:
+            p["notice"] = {"message": message, "details": details}
+        self.store.update(j.id, progress=p)
+
+    def wait_for_colab(self, j: Job, gpu: str | None) -> str | None:
+        """Colab gives one runtime at a time: wait while another job of this app holds it, then claim it.
+        Returns a handed-over session to reuse (setup already done), or None for a new one."""
+        told = False
+        while True:
+            cur = self.store.get(j.id)
+            if cur.state != S.WAITING_GPU or cur.gpu_provider != "colab":
+                raise Stopped(f"the job was {cur.state.value} while waiting for Colab")
+            with colab_share.LOCK:
+                other = colab_share.holder(self.store, j.id)
+                if not other:
+                    self.store.update(j.id, progress={**{k: v for k, v in cur.progress.items() if k != "notice"},
+                                                       "colab_claim": time.time()})
+                    reuse, stale = colab_share.take_warm(gpu)
+                    break
+            if not told:
+                told = True
+                self.say(f"  Colab is busy with {other.id}: waiting for it (same session afterwards)")
+                self.set_notice(cur, "Waiting for Colab: another dub is using it. This one runs next, on the same session.",
+                                f"Colab gives one GPU runtime at a time; job {other.id} is using it now.")
+                self.store.bus.progress(j.id, "waiting_gpu", message="waiting for Colab (another dub is using it)")
+            if self.stop.wait(colab_share.WAIT_S):
+                raise Stopped("the engine is shutting down while waiting for Colab")
+        if stale:
+            gpus.get("colab").release(j, {"session": stale})
+        return reuse
 
     def do_remote(self, j: Job, prov: RemoteGPU, job_zip: Path) -> Job:
         """Start (or re-attach to) the remote run, follow it, import its results by itself."""
@@ -235,9 +315,17 @@ class Runner:
             if not job_zip.exists():
                 raise gpus.GPUProviderError(ErrorInfo("job_zip_missing", f"The job zip {job_zip.name} is missing.",
                                                       f"Prepare the job again: `uv run job start {j.id}`."))
-            self.say(f"  {prov.label}: starting" + (" (resuming from the saved progress cache)" if cache.exists() else ""))
-            self.store.bus.progress(j.id, "waiting_gpu", message=f"{prov.label}: allocating a GPU")
-            h = prov.start(j, job_zip, cache if cache.exists() else None)
+            reuse = None
+            if prov.id == "colab":
+                reuse = self.wait_for_colab(j, GPU_FLAG.get(j.options.get("gpu_type") or "Tesla T4", "T4"))
+                j = self.store.get(j.id)
+                if (j.progress.get("notice") or {}).get("message", "").startswith("Waiting for Colab"):
+                    self.set_notice(j, None)
+            self.say(f"  {prov.label}: starting" + (" (resuming from the saved progress cache)" if cache.exists() else "")
+                     + (f" on the session {reuse} (already set up)" if reuse else ""))
+            self.store.bus.progress(j.id, "waiting_gpu", message=f"{prov.label}: " + ("reusing the session" if reuse else "allocating a GPU"))
+            h = prov.start(j, job_zip, cache if cache.exists() else None, reuse=reuse) if reuse else \
+                prov.start(j, job_zip, cache if cache.exists() else None)
             h["attempt"] = (j.progress.get("remote") or {}).get("attempt", 0) + 1
             j = self.set_remote(j, h)
             self.say(f"  {prov.label}: started ({h.get('session') or h.get('kernel')})")
@@ -247,6 +335,13 @@ class Runner:
         last = None
         while True:
             cur = self.store.get(j.id)
+            if cur.gpu_provider != prov.id and cur.state == S.WAITING_GPU:  # moved (POST /move): leave this queue
+                prov.release(cur, h)
+                self.set_remote(cur, {**h, "closed": True, "moved_to": cur.gpu_provider})
+                self.say(f"  moved from {prov.label} to {cur.gpu_provider}")
+                p = {k: v for k, v in self.store.get(j.id).progress.items() if k != "remote"}
+                self.store.update(j.id, progress={**p, "gpu_tried": [*(p.get("gpu_tried") or []), prov.id]})
+                return self.do_gpu(self.store.get(j.id))
             if cur.state not in (S.WAITING_GPU, S.DUBBING):
                 if cur.state == S.FAILED:  # cancelled: stop paying for the GPU
                     prov.release(cur, h)
@@ -338,7 +433,11 @@ class Runner:
         if rs != "lost" and (rs != "done" or wanted or prov.id == "colab"):
             prov.save_cache(j, h, cache)
         if rs != "lost":
-            prov.release(j, h)
+            if prov.id == "colab" and colab_share.waiting(self.store, j.id) and h.get("session"):
+                colab_share.put_warm(h["session"], h.get("gpu"))  # the next Colab job takes it over (setup done)
+                self.say(f"  keeping the Colab session {h['session']} for the next job")
+            else:
+                prov.release(j, h)
         run_id = f"{h.get('session') or h.get('kernel')}:{h.get('attempt')}"
         measured = None
         if h.get("units_before") is not None and (after := prov.balance()):
@@ -409,7 +508,7 @@ class Runner:
         done, total = len(report["chunks"]), report.get("chunks_total") or len(report["chunks"])
         prog = {"stage": "dubbing", "chunk": done, "chunks": total, "results_zip": str(zip_path.resolve()),
                 "dub_end": report.get("dub_end"), "gpu_hours_added": round(hours, 2)}
-        for k in ("remote", "plan", "redub_lines", "gpu_tried"):
+        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source"):
             if j.progress.get(k):
                 prog[k] = j.progress[k]
         if j.state != S.DUBBING:
@@ -466,7 +565,8 @@ class Runner:
         """Copy to the job's output folder as '<name> [EN dub].mkv' (PRODUCT_SPEC §5.2)."""
         d = Path(j.output_dir)
         d.mkdir(parents=True, exist_ok=True)
-        dest = d / f"{Path(j.file).stem} [EN dub]{' (partial)' if '_partial' in mkv.name else ''}.mkv"
+        tag = "EN subs" if j.options.get("mode") == "subtitles" else "EN dub"
+        dest = d / f"{Path(j.file).stem} [{tag}]{' (partial)' if '_partial' in mkv.name else ''}.mkv"
         tmp = dest.with_name(f".{dest.name}.part")
         shutil.copy2(mkv, tmp)
         tmp.replace(dest)  # a new file, not rewritten in place: a player that has the old one open keeps working
@@ -474,7 +574,8 @@ class Runner:
 
     def do_evaluate(self, j: Job) -> None:
         self.store.update(j.id, owner_pid=os.getpid())
-        if j.options.get("evaluate", True) and j.output:
+        subs_only = j.options.get("mode") == "subtitles"
+        if j.options.get("evaluate", True) and j.output and not subs_only:
             self.store.bus.progress(j.id, "evaluating")
             src = DATA_ROOT / "output" / f"{j.clip_id}_dubbed.mkv"
             out_dir = DATA_ROOT / "work" / "clips" / (j.clip_id or "-") / "eval"  # per clip: the review reads it
@@ -483,7 +584,8 @@ class Runner:
             if code:  # the dub itself is fine: a failed evaluation is a warning, not a failed job
                 self.store.bus.warning(j.id, "evaluate_failed", self.step_error("evaluate", code, out, j).message)
         self.move(self.store.get(j.id), S.DONE, S.EVALUATING, owner_pid=None)
-        self.record_timings(self.store.get(j.id))
-        self.add_to_library(self.store.get(j.id))
+        if not subs_only:
+            self.record_timings(self.store.get(j.id))
+            self.add_to_library(self.store.get(j.id))
         self.store.bus.finished(j.id, j.output)
         self.say(f"Done: {j.output}")

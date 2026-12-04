@@ -37,7 +37,7 @@ def test_happy_path(store):
     assert [h["to_state"] for h in store.history(j.id)] == [s.value for s in STAGES]
 
 
-@pytest.mark.parametrize("src,dst", [(S.QUEUED, S.DUBBING), (S.QUEUED, S.DONE), (S.PREPARING, S.ASSEMBLING),
+@pytest.mark.parametrize("src,dst", [(S.QUEUED, S.DUBBING), (S.QUEUED, S.DONE), (S.PREPARING, S.DUBBING),
                                      (S.WAITING_GPU, S.DONE), (S.EVALUATING, S.QUEUED), (S.FAILED, S.DONE)])
 def test_invalid_transitions(store, src, dst):
     j = store.create("/v/ep.mkv")
