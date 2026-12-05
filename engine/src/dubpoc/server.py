@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import threading
@@ -155,6 +156,18 @@ class Engine:
             done.append(j.id)
         return done
 
+    def heal_outputs(self) -> list[str]:
+        """On start: a finished job without its file gets the MKV assemble already wrote (Runner.heal_delivery)."""
+        out = []
+        for j in self.store.list({S.DONE}):
+            try:
+                if f := Runner(self.store, echo=False).heal_delivery(j):
+                    log.info("job %s: delivered %s", j.id, f)
+                    out.append(j.id)
+            except Exception:  # noqa: BLE001 - the job stays as it was; the app shows the missing file
+                log.exception("deliver %s", j.id)
+        return out
+
     def reattach_remote(self) -> list[str]:
         """After a restart: follow remote GPU runs that went on while the engine was down."""
         from .providers.remote import REMOTE  # noqa: PLC0415
@@ -284,7 +297,8 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
     return {**out, "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
             "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
             "queue": queue_out(eng, j), "run_order": orders.get(j.id),
-            "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason")}
+            "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
+            "output_exists": Path(j.output).is_file() if j.output and j.state in (S.DONE, S.PARTIAL) else None}
 
 
 async def in_thread(fn, *args):
@@ -495,6 +509,69 @@ async def job_action(request: web.Request) -> web.Response:
     else:
         eng.store.cancel(j.id)  # the thread stops its step; a Colab GPU is released
     return web.json_response(job_out(eng, j.id))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/output")
+async def job_locate(request: web.Request) -> web.Response:
+    """"Locate file…": the dubbed video of a finished job was moved by the user."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    f = (await body(request)).get("file")
+    if j.state not in (S.DONE, S.PARTIAL):
+        raise InvalidTransition(j.id, j.state, j.state)
+    if not isinstance(f, str) or not f.lower().endswith(".mkv") or not Path(f).is_file():
+        raise service.BadRequest("bad_request", "That file does not exist or is not an MKV video.",
+                                 "Choose the dubbed .mkv file.")
+    eng.store.update(j.id, output=str(Path(f)))
+    return web.json_response(job_out(eng, j.id))
+
+
+@routes.post(f"/{API}/output/move")
+async def output_move(request: web.Request) -> web.Response:
+    b = await body(request)
+    src, dst = b.get("from"), b.get("to")
+    if not isinstance(src, str) or not isinstance(dst, str) or not src or not dst:
+        raise service.BadRequest("bad_request", "Send the old and the new folder.", 'Send {"from": "...", "to": "..."}.')
+    def go() -> dict:
+        st = Store(persist_events=False)  # SQLite: one connection per thread
+        try:
+            return move_outputs(st, Path(src), Path(dst))
+        finally:
+            st.close()
+
+    return web.json_response(await in_thread(go))
+
+
+def move_outputs(store: Store, src: Path, dst: Path) -> dict:
+    """Move the dubbed videos from an old output folder (docs/API.md "POST /v1/output/move")."""
+    moved, renamed = 0, {}
+    if src.is_dir() and src.resolve() != dst.resolve():
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in sorted(src.iterdir()):
+            if f.name == ".DS_Store" or not f.is_file():
+                continue
+            to, n = dst / f.name, 2
+            while to.exists():
+                to = dst / f"{f.stem} ({n}){f.suffix}"
+                n += 1
+            shutil.move(str(f), str(to))
+            renamed[str(f)] = str(to)
+            moved += 1
+    jobs = 0
+    for j in store.list():
+        fields = {}
+        if j.output_dir and Path(j.output_dir) == src:
+            fields["output_dir"] = str(dst)
+        if j.output and Path(j.output).parent == src:
+            fields["output"] = renamed.get(j.output, str(dst / Path(j.output).name))
+        if fields:
+            store.update(j.id, **fields)
+            jobs += 1
+    removed = False
+    if src.is_dir() and all(f.name == ".DS_Store" for f in src.iterdir()):
+        shutil.rmtree(src)
+        removed = True
+    return {"moved": moved, "jobs": jobs, "removed": removed}
 
 
 @routes.post(f"/{API}/jobs/{{id}}/move")
@@ -1123,6 +1200,7 @@ def serve(host: str = "127.0.0.1", port: int = 0) -> None:
         with os.fdopen(fd, "w") as f:
             json.dump(info, f)
         print(json.dumps(info), flush=True)
+        engine.heal_outputs()
         if again := engine.reattach_remote():
             log.info("re-attached to remote runs of %s", ", ".join(again))
         global STOP

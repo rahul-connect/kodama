@@ -80,25 +80,48 @@ void main() {
       ..local = const [
         LocalServer(id: 'ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', models: ['qwen3:8b']),
       ];
-    await pumpAt(tester, const SettingsView(), await fakeScope(api: api));
+    api.llmConfigured = {'gemini', 'openrouter'};
+    final keys = FakeKeysStore();
+    await pumpAt(tester, const SettingsView(initialTab: 1), await fakeScope(api: api, keys: keys));
     expect(find.byKey(const Key('llm-section')), findsOneWidget);
     expect(find.byKey(const Key('llm-none')), findsNothing); // Gemini is set up
     expect(text(tester, 'llm-limits-gemini'), contains('250 a day'));
-    expect(
-      find.descendant(of: find.byKey(const Key('llm-role-gemini')), matching: find.text('Used first')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('llm-role-groq')), findsOneWidget); // on, but no key yet
-    // turn Groq off, OpenAI stays where it is
-    await scrollTo(tester, 'llm-on-groq');
-    await tester.tap(find.byKey(const Key('llm-on-groq')));
+    // set-up providers in order, 1st / 2nd; Groq (no key) is not ticked: it waits under "Add another provider"
+    expect(find.descendant(of: find.byKey(const Key('llm-role-gemini')), matching: find.text('1st')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('llm-role-openrouter')), matching: find.text('2nd')), findsOneWidget);
+    expect(find.byKey(const Key('llm-row-groq')), findsNothing);
+    expect(find.byKey(const Key('llm-row-anthropic')), findsNothing);
+    // add Groq: paste the key, Test → saved in the Keychain (explained first), Groq becomes 3rd
+    await scrollTo(tester, 'llm-add-groq');
+    await tester.tap(find.byKey(const Key('llm-add-groq')));
     await settle(tester);
-    expect(api.llmOrder, isNot(contains('groq')));
-    // move OpenRouter up
+    await tester.enterText(find.byKey(const Key('key-groq')), 'gsk-bad');
+    api.tests['groq'] = const ProviderTest(id: 'groq', ok: false, message: 'The key was refused.');
+    await scrollTo(tester, 'test-groq');
+    await tester.tap(find.byKey(const Key('test-groq')));
+    await settle(tester);
+    expect(keys.values['groq'], isNull); // a failing key is not saved
+    api.tests.remove('groq');
+    await tester.tap(find.byKey(const Key('test-groq')));
+    await settle(tester);
+    if (find.byKey(const Key('explain-keychain-ok')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('explain-keychain-ok')));
+      await settle(tester);
+    }
+    expect(keys.values['groq'], 'gsk-bad');
+    api.llmConfigured.add('groq');
+    await tester.drag(find.byType(ListView).first, const Offset(0, 4000)); // back to the top of the lazy list
+    await settle(tester);
+    // move OpenRouter up: it passes Gemini
     await scrollTo(tester, 'llm-up-openrouter');
     await tester.tap(find.byKey(const Key('llm-up-openrouter')));
     await settle(tester);
     expect(api.llmOrder.first, 'openrouter');
+    // switch Gemini off
+    await scrollTo(tester, 'llm-on-gemini');
+    await tester.tap(find.byKey(const Key('llm-on-gemini')));
+    await settle(tester);
+    expect(api.llmOrder, isNot(contains('gemini')));
     // a local server: "Use it" adds it at the end (a cloud model stays first) with a quality note
     await scrollTo(tester, 'use-local-ollama');
     await tester.tap(find.byKey(const Key('use-local-ollama')));
@@ -157,26 +180,26 @@ void main() {
         'gpu_order': ['manual'],
       },
     );
-    await pumpAt(tester, const SettingsView(), scope, size: const Size(1100, 4000));
+    await pumpAt(tester, const SettingsView(initialTab: 1), scope, size: const Size(1100, 4000));
     await tester.tap(find.byKey(const Key('gpu-on-manual')));
     await settle(tester);
     expect(find.byKey(const Key('gpu-none')), findsOneWidget);
   });
 
   // ------------------------------------------------------------------ permissions
-  testWidgets('Keychain: explained before the first save, once; a refusal shows Try again and never loops', (
+  testWidgets('Keychain: explained before the first save (after a working Test), once; a refusal shows Try again and never loops', (
     tester,
   ) async {
     final keys = FakeKeysStore();
     final api = FakeEngineApi([]);
     await pumpAt(
       tester,
-      const SettingsView(),
+      const SettingsView(initialTab: 1),
       await fakeScope(api: api, keys: keys),
       size: const Size(1100, 4000),
     );
     await tester.enterText(find.byKey(const Key('key-gemini')), 'AIza-1');
-    await tester.tap(find.byKey(const Key('save-keys')));
+    await tester.tap(find.byKey(const Key('test-gemini')));
     await settle(tester);
     expect(find.byKey(const Key('explain-keychain')), findsOneWidget);
     expect(
@@ -186,14 +209,14 @@ void main() {
     await tester.tap(find.byKey(const Key('explain-keychain-later')));
     await settle(tester);
     expect(keys.values, isEmpty); // "Not now": nothing stored, nothing asked
-    await tester.tap(find.byKey(const Key('save-keys')));
+    await tester.tap(find.byKey(const Key('test-gemini')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('explain-keychain-ok')));
     await settle(tester);
     expect(keys.values['gemini'], 'AIza-1');
     // the second time: no screen
     await tester.enterText(find.byKey(const Key('key-gemini')), 'AIza-2');
-    await tester.tap(find.byKey(const Key('save-keys')));
+    await tester.tap(find.byKey(const Key('test-gemini')));
     await settle(tester);
     expect(find.byKey(const Key('explain-keychain')), findsNothing);
     expect(keys.values['gemini'], 'AIza-2');
@@ -203,7 +226,7 @@ void main() {
     final keys = DenyingKeys();
     await pumpAt(
       tester,
-      const SettingsView(),
+      const SettingsView(initialTab: 1),
       await fakeScope(api: FakeEngineApi([]), keys: keys),
       size: const Size(1100, 4000),
     );
@@ -226,7 +249,7 @@ void main() {
       prefs: {'keys_saved': true, 'keychain_build': 'old'},
       identity: const BuildIdentity(adHoc: true, build: 'new'),
     );
-    await pumpAt(tester, const SettingsView(), scope, size: const Size(1100, 4000));
+    await pumpAt(tester, const SettingsView(initialTab: 1), scope, size: const Size(1100, 4000));
     expect(find.byKey(const Key('keychain-explain')), findsOneWidget);
     expect(keys.reads, 0); // nothing read before the user agrees
     await tester.tap(find.byKey(const Key('keychain-continue')));
@@ -264,7 +287,7 @@ void main() {
         'perm_explained': ['colabSignIn'],
       },
     );
-    await pumpAt(tester, const SettingsView(), scope, size: const Size(1100, 4000));
+    await pumpAt(tester, const SettingsView(initialTab: 1), scope, size: const Size(1100, 4000));
     await tester.tap(find.byKey(const Key('colab-signin')));
     await settle(tester);
     expect(find.byKey(const Key('explain-colabSignIn')), findsNothing); // explained before: straight on

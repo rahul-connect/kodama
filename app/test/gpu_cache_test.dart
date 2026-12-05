@@ -28,7 +28,7 @@ void main() {
         theme: MacosThemeData.light(),
         darkTheme: MacosThemeData.dark(),
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-        home: const SettingsView(),
+        home: const SettingsView(initialTab: 1),
         debugShowCheckedModeBanner: false,
       ),
     ));

@@ -66,6 +66,8 @@ Run everything from the **repo root**: `uv run <command>` and `uv run pytest`.
 
 ## Rules
 
+- Never use a user's file name as a glob pattern (brackets are character classes): list the folder and compare names. Paths in step output ("Wrote output/…") are read with `runner.wrote` (to the suffix: names hold spaces). A job is `done` only with its output file (`Runner.made`, `heal_delivery` on start). Tests: `tests/test_m7d_fixes.py`.
+
 - API errors and events go through `core.events.public_error` / `plain` (M7a): no file paths, job ids or `uv run …` commands, app wording for no internet, LLM quota, GPU quota / signed out, low disk (`runner.low_disk`, checked before a job starts). The CLI keeps the full text; `GET /v1/jobs/{id}/log` gives the step log. Tests: `tests/test_m7a.py`.
 
 - The engine exposes itself to the app only through `docs/API.md` (M3, `server.py`). Change that file first. No UI code here.

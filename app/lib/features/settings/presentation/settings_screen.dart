@@ -27,6 +27,7 @@ import 'local_gpu_panel.dart';
 import 'keychain_notice.dart';
 import 'llm_section.dart';
 import 'uninstall_sheet.dart';
+import '../../shell/engine_banner.dart' show EngineStatusDot;
 import 'provider_widgets.dart';
 
 /// `GET /v1/storage`; refreshed after a cleanup.
@@ -46,9 +47,12 @@ class SettingsScreen extends StatelessWidget {
 }
 
 class SettingsView extends ConsumerStatefulWidget {
-  const SettingsView({super.key, this.scrollController});
+  const SettingsView({super.key, this.scrollController, this.initialTab = 0});
 
   final ScrollController? scrollController;
+
+  /// 0 General · 1 AI services · 2 Storage · 3 Advanced.
+  final int initialTab;
 
   @override
   ConsumerState<SettingsView> createState() => _SettingsViewState();
@@ -59,8 +63,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   late final TextEditingController _engineDir;
   late final TextEditingController _uv;
   final Set<String> _clean = {};
-  bool _advanced = false;
-  String? _saved;
+  late int _tab = widget.initialTab;
   String? _cleaned;
   GpuSettings? _gpu;
   List<SeriesInfo>? _series; // the saved character voices (the voice library works by itself)
@@ -224,95 +227,63 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     ref.invalidate(storageProvider);
   }
 
+  static const tabs = ['General', 'AI services', 'Storage', 'Advanced'];
+  static const tabKeys = ['tab-general', 'tab-ai', 'tab-storage', 'advanced'];
+
+  void _go(int i) {
+    setState(() => _tab = i);
+    if (i == 3) unawaited(_loadVoices());
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
     final prefs = ref.watch(prefsProvider);
     final status = ref.watch(engineStatusProvider).value;
+    final dev = ref.watch(runtimePathsProvider) == null; // a development build runs the repo's engine
 
     return ListView(
       controller: widget.scrollController,
       padding: const EdgeInsets.all(20),
       children: [
-        // ------------------------------------------------------------ keys + sign-in
-        _title(
-          t,
-          'Accounts and keys',
-          trailing: Wrap(spacing: 8, children: [
-            AppButton(
-              key: const Key('about'),
-              controlSize: ControlSize.regular,
-              secondary: true,
-              onPressed: () => context.go('/settings/about'),
-              child: const Text('About Kodama'),
-            ),
-            AppButton(
-              key: const Key('rerun-setup'),
-              controlSize: ControlSize.regular,
-              secondary: true,
-              onPressed: () => context.go('/setup'),
-              child: const Text('Run setup again'),
-            ),
-          ]),
-        ),
-        Text(
-          'Keys are kept only in ${PlatformWords.yourComputer}\'s ${PlatformWords.keyStore} and given to the engine in memory. '
-          'The badge says where the key in use comes from.',
-          style: t.caption1,
-        ),
-        const SizedBox(height: 8),
-        const KeychainNotice(),
-        const SizedBox(height: 4),
-        _title(t, 'Language models'),
-        LlmSection(keys: _keys),
-        const SizedBox(height: 14),
-        Text('GPU accounts', style: t.headline),
-        const SizedBox(height: 8),
-        KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: true, onRemove: () => _removeKey('kaggle')),
-        Row(
+        Wrap(
+          spacing: 16,
+          runSpacing: 10,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            AppButton(
-              key: const Key('save-keys'),
-              controlSize: ControlSize.regular,
-              onPressed: () async {
-                final ok = await saveKeys(ref, _keys, context: context);
-                if (mounted && ok) setState(() => _saved = 'Saved in the ${PlatformWords.keyStore}.');
-              },
-              child: const Text('Save keys'),
-            ),
-            const SizedBox(width: 10),
-            if (_saved != null) Text(_saved!, style: t.caption1),
+            _TabBar(labels: tabs, keys: tabKeys, selected: _tab, onSelect: _go),
+            Wrap(spacing: 8, children: [
+              AppButton(
+                key: const Key('about'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => context.go('/settings/about'),
+                child: const Text('About Kodama'),
+              ),
+              AppButton(
+                key: const Key('rerun-setup'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => context.go('/setup'),
+                child: const Text('Run setup again'),
+              ),
+            ]),
           ],
         ),
-        const SizedBox(height: 14),
-        const ColabSignInPanel(),
-        const SizedBox(height: 26),
+        const SizedBox(height: 20),
+        ...switch (_tab) {
+          0 => _general(t, prefs),
+          1 => _ai(t, prefs),
+          2 => [_title(t, 'Storage'), _storage(t, dev)],
+          _ => _advancedTab(t, prefs, status, dev),
+        },
+      ],
+    );
+  }
 
-        // ------------------------------------------------------------ GPU order
-        _title(t, 'Where voices are made'),
-        Text(
-          'The first one is used; when it cannot run a job (no sign-in, no quota, no free GPU), '
-          'the next one is tried.',
-          style: t.caption1,
-        ),
-        const SizedBox(height: 10),
-        _GpuOrder(prefs: prefs),
-        const SizedBox(height: 12),
-        TickBox(
-          key: const Key('kaggle-parallel'),
-          value: prefs.kaggleParallel,
-          onChanged: (v) => ref.read(prefsProvider.notifier).setKaggleParallel(v),
-          label: Text('Use Kaggle in parallel when the queue is long', style: t.body),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          'When the wait for Colab is over about 30 min and Kaggle is set up and free, the next video runs on Kaggle '
-          'at the same time. Short clips keep waiting for Colab.',
-          style: t.caption1,
-        ),
-        ..._gpuSpeed(t),
-        const SizedBox(height: 26),
-
+  /// General: output folder + quality, review.
+  List<Widget> _general(MacosTypography t, AppPrefs prefs) => [
         // ------------------------------------------------------------ output + quality
         _title(t, 'Output'),
         Row(
@@ -378,35 +349,56 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Text('Off: what the AI noticed about a line is shown only when you open Fix on that line.', style: t.caption1),
         const SizedBox(height: 26),
 
-        // ------------------------------------------------------------ storage
-        _title(t, 'Storage'),
-        _storage(t),
-        const SizedBox(height: 26),
+      ];
 
-        // ------------------------------------------------------------ engine
+  /// AI services: language models, then where voices are made (GPU order, GPU accounts, GPU options).
+  List<Widget> _ai(MacosTypography t, AppPrefs prefs) => [
+        _title(t, 'Language models'),
+        Text(
+          'Keys are kept only in ${PlatformWords.yourComputer}\'s ${PlatformWords.keyStore} and given to the engine in memory. '
+          'A pasted key is saved once its Test works.',
+          style: t.caption1,
+        ),
+        const SizedBox(height: 8),
+        const KeychainNotice(),
+        LlmSection(keys: _keys),
+        const SizedBox(height: 26),
+        _title(t, 'Where voices are made'),
+        Text(
+          'The first one is used; when it cannot run a job (no sign-in, no quota, no free GPU), '
+          'the next one is tried.',
+          style: t.caption1,
+        ),
+        const SizedBox(height: 10),
+        _GpuOrder(prefs: prefs),
+        const SizedBox(height: 12),
+        TickBox(
+          key: const Key('kaggle-parallel'),
+          value: prefs.kaggleParallel,
+          onChanged: (v) => ref.read(prefsProvider.notifier).setKaggleParallel(v),
+          label: Text('Use Kaggle in parallel when the queue is long', style: t.body),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          'When the wait for Colab is over about 30 min and Kaggle is set up and free, the next video runs on Kaggle '
+          'at the same time. Short clips keep waiting for Colab.',
+          style: t.caption1,
+        ),
+        ..._gpuSpeed(t),
+
+        const SizedBox(height: 18),
+        Text('GPU accounts', style: t.headline),
+        const SizedBox(height: 8),
+        KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: true, onRemove: () => _removeKey('kaggle')),
+        const ColabSignInPanel(),
+      ];
+
+  /// Advanced: the engine, saved voices, logs, development-only paths, reinstall, uninstall.
+  List<Widget> _advancedTab(MacosTypography t, AppPrefs prefs, EngineStatus? status, bool dev) => [
         _title(t, 'Engine'),
         Row(
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: status?.isRunning == true
-                    ? CupertinoColors.systemGrey
-                    : status?.phase == EnginePhase.failed
-                    ? CupertinoColors.systemRed
-                    : CupertinoColors.systemOrange,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                status?.isRunning == true ? 'Running' : (status?.message ?? ''),
-                key: const Key('engine-status'),
-                style: t.body,
-              ),
-            ),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: EngineStatusDot(style: t.body))),
             AppButton(
               controlSize: ControlSize.regular,
               secondary: true,
@@ -415,52 +407,40 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        GestureDetector(
-          key: const Key('advanced'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            setState(() => _advanced = !_advanced);
-            if (_advanced) unawaited(_loadVoices());
-          },
-          child: Row(
-            children: [
-              MacosIcon(_advanced ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right, size: 12),
-              const SizedBox(width: 6),
-              Text('Advanced', style: t.headline),
-            ],
+        const SizedBox(height: 12),
+        _info(t, 'Engine log', _home(p.join(appSupportDir(), 'logs', 'engine.log'))),
+        _savedVoices(t),
+        if (ref.watch(runtimePathsProvider) case final rt?) ...[
+          const SizedBox(height: 6),
+          _info(t, 'Kodama\'s tools', '${_home(rt.root)} · ${rt.installedVersion?['app'] ?? 'not installed'}'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AppButton(
+              key: const Key('reinstall-tools'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () => ref.read(engineSupervisorProvider).reinstall(),
+              child: const Text('Reinstall Kodama\'s tools'),
+            ),
           ),
-        ),
-        if (_advanced) ...[
-          const SizedBox(height: 10),
+        ],
+        if (dev) ...[
+          const SizedBox(height: 20),
+          Text('Development', style: t.headline),
+          const SizedBox(height: 4),
           Text(
-            'For development: where the engine is and how it is started. Leave empty to find them automatically.',
+            'Only in development builds: where the engine is and how it is started. Leave empty to find them automatically.',
             style: t.caption1,
           ),
           const SizedBox(height: 8),
           _pathRow(t, 'Engine folder', _engineDir, EngineLaunch.findEngineDir(prefs.engineDir) ?? 'not found'),
           _pathRow(t, 'uv', _uv, EngineLaunch.findUv(prefs.uvPath) ?? 'not found'),
           _info(t, 'Port', status?.connection != null ? '127.0.0.1:${status!.connection!.port}' : '-'),
-          _info(t, 'Engine log', _home(p.join(appSupportDir(), 'logs', 'engine.log'))),
-          _savedVoices(t),
-          if (ref.watch(runtimePathsProvider) case final rt?) ...[
-            const SizedBox(height: 6),
-            _info(t, 'Kodama\'s tools', '${_home(rt.root)} · ${rt.installedVersion?['app'] ?? 'not installed'}'),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: AppButton(
-                key: const Key('reinstall-tools'),
-                controlSize: ControlSize.regular,
-                secondary: true,
-                onPressed: () => ref.read(engineSupervisorProvider).reinstall(),
-                child: const Text('Reinstall Kodama\'s tools'),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Align(
             alignment: Alignment.centerLeft,
             child: AppButton(
+              key: const Key('save-engine'),
               controlSize: ControlSize.regular,
               onPressed: () async {
                 await ref.read(prefsProvider.notifier).setEngine(engineDir: _engineDir.text, uvPath: _uv.text);
@@ -469,28 +449,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               child: const Text('Save and restart engine'),
             ),
           ),
-          const SizedBox(height: 16),
-          Text('Remove Kodama from this ${Platform.isWindows ? 'PC' : 'Mac'}: its tools, data, keys and the copies '
-              'it stored in your GPU accounts. Dubbed videos stay.', style: t.caption1),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: AppButton(
-              key: const Key('uninstall'),
-              controlSize: ControlSize.regular,
-              secondary: true,
-              onPressed: () => showUninstall(context, ref),
-              child: const Text('Uninstall Kodama…'),
-            ),
-          ),
         ],
-      ],
-    );
-  }
+        const SizedBox(height: 20),
+        _title(t, 'Uninstall'),
+        Text('Remove Kodama from this ${Platform.isWindows ? 'PC' : 'Mac'}: its tools, data, keys and the copies '
+            'it stored in your GPU accounts. Dubbed videos stay.', style: t.caption1),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AppButton(
+            key: const Key('uninstall'),
+            controlSize: ControlSize.regular,
+            secondary: true,
+            onPressed: () => showUninstall(context, ref),
+            child: const Text('Uninstall Kodama…'),
+          ),
+        ),
+      ];
 
-  Widget _storage(MacosTypography t) {
+  Widget _storage(MacosTypography t, bool dev) {
     final st = ref.watch(storageProvider);
-    final items = st.value;
+    // "Dubbed videos in the engine folder" is a development detail
+    final items = st.value?.where((i) => dev || i.id != 'dubbed_videos').toList();
     if (items == null) {
       return Text(st.isLoading ? 'Measuring…' : 'Not available while the engine is not running.', style: t.caption1);
     }
@@ -709,7 +689,7 @@ class _GpuOrder extends ConsumerWidget {
                           Text(names[p]!, style: t.headline),
                           if (order.contains(p))
                             Badge(
-                              order.indexOf(p) == 0 ? 'Default' : 'Fallback ${order.indexOf(p)}',
+                              ordinal(order.indexOf(p) + 1),
                               CupertinoColors.systemGrey,
                               key: Key('gpu-role-$p'),
                             )
@@ -766,5 +746,40 @@ class _GpuOrder extends ConsumerWidget {
       padding: const EdgeInsets.only(top: 3),
       child: ok! ? OkLine(text) : WarningLine(text),
     );
+  }
+}
+
+
+/// Settings' tabs: plain words in a row; the selected one is tinted like the sidebar's selection.
+class _TabBar extends StatelessWidget {
+  const _TabBar({required this.labels, required this.keys, required this.selected, required this.onSelect});
+
+  final List<String> labels, keys;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return Wrap(spacing: 4, runSpacing: 4, children: [
+      for (final (i, l) in labels.indexed)
+        GestureDetector(
+          key: Key(keys[i]),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onSelect(i),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: i == selected ? Brand.sidebarTint.resolveFrom(context) : null,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(l,
+                  style: t.body.copyWith(fontWeight: i == selected ? FontWeight.w600 : FontWeight.normal)),
+            ),
+          ),
+        ),
+    ]);
   }
 }

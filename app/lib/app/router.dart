@@ -25,6 +25,9 @@ GoRouter router(Ref ref) => GoRouter(
             GoRoute(path: '/settings', pageBuilder: (c, s) => const NoTransitionPage(child: SettingsScreen())),
             GoRoute(path: '/settings/about', pageBuilder: (c, s) => const NoTransitionPage(child: AboutScreen())),
             GoRoute(
+                path: '/settings/about/acknowledgements',
+                pageBuilder: (c, s) => const NoTransitionPage(child: AcknowledgementsScreen())),
+            GoRoute(
               path: '/review/:id',
               pageBuilder: (c, s) => NoTransitionPage(
                 key: ValueKey('review-${s.pathParameters['id']}'),

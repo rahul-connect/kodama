@@ -16,3 +16,10 @@ abstract final class PlatformWords {
   /// "Show in Finder" / "Show in File Explorer"
   static String get fileManager => _win ? 'File Explorer' : 'Finder';
 }
+
+/// 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th", 11 → "11th" (order badges).
+String ordinal(int n) {
+  final teen = n % 100 >= 11 && n % 100 <= 13;
+  final suffix = teen ? 'th' : switch (n % 10) { 1 => 'st', 2 => 'nd', 3 => 'rd', _ => 'th' };
+  return '$n$suffix';
+}

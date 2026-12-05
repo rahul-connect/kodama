@@ -29,6 +29,11 @@ class Desktop {
   Future<List<String>> pickVideos() async =>
       (await openFiles(acceptedTypeGroups: const [videoTypes], confirmButtonText: 'Add')).map((f) => f.path).toList();
 
+  /// "Locate file…": one dubbed video.
+  Future<String?> pickDub() async => (await openFile(
+          acceptedTypeGroups: const [XTypeGroup(label: 'MKV video', extensions: ['mkv'])], confirmButtonText: 'Choose'))
+      ?.path;
+
   Future<String?> pickFolder({String? initial}) =>
       getDirectoryPath(initialDirectory: initial, confirmButtonText: 'Choose');
 }

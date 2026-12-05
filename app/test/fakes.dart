@@ -185,6 +185,25 @@ class FakeEngineApi implements EngineApi {
   final Map<String, String> logs = {};
 
   @override
+  Future<Job> locateOutput(String id, String file) async {
+    calls.add('locate $id $file');
+    final j = jobs[id]!
+      ..['output'] = file
+      ..['output_exists'] = true;
+    return Job.fromJson(j);
+  }
+
+  /// (from, to) of every POST /v1/output/move.
+  final List<(String, String)> outputMoves = [];
+  int movedFiles = 0;
+
+  @override
+  Future<int> moveOutputs(String from, String to) async {
+    outputMoves.add((from, to));
+    return movedFiles;
+  }
+
+  @override
   Future<String> jobLog(String id) async {
     calls.add('log $id');
     return logs[id] ?? '';
@@ -744,6 +763,11 @@ class FakeDesktop extends Desktop {
 
   @override
   Future<String?> pickFolder({String? initial}) async => '/Users/me/Dubbed';
+
+  String? dub = '/Users/me/Movies/Moved/Ep 1 [EN dub].mkv';
+
+  @override
+  Future<String?> pickDub() async => dub;
 
   @override
   Future<void> openUrl(String url) async => calls.add('url $url');

@@ -48,12 +48,15 @@ class Badge extends StatelessWidget {
 
 /// A "Test" button for one provider and its last result (a grey check, or ⚠ + what to do).
 class TestButton extends ConsumerStatefulWidget {
-  const TestButton(this.providerId, {super.key, this.beforeTest});
+  const TestButton(this.providerId, {super.key, this.beforeTest, this.afterTest});
 
   final String providerId;
 
-  /// E.g. save a typed key first.
+  /// E.g. hand a typed key to the engine first.
   final Future<void> Function()? beforeTest;
+
+  /// With the result: e.g. save the typed key once it works.
+  final Future<void> Function(bool ok)? afterTest;
 
   @override
   ConsumerState<TestButton> createState() => _TestButtonState();
@@ -67,11 +70,16 @@ class _TestButtonState extends ConsumerState<TestButton> {
     if (api == null) return;
     setState(() => _busy = true);
     await widget.beforeTest?.call();
+    var ok = false;
     try {
       final r = await api.testProvider(widget.providerId);
+      ok = r.ok;
       ref.read(testResultsProvider.notifier).put(r);
     } on ApiError catch (e) {
       ref.read(testResultsProvider.notifier).put(ProviderTest(id: widget.providerId, ok: false, message: e.message, action: e.action));
+    }
+    try {
+      await widget.afterTest?.call(ok);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -117,11 +125,22 @@ class TestResultLine extends ConsumerWidget {
   }
 }
 
-/// One key: label, hidden field, badge, remove (when stored in the Keychain), Test (saves a typed
-/// key first), result. Wide: one line. Narrow: the label above, the field, then badge and buttons
+/// One key: label, hidden field, badge, remove (when stored in the Keychain), Test, result. A pasted key is
+/// tried first (handed to the engine in memory only) and saved in the Keychain only when its Test works; a key that
+/// fails is not kept (the engine gets the stored one back). [onSaved] runs after a pasted key was saved. Wide: one line. Narrow: the label above, the field, then badge and buttons
 /// below it, so nothing overlaps at the minimum window size.
 class KeyRow extends ConsumerWidget {
-  const KeyRow({super.key, required this.name, required this.controller, this.hint, this.optional = false, this.onRemove});
+  const KeyRow({
+    super.key,
+    required this.name,
+    required this.controller,
+    this.hint,
+    this.optional = false,
+    this.onRemove,
+    this.onSaved,
+  });
+
+  final Future<void> Function()? onSaved;
 
   final String name;
   final TextEditingController controller;
@@ -158,7 +177,21 @@ class KeyRow extends ConsumerWidget {
         ),
         const SizedBox(width: 4),
       ],
-      TestButton(name, beforeTest: () => saveKeys(ref, {name: controller}, context: context)),
+      TestButton(
+        name,
+        beforeTest: () async {
+          final v = controller.text.trim();
+          if (v.isNotEmpty) await ref.read(engineApiProvider)?.putKeys({name: v}); // try it before saving
+        },
+        afterTest: (ok) async {
+          if (controller.text.trim().isEmpty) return;
+          if (ok && context.mounted && await saveKeys(ref, {name: controller}, context: context)) {
+            await onSaved?.call();
+          } else {
+            ref.invalidate(keyHandoverProvider); // the engine gets the stored key (or none) back
+          }
+        },
+      ),
     ]);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),

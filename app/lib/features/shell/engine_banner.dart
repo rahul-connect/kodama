@@ -80,28 +80,59 @@ class EngineBanner extends ConsumerWidget {
   }
 }
 
-/// A dot + one line for the sidebar.
-class EngineStatusLine extends ConsumerWidget {
-  const EngineStatusLine({super.key});
+/// The engine's state as a coloured dot + a few words, in the sidebar and Settings → Engine: green "Engine running"
+/// (green is used for nothing else), orange "Engine starting…", red "Engine stopped · Restart" (Restart restarts it
+/// at once). Hover explains what the engine is.
+class EngineStatusDot extends ConsumerWidget {
+  const EngineStatusDot({super.key, this.style});
+
+  final TextStyle? style;
+
+  static const hover = 'Kodama\'s background engine prepares videos and talks to your GPU.';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(engineStatusProvider).value;
-    final color = switch (s?.phase) {
-      EnginePhase.running => CupertinoColors.systemGrey,
-      EnginePhase.failed => CupertinoColors.systemRed,
-      _ => CupertinoColors.systemOrange,
-    };
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Row(children: [
+    final phase = s?.phase ?? EnginePhase.starting;
+    final running = s?.isRunning == true;
+    final starting = !running &&
+        (phase.isStarting || phase == EnginePhase.installing || phase == EnginePhase.stopping || phase == EnginePhase.running);
+    final (color, label) = running
+        ? (Brand.engineGreen, 'Engine running')
+        : starting
+        ? (CupertinoColors.systemOrange, 'Engine starting…')
+        : (CupertinoColors.systemRed, 'Engine stopped');
+    final canRestart = !running && !starting && (phase == EnginePhase.failed || phase == EnginePhase.stopped);
+    final ts = style ?? MacosTheme.of(context).typography.caption1;
+    return MacosTooltip(
+      message: hover,
+      child: Row(key: const Key('engine-dot'), mainAxisSize: MainAxisSize.min, children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 8),
-        Expanded(
-          child: Text(s?.isRunning == true ? 'Engine running' : (s?.message ?? 'Starting…'),
-              style: MacosTheme.of(context).typography.caption1, overflow: TextOverflow.ellipsis),
-        ),
+        Flexible(child: Text(label, key: const Key('engine-status'), style: ts, overflow: TextOverflow.ellipsis)),
+        if (canRestart) ...[
+          Text(' · ', style: ts),
+          GestureDetector(
+            key: const Key('engine-restart'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref.read(engineSupervisorProvider).restart(),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Text('Restart',
+                  style: ts.copyWith(fontWeight: FontWeight.w600, decoration: TextDecoration.underline)),
+            ),
+          ),
+        ],
       ]),
     );
   }
+}
+
+/// The sidebar's bottom line.
+class EngineStatusLine extends StatelessWidget {
+  const EngineStatusLine({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const Padding(padding: EdgeInsets.all(12), child: Align(alignment: Alignment.centerLeft, child: EngineStatusDot()));
 }

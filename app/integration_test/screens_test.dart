@@ -177,9 +177,15 @@ void main() {
       await tester.pump();
       await capture(tester, '${label}_library_series');
       router.go('/settings');
-      await capture(tester, '${label}_settings');
-      router.go('/settings/about'); // M7a: Kodama, credits, responsible use
+      await capture(tester, '${label}_settings'); // General
+      for (final tab in ['tab-ai', 'tab-storage', 'advanced']) {
+        await tester.tap(find.byKey(Key(tab)));
+        await capture(tester, '${label}_settings_${tab.replaceAll('tab-', '')}');
+      }
+      router.go('/settings/about'); // what Kodama is, why, your data, responsible use, links
       await capture(tester, '${label}_about');
+      router.go('/settings/about/acknowledgements');
+      await capture(tester, '${label}_acknowledgements');
       router.go('/setup');
       await capture(tester, '${label}_setup_1');
       await tester.tap(find.byKey(const Key('next')));
@@ -301,6 +307,8 @@ void main() {
       final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), api: api, dark: dark);
       router.go('/settings');
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-ai')));
+      await tester.pumpAndSettle();
       await capture(tester, '${label}_settings_llm');
       router.go('/library');
       await tester.pumpAndSettle();
@@ -322,7 +330,6 @@ void main() {
       final router = await pumpApp(tester, AppWindow.minSize, dark: dark);
       router.go('/settings');
       await tester.pumpAndSettle();
-      await dragTo(tester, 'advanced');
       await tester.tap(find.byKey(const Key('advanced')));
       await tester.pumpAndSettle();
       await dragTo(tester, 'uninstall');
@@ -377,10 +384,26 @@ void main() {
       router.go('/library');
       await capture(tester, '${label}_library_quota');
     });
+    testWidgets('screens: a finished job whose file is missing ($label)', (tester) async {
+      final api = FakeEngineApi([
+        jobJson('j_gone', 'done',
+            file: '/Users/me/Downloads/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv',
+            output: '/Users/me/Movies/Kodama/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] [EN dub].mkv',
+            options: {'full': false, 'start': '3:01', 'duration': 83.0})
+          ..['output_exists'] = false,
+        jobJson('j_ok', 'done', file: '/Users/me/Videos/Hajime_no_Ippo_S03E02.mkv', output: '/Users/me/Movies/Kodama/x.mkv')
+          ..['output_exists'] = true,
+      ]);
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
+      router.go('/library');
+      await capture(tester, '${label}_library_missing');
+    });
     testWidgets('screens: Settings with This computer ($label)', (tester) async {
       final api = demoApi()..sys = SystemInfo.fromJson(capableSystem('mps', state: 'ready'));
       final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), api: api, dark: dark);
       router.go('/settings');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-ai')));
       await tester.pumpAndSettle();
       await capture(tester, '${label}_settings_local');
     });

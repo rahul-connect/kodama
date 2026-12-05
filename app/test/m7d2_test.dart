@@ -139,7 +139,7 @@ void main() {
 
   testWidgets('Settings: This computer when offered; ready → Remove', (tester) async {
     final api = FakeEngineApi([])..sys = SystemInfo.fromJson(capableSystem('cuda', state: 'ready'));
-    await pumpAt(tester, const SettingsView(), await fakeScope(api: api, prefs: {'gpu_order': ['local', 'colab']}),
+    await pumpAt(tester, const SettingsView(initialTab: 1), await fakeScope(api: api, prefs: {'gpu_order': ['local', 'colab']}),
         size: const Size(1000, 4000)); // the minimum width; the list is long
     await scrollTo(tester, 'gpu-row-local');
     expect(find.byKey(const Key('gpu-role-local')), findsOneWidget);
@@ -154,7 +154,7 @@ void main() {
 
   testWidgets('Settings on the 8 GB M1: no This computer row, the reason in one line', (tester) async {
     final m1 = FakeEngineApi([]);
-    await pumpAt(tester, const SettingsView(), await fakeScope(api: m1, prefs: {'gpu_order': ['colab']}),
+    await pumpAt(tester, const SettingsView(initialTab: 1), await fakeScope(api: m1, prefs: {'gpu_order': ['colab']}),
         size: const Size(1000, 4000));
     expect(find.byKey(const Key('gpu-row-local')), findsNothing);
     await scrollTo(tester, 'gpu-local-reason');

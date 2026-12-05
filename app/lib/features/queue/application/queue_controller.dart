@@ -209,6 +209,18 @@ class Queue extends _$Queue {
 
   void dismissError() => state = state.copyWith(clearError: true);
 
+  /// "Locate file…": the job's dubbed video is now at [file] (`POST /v1/jobs/{id}/output`).
+  Future<void> locate(String id, String file) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _put(await api.locateOutput(id, file));
+      state = state.copyWith(clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
+
   /// Remove a job from the list (its dubbed video stays).
   Future<void> remove(String id) async {
     final api = _api;

@@ -115,18 +115,39 @@ void main() {
 
   for (final dark in [false, true]) {
     final mode = dark ? 'dark' : 'light';
-    testWidgets('About ($mode, 1000×680): mark, name, descriptor, version, responsible use, credits', (tester) async {
+    testWidgets('About ($mode, 1000×680): mark, name, descriptor, version, tagline, why, your data, links, author', (
+      tester,
+    ) async {
       await pumpThemed(tester, const AboutView(), size: AppWindow.minSize, dark: dark);
       expect(find.byKey(const Key('about-mark')), findsOneWidget);
       expect(find.text('Kodama'), findsOneWidget);
       expect(text(tester, 'about-descriptor'), 'Emotion-aware video dubbing');
       expect(text(tester, 'about-version'), 'Version $appVersion');
+      expect(text(tester, 'about-tagline'), 'Different language. Same emotion.');
+      expect(find.byKey(const Key('about-what')), findsOneWidget);
+      expect(find.text('Why Kodama'), findsOneWidget);
+      expect(find.text('Made with'), findsNothing); // the credits are behind Acknowledgements
+      expect(find.textContaining('IndexTTS2 · bilibili'), findsNothing);
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await settle(tester);
+      expect(find.text('Your data'), findsOneWidget);
+      expect(find.textContaining('No account, no Kodama server, no tracking'), findsOneWidget);
       expect(find.text('Responsible use'), findsOneWidget);
       expect(find.textContaining("Don't publish or share dubbed copies."), findsOneWidget);
+      for (final l in ['Website', 'GitHub', 'Report a problem', 'Licence']) {
+        expect(find.byKey(Key('link-$l')), findsOneWidget);
+      }
+      expect(text(tester, 'about-author'), 'Made by Rahul Agarwal');
+      await tester.tap(find.byKey(const Key('link-Report a problem')));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Acknowledgements ($mode, 1000×680): every credit with its licence', (tester) async {
+      await pumpThemed(tester, const AcknowledgementsView(), size: AppWindow.minSize, dark: dark);
       expect(find.textContaining('IndexTTS2 · bilibili'), findsOneWidget);
       await tester.drag(find.byType(ListView), const Offset(0, -2000));
       await settle(tester);
-      expect(find.textContaining('Licence: bilibili Model Use License Agreement.'), findsOneWidget);
+      expect(find.textContaining('Licence: GPL-3.0.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

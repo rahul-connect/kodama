@@ -51,7 +51,10 @@ class JobTile extends ConsumerWidget {
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
-      if (j.output != null && (j.state == JobState.done || j.state == JobState.partial) && !j.running) ...[
+      if (j.outputMissing && !j.running) ...[
+        _btn('Locate file…', () => _locate(context, ref, j), key: Key('locate-${j.id}')),
+        _btn('Show log', () => showJobLog(context, ref, j), key: Key('log-${j.id}'), secondary: true),
+      ] else if (j.output != null && (j.state == JobState.done || j.state == JobState.partial) && !j.running) ...[
         _btn('Watch & review', () => GoRouter.of(context).go('/review/${j.id}'), key: Key('review-${j.id}')),
         _btn('Show in ${PlatformWords.fileManager}', () => ref.read(desktopProvider).showInFinder(j.output!),
             key: Key('finder-${j.id}'), secondary: true),
@@ -80,12 +83,13 @@ class JobTile extends ConsumerWidget {
             Row(children: [
               Expanded(
                 child: MacosTooltip(
-                  message: j.file,
+                  message: j.fileName,
                   child: Text(j.title, key: Key('title-${j.id}'), style: t.headline, overflow: TextOverflow.ellipsis),
                 ),
               ),
               const SizedBox(width: 8),
-              _StateBadge(j.state, waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled),
+              _StateBadge(j.state,
+                  waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled, missing: j.outputMissing),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
@@ -115,6 +119,15 @@ class JobTile extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+              ),
+            if (j.outputMissing)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: WarningLine(
+                    j.output == null
+                        ? 'The dubbed video was not saved. Show log says why; Try again or Locate file… if you have it.'
+                        : 'The dubbed video is no longer where it was saved (moved or deleted). Locate file… finds it again.',
+                    key: Key('missing-${j.id}')),
               ),
             if (j.error != null && j.state == JobState.failed && !cancelled) _ErrorBox(j.error!, key: Key('error-${j.id}')),
             if (buttons.isNotEmpty) ...[
@@ -166,6 +179,13 @@ class JobTile extends ConsumerWidget {
   /// The pre-flight is worth showing before the GPU starts (not for subtitles only or a waiting quota).
   static bool _preflightFor(Job j) =>
       !j.subtitlesOnly && j.resumeAt == null && (j.state == JobState.queued || j.state == JobState.preparing);
+
+  /// "Locate file…": the user points at the moved video; the engine checks it and the job follows it.
+  static Future<void> _locate(BuildContext context, WidgetRef ref, Job j) async {
+    final f = await ref.read(desktopProvider).pickDub();
+    if (f == null) return;
+    await ref.read(queueProvider.notifier).locate(j.id, f);
+  }
 
   static bool _canStart(Job j) => switch (j.state) {
         JobState.queued || JobState.waitingGpu || JobState.dubbing => !j.running,
@@ -242,25 +262,28 @@ class _Thumb extends ConsumerWidget {
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge(this.state, {this.waiting = false, this.cancelled = false});
+  const _StateBadge(this.state, {this.waiting = false, this.cancelled = false, this.missing = false});
 
   final JobState state;
-  final bool waiting, cancelled;
+  final bool waiting, cancelled, missing;
 
   @override
   Widget build(BuildContext context) {
+    // Colour rules: blue = working (Dubbing, Waiting), grey = done / nothing to report, orange = warning,
+    // red = failed. Vermilion is the brand's only (never a state).
     final color = switch (state) {
       _ when cancelled => CupertinoColors.systemGrey,
+      _ when missing => CupertinoColors.systemOrange,
       JobState.done => CupertinoColors.systemGrey,
       JobState.failed => CupertinoColors.systemRed,
-      JobState.paused when waiting => CupertinoColors.systemGrey, // M7d: waits for a quota reset by itself
-      JobState.paused || JobState.partial => CupertinoColors.systemOrange,
-      JobState.queued => CupertinoColors.systemGrey,
-      _ when waiting => CupertinoColors.systemGrey,
+      JobState.paused when waiting => CupertinoColors.systemBlue, // M7d: waits for a quota reset by itself
+      JobState.paused || JobState.queued => CupertinoColors.systemGrey,
+      JobState.partial => CupertinoColors.systemOrange,
       _ => CupertinoColors.systemBlue,
     };
     final label = switch (state) {
       _ when cancelled => 'Cancelled',
+      _ when missing => 'File missing',
       _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
       JobState.failed => 'Failed',

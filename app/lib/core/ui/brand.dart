@@ -37,6 +37,11 @@ abstract final class Brand {
   /// Warnings: orange with an icon.
   static const warning = CupertinoColors.systemOrange;
 
+  /// Colour rules: blue = working (Dubbing, Waiting), grey = done / nothing to report, green = only the engine's
+  /// running dot, orange = warning, red = error / failed, vermilion = brand only (mark, selection, progress bar).
+  static const engineGreen = CupertinoColors.systemGreen;
+  static const working = CupertinoColors.systemBlue;
+
   /// A card's background (job tiles, line rows).
   static Color card(BuildContext context) =>
       MacosTheme.of(context).brightness.isDark ? inkRaised : const Color(0xFFF7F4EF);

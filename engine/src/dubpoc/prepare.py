@@ -215,7 +215,9 @@ def media_duration(video: Path) -> float:
 def use_clip_overrides(lines: list[dict], stem: str, cid: str) -> None:
     """Carry the manual fixes of earlier clips over to the same lines of the episode
     (same subtitle text, same episode time)."""
-    for d in sorted((WORK / "clips").glob(f"{stem}_*")):
+    clips = WORK / "clips"
+    # never glob a user's file name: "[Trix] ..." would be read as a character class
+    for d in sorted(p for p in (clips.iterdir() if clips.exists() else []) if p.name.startswith(f"{stem}_")):
         src, ov = d / "job" / "lines.json", d / "overrides.json"
         if d.name == cid or not src.exists() or not ov.exists():
             continue

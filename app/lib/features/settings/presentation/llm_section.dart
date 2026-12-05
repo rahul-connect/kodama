@@ -4,6 +4,7 @@ import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/words.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
@@ -30,7 +31,9 @@ final localLlmsProvider = FutureProvider.autoDispose<List<LocalServer>>((ref) as
 
 /// "Language models": which providers write the English script, in the user's order. Only one is needed. Each
 /// row: on/off, plain description, free-tier limits, its key (or server address + model), Test, move up.
-/// [keys] are the key fields of the screen (saved by its own Save button, or by Test).
+/// Settings shows the set-up providers (ticked ones in order, badges 1st / 2nd / 3rd) and "Add another provider";
+/// a provider without a key is never ticked. A pasted key is saved once its Test works, and the provider joins the
+/// order. The wizard ([compact]) lists every provider. [keys] are the key fields of the screen.
 class LlmSection extends ConsumerStatefulWidget {
   const LlmSection({super.key, required this.keys, this.compact = false});
 
@@ -48,6 +51,14 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
   final _model = TextEditingController();
   bool _filled = false;
   String? _error;
+  final Set<String> _adding = {}; // providers opened from "Add another provider"
+
+  /// A key (or server) of [id] works: it joins the order (at the end) if it is not in it.
+  Future<void> _joined(String id) async {
+    final order = ref.read(llmInfoProvider).value?.order ?? const <String>[];
+    if (!order.contains(id)) await _set(order: [...order, id]);
+    if (mounted) setState(() => _adding.remove(id));
+  }
 
   @override
   void dispose() {
@@ -102,6 +113,8 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
       for (final p in info.providers)
         if (!info.order.contains(p.id)) p,
     ];
+    final used = [for (final p in on) if (p.configured) p]; // Settings: ticked = in the order and set up
+    final rest = [for (final p in info.providers) if (!used.contains(p)) p];
     return Column(
       key: const Key('llm-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,15 +157,50 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
               ],
             ),
           ),
-        for (final (i, p) in on.indexed) _row(t, info, p, i),
-        for (final p in off) _row(t, info, p, null),
+        if (widget.compact) ...[
+          for (final (i, p) in on.indexed) _row(t, info, p, i),
+          for (final p in off) _row(t, info, p, null),
+        ] else ...[
+          for (final (i, p) in used.indexed) _row(t, info, p, i),
+          for (final p in rest)
+            if (p.configured || _adding.contains(p.id)) _row(t, info, p, null),
+          _addAnother(t, [for (final p in rest) if (!p.configured && !_adding.contains(p.id)) p]),
+        ],
         if (_error != null) ErrorLine(_error!),
       ],
     );
   }
 
+  /// "Add another provider": the providers that are not set up, one button each; picking one opens its row.
+  Widget _addAnother(MacosTypography t, List<LlmProvider> more) {
+    if (more.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Wrap(
+        key: const Key('llm-add'),
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('Add another provider:', style: t.body),
+          for (final p in more)
+            AppButton(
+              key: Key('llm-add-${p.id}'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => setState(() => _adding.add(p.id)),
+              child: Text(p.label),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _row(MacosTypography t, LlmInfo info, LlmProvider p, int? position) {
-    final isOn = position != null;
+    final inOrder = info.order.contains(p.id);
+    // a provider without a key is never ticked (Settings); the wizard ticks what the user chose
+    final isOn = widget.compact ? position != null : position != null && p.configured;
+    final showSetup = widget.compact ? position != null : (isOn || _adding.contains(p.id) || (inOrder && !p.configured));
     final order = info.order;
     return Container(
       key: Key('llm-row-${p.id}'),
@@ -174,7 +222,10 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                   key: Key('llm-on-${p.id}'),
                   semanticLabel: 'Use ${p.label}',
                   value: isOn,
-                  onChanged: (v) => _set(order: v ? [...order, p.id] : order.where((x) => x != p.id).toList()),
+                  onChanged: (v) {
+                    if (v && !p.configured && !widget.compact) setState(() => _adding.add(p.id));
+                    _set(order: v ? [...order.where((x) => x != p.id), p.id] : order.where((x) => x != p.id).toList());
+                  },
                 ),
               ),
               const SizedBox(width: 10),
@@ -190,12 +241,8 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                         Text(p.label, style: t.headline),
                         Badge(p.free ? 'Free' : 'Paid', CupertinoColors.systemGrey),
                         if (isOn && p.configured)
-                          Badge(
-                            position == 0 ? 'Used first' : 'Then ${position + 1}.',
-                            CupertinoColors.systemGrey,
-                            key: Key('llm-role-${p.id}'),
-                          ),
-                        if (isOn && !p.configured)
+                          Badge(ordinal(position + 1), CupertinoColors.systemGrey, key: Key('llm-role-${p.id}')),
+                        if (inOrder && !p.configured)
                           Badge(
                             p.id == 'custom' ? 'Not set up' : 'No key',
                             CupertinoColors.systemOrange,
@@ -231,16 +278,12 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                   child: MacosIconButton(
                     key: Key('llm-up-${p.id}'),
                     icon: const MacosIcon(CupertinoIcons.arrow_up, size: 14),
-                    onPressed: () => _set(
-                      order: [...order]
-                        ..removeAt(position)
-                        ..insert(position - 1, p.id),
-                    ),
+                    onPressed: () => _set(order: _earlier(info, p.id)),
                   ),
                 ),
             ],
           ),
-          if (isOn) ...[
+          if (showSetup) ...[
             const SizedBox(height: 8),
             if (p.id == 'custom')
               _customFields(t)
@@ -249,6 +292,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                 name: p.keyName,
                 controller: c,
                 hint: p.site == null ? null : 'paste the key from ${p.site}',
+                onSaved: () => _joined(p.id),
                 onRemove: () async {
                   await ref.read(keysStoreProvider).write(p.keyName, null);
                   ref.invalidate(keyHandoverProvider);
@@ -258,6 +302,20 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
         ],
       ),
     );
+  }
+
+  /// [id] swaps places with the shown provider before it (Settings skips the ones without a key).
+  List<String> _earlier(LlmInfo info, String id) {
+    final o = [...info.order];
+    final i = o.indexOf(id);
+    var j = i - 1;
+    while (j >= 0 && !widget.compact && !(info.byId(o[j])?.configured ?? false)) {
+      j--;
+    }
+    if (j < 0) return o;
+    o[i] = o[j];
+    o[j] = id;
+    return o;
   }
 
   Widget _customFields(MacosTypography t) => Padding(
@@ -295,6 +353,9 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
             TestButton(
               'custom',
               beforeTest: () => _set(url: _url.text.trim(), model: _model.text.trim()),
+              afterTest: (ok) async {
+                if (ok) await _joined('custom');
+              },
             ),
           ],
         ),

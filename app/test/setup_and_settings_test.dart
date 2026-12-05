@@ -111,7 +111,7 @@ void main() {
     expect(find.textContaining('Verify your phone'), findsOneWidget);
   });
 
-  testWidgets('settings: key badges, test, GPU order, quality, storage cleanup, advanced collapsed', (tester) async {
+  testWidgets('settings: tabs; key badges, test, GPU order 1st/2nd, storage cleanup, development fields', (tester) async {
     final api = FakeEngineApi([]);
     final keys = FakeKeysStore()..values['gemini'] = 'k';
     api.keysSeen.addAll({'gemini': 'k', 'groq': null, 'kaggle': null});
@@ -124,27 +124,39 @@ void main() {
     ));
     await settle(tester);
 
+    // General first: output + quality + review; no keys here
+    expect(find.byKey(const Key('settings-output')), findsOneWidget);
+    expect(find.byKey(const Key('quality')), findsOneWidget);
+    expect(find.byKey(const Key('key-gemini')), findsNothing);
+    await tester.tap(find.byKey(const Key('tab-ai')));
+    await settle(tester);
+
     // badges: compact, not wrapped text
     expect(find.descendant(of: find.byKey(const Key('badge-gemini')), matching: find.text('Missing')), findsNothing);
     await tester.tap(find.byKey(const Key('test-gemini')));
     await settle(tester);
     expect(find.byKey(const Key('result-gemini')), findsOneWidget);
 
-    // GPU order: Colab default, Kaggle fallback 1; move Kaggle up
-    expect(find.text('Default'), findsOneWidget);
+    // GPU order: Colab 1st, Kaggle 2nd; move Kaggle up
+    expect(find.descendant(of: find.byKey(const Key('gpu-role-colab')), matching: find.text('1st')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('gpu-role-kaggle')), matching: find.text('2nd')), findsOneWidget);
+    expect(find.byKey(const Key('save-keys')), findsNothing); // keys save after a working Test
     await tester.tap(find.byKey(const Key('gpu-up-kaggle')));
     await settle(tester);
     final first = tester.getTopLeft(find.byKey(const Key('gpu-row-kaggle'))).dy;
     expect(first, lessThan(tester.getTopLeft(find.byKey(const Key('gpu-row-colab'))).dy));
 
-    // developer settings are hidden until "Advanced" is opened; no command names in plain text
+    // developer settings only on the Advanced tab (a development build); no command names in plain text
     expect(find.text('Engine folder'), findsNothing);
     expect(find.textContaining('colab sessions'), findsNothing);
     await tester.tap(find.byKey(const Key('advanced')));
     await settle(tester);
     expect(find.text('Engine folder'), findsOneWidget);
+    expect(find.byKey(const Key('engine-dot')), findsOneWidget);
 
     // storage: pick, confirm, clean
+    await tester.tap(find.byKey(const Key('tab-storage')));
+    await settle(tester);
     expect(find.text('76 MB'), findsOneWidget);
     expect(find.byKey(const Key('clean-dub_cache')), findsNothing); // never cleanable
     await tester.tap(find.byKey(const Key('clean-gpu_downloads')));
@@ -164,7 +176,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       retry: (_, _) => null,
       overrides: scope,
-      child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+      child: const MacosApp(home: SettingsView(initialTab: 1), debugShowCheckedModeBanner: false),
     ));
     await settle(tester);
     expect(find.descendant(of: find.byKey(const Key('colab-signed-in')), matching: find.text('Signed in as me@example.com')), findsOneWidget);

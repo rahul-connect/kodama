@@ -259,7 +259,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         retry: (_, _) => null,
         overrides: await fakeScope(api: api),
-        child: const MacosApp(home: SettingsView(), debugShowCheckedModeBanner: false),
+        child: const MacosApp(home: SettingsView(initialTab: 1), debugShowCheckedModeBanner: false),
       ));
       await settle(tester);
       expect(tester.widget<TickBox>(find.byKey(const Key('kaggle-parallel'))).value, isTrue);

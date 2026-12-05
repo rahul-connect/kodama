@@ -226,7 +226,11 @@ Create one job per file. `options` are all optional:
   `eta_s` is seconds left, or `null` when it cannot be known (queued, paused, failed, a manual GPU). Re-read the job
   (or the list) every few seconds while it runs; `progress` events carry chunk x/y as before.
 - After results: `progress` has `chunk`, `chunks`, `dub_end`, `results_zip`.
-- When done: `output` is the MKV.
+- When done: `output` is the MKV. A job is `done` only when that file exists; when assemble cannot produce or
+  save it, the job fails with `output_missing` / `output_folder` ("Try again" re-assembles from the GPU results).
+- `output_exists` (M7d fixes): `true` / `false` for a `done` or `partial` job with an `output` (the file was moved or
+  deleted later: the app offers "Show log" and "Locate file…"), `null` otherwise. On start the engine delivers
+  the MKV of a `done` job that has none but whose assembled MKV is still in the engine's `output/`.
 - `resume_at` / `resume_reason` (M7d): `null`, or when a job waiting for a quota reset continues by itself (see
   "Waiting for a quota reset").
 
@@ -267,6 +271,18 @@ and the engine continues it by itself after the reset (checked every minute).
 - During dubbing: what is finished is assembled as usual (`partial`, watchable), with `resume_at` when the GPU quota
   ended the run; after the reset it goes on from there (`waiting_gpu`).
 - At `resume_at` the engine resumes it and sends a `resumed` event (the app shows a notification).
+
+### `POST /v1/jobs/{id}/output` (M7d fixes): "Locate file…"
+`{"file": "/Users/me/Movies/Old/Ep 1 [EN dub].mkv"}`: the dubbed video of a `done` / `partial` job was moved; the
+job points at the new place. → the job. `400 bad_request` when the file does not exist or is not an `.mkv`;
+`409 invalid_transition` for other states.
+
+### `POST /v1/output/move` (M7d fixes): move the dubbed videos to another folder
+`{"from": "/Users/me/Movies/AI Dub Studio", "to": "/Users/me/Movies/Kodama"}`: moves every file in `from` into
+`to` (created if needed; a name that exists there gets " (2)"), points the jobs whose `output` / `output_dir` were
+in `from` at `to`, then removes `from` if it is empty (a lone `.DS_Store` counts as empty).
+→ `{"moved": 3, "jobs": 3, "removed": true}`. A missing `from` → `{"moved": 0, "jobs": <n>, "removed": false}`
+(jobs are still re-pointed). The app calls it once, when the user's output folder was the old default.
 
 ### `POST /v1/jobs/{id}/move` (M6b)
 `{"gpu": "colab"}`: a job waiting for its GPU (not yet dubbing) leaves its provider's queue (the Kaggle run is

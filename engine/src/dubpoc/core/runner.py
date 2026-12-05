@@ -142,6 +142,15 @@ def fallback_line(old: str, new: str, code: str) -> str:
     return f"{a} {why}, so {where}."
 
 
+def wrote(out: str, suffix: str) -> str | None:
+    """The `output/...` path of a step's "Wrote output/<name><suffix>" line. File names may hold spaces,
+    brackets, quotes or any other character, so the path runs to the suffix, not to the next space."""
+    for line in out.splitlines():
+        if line.startswith("Wrote output/") and (i := line.rfind(suffix)) > 0:
+            return line[len("Wrote "): i + len(suffix)]
+    return None
+
+
 class Runner:
     def __init__(self, store: Store, meter: Meter | None = None, echo: bool = True,
                  stop: threading.Event | None = None):
@@ -294,17 +303,14 @@ class Runner:
         if code:
             self.fail(j.id, self.step_error("prepare", code, out, j))
             raise Stopped("prepare failed")
-        if m := re.search(r"Wrote output/(\S+)_job\.zip", out):
-            self.store.update(j.id, clip_id=m[1])
+        if zp := wrote(out, "_job.zip"):
+            self.store.update(j.id, clip_id=Path(zp).name[: -len("_job.zip")])
         j = self.store.get(j.id)
         src = self.source_info(j)
         if src:
             self.store.update(j.id, progress={**j.progress, "source": src})
         if j.options.get("mode") == "subtitles":  # M6b: no dub, no GPU
-            m = re.search(r"Wrote (output/\S+_subtitled\.mkv)", out)
-            mkv = str(DATA_ROOT / m[1]) if m else None
-            if mkv and j.output_dir:
-                mkv = self.deliver(j, Path(mkv))
+            mkv = self.made(j, wrote(out, "_subtitled.mkv"), "prepare")
             j = self.move(self.store.get(j.id), S.ASSEMBLING, S.PREPARING, "subtitles made", output=mkv)
             self.move(j, S.EVALUATING, S.ASSEMBLING, output=mkv)
             return
@@ -668,11 +674,9 @@ class Runner:
         if code:
             self.fail(j.id, self.step_error("assemble", code, out, j))
             raise Stopped("assemble failed")
-        m = re.search(r"Wrote (output/\S+\.mkv)", out)
-        mkv = str(DATA_ROOT / m[1]) if m else None
-        if mkv and j.output_dir:
-            mkv = self.deliver(j, Path(mkv))
-        if "_partial" in (m[1] if m else "") or j.progress.get("chunk", 0) < (j.progress.get("chunks") or 0):
+        made = wrote(out, ".mkv")
+        mkv = self.made(j, made, "assemble")
+        if "_partial" in Path(made or "").name or j.progress.get("chunk", 0) < (j.progress.get("chunks") or 0):
             self.move(j, S.PARTIAL, S.ASSEMBLING, "partial dub", output=mkv, owner_pid=None)
             self.store.bus.finished(j.id, mkv, partial=True)
             self.say(f"Partial dub (up to {j.progress.get('dub_end') or 0:.0f} s): {mkv}")
@@ -703,6 +707,34 @@ class Runner:
         except Exception as e:  # noqa: BLE001 - the dub is done either way
             self.say(f"  (voice library not updated: {e})")
 
+    def made(self, j: Job, rel: str | None, step: str) -> str:
+        """The MKV a step wrote, delivered to the job's output folder. A job never goes on without its file."""
+        src = DATA_ROOT / rel if rel else None
+        if not src or not src.is_file():
+            self.fail(j.id, ErrorInfo("output_missing", f"{step} finished but the dubbed video was not found.",
+                                      "Press Try again; it uses the GPU results that are already there."))
+            raise Stopped("no output file")
+        try:
+            return self.deliver(j, src) if j.output_dir else str(src)
+        except OSError as e:
+            self.fail(j.id, ErrorInfo("output_folder", f"The dubbed video could not be saved in {j.output_dir}: {e.strerror or e}.",
+                                      "Choose another folder for dubbed videos in Settings, then press Try again."))
+            raise Stopped("output folder") from e
+
+    def heal_delivery(self, j: Job) -> str | None:
+        """A finished job without its file (e.g. M7d: a file name with spaces was not read): deliver the MKV
+        that `assemble` already wrote. No GPU, nothing re-made. Returns the new output path."""
+        if j.state != S.DONE or (j.output and Path(j.output).is_file()) or not j.clip_id:
+            return None
+        suffix = "_subtitled.mkv" if j.options.get("mode") == "subtitles" else "_dubbed.mkv"
+        src = DATA_ROOT / "output" / f"{j.clip_id}{suffix}"
+        if not src.is_file():
+            return None
+        out = self.deliver(j, src) if j.output_dir else str(src)
+        self.store.update(j.id, output=out)
+        self.say(f"Delivered the finished dub: {out}")
+        return out
+
     def deliver(self, j: Job, mkv: Path) -> str:
         """Copy to the job's output folder as '<name> [EN dub].mkv' (PRODUCT_SPEC §5.2)."""
         d = Path(j.output_dir)
@@ -725,6 +757,11 @@ class Runner:
                                   S.EVALUATING)
             if code:  # the dub itself is fine: a failed evaluation is a warning, not a failed job
                 self.store.bus.warning(j.id, "evaluate_failed", self.step_error("evaluate", code, out, j).message)
+        out = self.store.get(j.id).output
+        if not out or not Path(out).is_file():  # "Done" only with the file there
+            self.fail(j.id, ErrorInfo("output_missing", "The dubbed video was not found after the last step.",
+                                      "Press Try again; it uses the GPU results that are already there."))
+            raise Stopped("no output file")
         self.move(self.store.get(j.id), S.DONE, S.EVALUATING, owner_pid=None)
         if not subs_only:
             self.record_timings(self.store.get(j.id))

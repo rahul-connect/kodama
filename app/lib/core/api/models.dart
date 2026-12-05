@@ -105,7 +105,15 @@ class Job {
     this.runOrder,
     this.resumeAt,
     this.resumeReason,
+    this.outputExists,
   });
+
+  /// M7d fixes: false when a finished job's video was moved or deleted later ("Show log" / "Locate file…");
+  /// null when there is nothing to check.
+  final bool? outputExists;
+
+  /// The dub of a done/partial job is gone from where the job says it is.
+  bool get outputMissing => outputExists == false || (state == JobState.done && !subtitlesOnly && output == null);
 
   /// M7d: the job waits for a quota reset and continues by itself at this time (null: nothing waits).
   final DateTime? resumeAt;
@@ -208,15 +216,19 @@ class Job {
       runOrder: (j['run_order'] as num?)?.toInt(),
       resumeAt: unixTime(j['resume_at']),
       resumeReason: j['resume_reason'] as String?,
+      outputExists: j['output_exists'] as bool?,
     );
   }
 
-  /// "Hajime no Ippo sample · 13:30–14:50": the file name in words, plus the clip.
+  /// The video's file name as it is on disk (shown on hover).
+  String get fileName => file.split(RegExp(r'[/\\]')).last;
+
+  /// "Grand Blue · S01E01 · 3:01–4:24": the file name cleaned of release tags, plus the clip.
   String get title {
-    var base = file.split('/').last;
-    final dot = base.lastIndexOf('.');
-    if (dot > 0) base = base.substring(0, dot);
-    base = base.replaceAll(RegExp(r'[_.]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    var stem = fileName;
+    final dot = stem.lastIndexOf('.');
+    if (dot > 0) stem = stem.substring(0, dot);
+    var base = cleanTitle(stem);
     if (base.isEmpty) base = id;
     if (full || start == null) return base;
     final s0 = parseClock(start!);
@@ -611,4 +623,33 @@ class EnvCache {
         savedAt: j['saved_at'] as String?,
         message: j['message'] as String?,
       );
+}
+
+
+final _tagWords = RegExp(
+    r'\b(?:\d{3,4}p|4K|UHD|BD|BDRip|Blu-?Ray|WEB(?:-?DL|-?Rip)?|HDTV|DVD(?:Rip)?|AV1|HEVC|AVC|x26[45]|H ?26[45]|'
+    r'AAC(?: ?2 ?0)?|FLAC|Opus|AC3|E-?AC-?3|DTS|10 ?bit|8 ?bit|Hi10P?|Dual[ -]Audio|Multi[ -]?Subs?|REPACK|Uncensored)\b',
+    caseSensitive: false);
+
+/// A video's name in words: "[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6]" → "Grand Blue · S01E01".
+/// Release groups and hashes in brackets, codecs, resolutions and sources are dropped; an episode number
+/// (S01E01, or "Name - 05") is set apart. Never empty unless the name was.
+String cleanTitle(String stem) {
+  var s = stem.replaceAll(RegExp(r'\[[^\]]*\]'), ' '); // [Trix], [BE5A9AD6], [Multi Subs]
+  s = s.replaceAllMapped(RegExp(r'\(([^)]*)\)'), (m) => _tagWords.hasMatch(m[1]!) ? ' ' : m[0]!); // (BD 1080p AV1)
+  s = s.replaceAll(RegExp(r'[_.]+'), ' ').replaceAll(_tagWords, ' ');
+  s = s.replaceAll(RegExp(r'\b[0-9A-F]{8}\b'), ' '); // a CRC without brackets
+  s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  s = s.replaceAll(RegExp(r'^[-–·\s]+|[-–·\s]+$'), '');
+  final ep = RegExp(r'^(.*?)\s*-?\s*\b(S\d{1,2}\s?E\d{1,4})\b\s*-?\s*(.*)$', caseSensitive: false).firstMatch(s);
+  if (ep != null && ep[1]!.isNotEmpty) {
+    final code = ep[2]!.toUpperCase().replaceAll(' ', '');
+    return [ep[1]!, code, if (ep[3]!.isNotEmpty) ep[3]!].join(' · ');
+  }
+  final dash = RegExp(r'^(.+?)\s+-\s+(\d{1,4})(?:\s*-?\s*(.*))?$').firstMatch(s);
+  if (dash != null) {
+    return [dash[1]!, 'Episode ${int.parse(dash[2]!)}', if ((dash[3] ?? '').isNotEmpty) dash[3]!].join(' · ');
+  }
+  if (s.isEmpty) return stem.replaceAll(RegExp(r'[_.]+'), ' ').trim();
+  return s;
 }

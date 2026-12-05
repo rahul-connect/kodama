@@ -20,6 +20,8 @@ import 'package:aidub_studio/core/permissions/permissions.dart';
 
 import 'package:aidub_studio/core/platform/notify.dart';
 
+import 'package:aidub_studio/core/engine/runtime.dart' show RuntimePaths;
+
 import 'fakes.dart';
 
 const conn = EngineConnection(port: 1234, token: 't');
@@ -35,6 +37,7 @@ Future<List<Override>> fakeScope({
   HardwareFacts hardware = fakeHardware,
   BuildIdentity identity = const BuildIdentity(adHoc: false, build: 'test'),
   FakeNotifications? notifications,
+  RuntimePaths? runtime, // a release build (null: development)
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -47,7 +50,7 @@ Future<List<Override>> fakeScope({
     desktopProvider.overrideWithValue(desktop ?? FakeDesktop()),
     keysStoreProvider.overrideWithValue(keys ?? FakeKeysStore()),
     hardwareProvider.overrideWith((ref) async => hardware),
-    runtimePathsProvider.overrideWithValue(null),
+    runtimePathsProvider.overrideWithValue(runtime),
     // M7d: how the app is signed (no codesign call in tests); a test may override it again
     buildIdentityProvider.overrideWith((ref) async => identity),
     // M7d: no system notifications in tests ("unsupported" unless a test gives its own)
@@ -112,8 +115,8 @@ void main() {
     expect(find.text('In progress (1)'), findsOneWidget);
     expect(find.text('Finished (2)'), findsOneWidget);
     expect(text(tester, 'title-j_done'), 'Hajime no Ippo sample · 13:30–14:50');
-    expect(text(tester, 'title-j_run'), 'Show S01E02');
-    expect(find.byWidgetPredicate((w) => w is MacosTooltip && w.message == '/v/Hajime_no_Ippo_sample.mkv'), findsOneWidget);
+    expect(text(tester, 'title-j_run'), 'Show · S01E02');
+    expect(find.byWidgetPredicate((w) => w is MacosTooltip && w.message == 'Hajime_no_Ippo_sample.mkv'), findsOneWidget);
     expect(text(tester, 'where-j_run'), 'Running on your Colab');
     expect(text(tester, 'where-j_done'), 'Dubbed on Colab');
     expect(find.textContaining('GPU: colab'), findsNothing);

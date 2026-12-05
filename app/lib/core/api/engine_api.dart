@@ -48,6 +48,12 @@ abstract class EngineApi {
 
   /// The job's step log (the last 200 kB), for "Show log".
   Future<String> jobLog(String id);
+
+  /// M7d fixes: "Locate file…" — the finished job's video is now at [file].
+  Future<Job> locateOutput(String id, String file);
+
+  /// M7d fixes: move the dubbed videos from an old output folder; returns how many files moved.
+  Future<int> moveOutputs(String from, String to);
   Future<SystemInfo> system();
   Future<ProviderTest> testProvider(String id);
 
@@ -215,6 +221,14 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<void> deleteJob(String id) => _call(() => _dio.delete('/jobs/$id'), (_) {});
+
+  @override
+  Future<Job> locateOutput(String id, String file) =>
+      _call(() => _dio.post('/jobs/$id/output', data: {'file': file}), (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<int> moveOutputs(String from, String to) => _call(
+      () => _dio.post('/output/move', data: {'from': from, 'to': to}), (d) => ((d as Map)['moved'] as num?)?.toInt() ?? 0);
 
   @override
   Future<String> jobLog(String id) =>

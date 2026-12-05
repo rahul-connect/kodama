@@ -176,6 +176,8 @@ def test_preflight_with_room_left_says_all_fits(home):
 def test_llm_quota_waits_and_continues_by_itself(setup, monkeypatch):  # noqa: F811
     store, use = setup
     monkeypatch.setenv("GEMINI_API_KEY", "k")
+    # only Gemini (a Groq key in the repo's .env would reset at UTC midnight: before Gemini's after 08:00 UTC)
+    monkeypatch.setattr(quota, "configured_kinds", lambda: ["gemini"])
     from test_remote import FakeRemote
 
     j, r = use(FakeRemote("colab", [["done"]]))
