@@ -102,11 +102,17 @@ def judge(original: Path, dubbed: Path, lines: list[dict], cache_dir: Path) -> t
         types.Part.from_bytes(data=dubbed.read_bytes(), mime_type="video/mp4"),
         "Dubbed lines (times in seconds from clip start):\n" + json.dumps(table, ensure_ascii=False, indent=1),
     ]
+    from . import llm  # noqa: PLC0415
+
+    models = [m for m in [model] + [m for m in FALLBACK_MODELS if m != model] if not llm.gemini_out(m)]
+    if not models:
+        print("    AI judge skipped: Gemini's free daily quota is used up (it resets at midnight Pacific)")
+        return {}, "failed"
     client = _client()
-    models = [model] + [m for m in FALLBACK_MODELS if m != model]
     last: Exception | None = None
     for rnd in range(3):
-        for m in models:
+        quota_only = True
+        for m in [m for m in models if not llm.gemini_out(m)]:
             try:
                 resp = client.models.generate_content(
                     model=m, contents=contents,
@@ -119,10 +125,17 @@ def judge(original: Path, dubbed: Path, lines: list[dict], cache_dir: Path) -> t
                                "note": (jl.note.strip() + ("" if jl.flaw.strip().lower() in ("none", "") else f" Flaw: {jl.flaw.strip()}"))}
                        for jl in res.lines}
                 cache.write_text(json.dumps({"model": m, "lines": out}, ensure_ascii=False, indent=2))
+                llm._meter(m, 1, True, "AI judge")  # counted like every other LLM request
                 return out, m
             except Exception as e:  # noqa: BLE001
                 last = e
+                llm._meter(m, 1, False, "AI judge")
+                quota_only = quota_only and llm.is_quota(e)
+                if llm.is_quota(e):
+                    llm.mark_gemini_out(m)  # also skipped by the next jobs until the reset
                 print(f"    judge {m}: {type(e).__name__}: {str(e)[:100]}")
+        if quota_only or rnd == 2:  # out of quota: another round would only fail again
+            break
         time.sleep(20 * (rnd + 1))
     print(f"    AI judge failed: {last}")
     return {}, "failed"

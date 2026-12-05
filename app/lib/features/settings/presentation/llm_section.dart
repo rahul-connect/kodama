@@ -273,13 +273,12 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                 ),
               ),
               if (isOn && position > 0)
-                MacosTooltip(
-                  message: 'Use this one earlier',
-                  child: MacosIconButton(
-                    key: Key('llm-up-${p.id}'),
-                    icon: const MacosIcon(CupertinoIcons.arrow_up, size: 14),
-                    onPressed: () => _set(order: _earlier(info, p.id)),
-                  ),
+                IconBtn(
+                  key: Key('llm-up-${p.id}'),
+                  tooltip: 'Use this one earlier',
+                  controlSize: ControlSize.small,
+                  icon: CupertinoIcons.arrow_up,
+                  onPressed: () => _set(order: _earlier(info, p.id)),
                 ),
             ],
           ),

@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../core/platform/desktop.dart';
 
@@ -118,7 +119,7 @@ class AboutView extends ConsumerWidget {
         Text(
           'Kodama dubs your videos into English. It reads the subtitles (or listens when there are none), writes '
           'English lines that fit each moment, and speaks them in each character\'s own voice and emotion. The dub '
-          'is added as a new audio track with matching subtitles; the original stays, and you can refine any line.',
+          'is added as a new audio track with matching subtitles; the original stays, and you can fix any line.',
           key: const Key('about-what'),
           style: t.body,
         ),
@@ -182,7 +183,7 @@ class AcknowledgementsView extends StatelessWidget {
       children: [
         Align(
           alignment: Alignment.centerLeft,
-          child: PushButton(
+          child: AppButton(
             key: const Key('ack-back'),
             controlSize: ControlSize.regular,
             secondary: true,

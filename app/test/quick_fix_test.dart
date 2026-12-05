@@ -1,25 +1,25 @@
 import 'package:aidub_studio/app/window.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
 import 'queue_screen_test.dart' show settle, text;
+import 'review_helpers.dart';
 import 'review_screen_test.dart' show clips, pumpReview;
 
-/// The point on the lines lane at video time [s] (the demo video is 81.19 s long).
+/// The point on the seek bar at video time [s] (the demo video is 81.19 s long).
 Offset lane(WidgetTester tester, double s) {
   final r = tester.getRect(find.byKey(const Key('lane')));
   return Offset(r.left + r.width * s / 81.19, r.center.dy);
 }
 
-Future<void> tapAt(WidgetTester tester, double s) async {
-  await tester.tapAt(lane(tester, s));
-  await settle(tester);
-}
+/// Pick the moment [s] on the seek bar for a fix: a short drag around it (a plain click only seeks).
+Future<void> tapAt(WidgetTester tester, double s) => dragOver(tester, s - 0.3, s + 0.3);
 
 Future<void> dragOver(WidgetTester tester, double from, double to) async {
-  final g = await tester.startGesture(lane(tester, from));
+  final g = await tester.startGesture(lane(tester, from), kind: PointerDeviceKind.mouse);
   for (var i = 1; i <= 5; i++) {
     await g.moveTo(Offset.lerp(lane(tester, from), lane(tester, to), i / 5)!);
     await tester.pump();
@@ -29,6 +29,14 @@ Future<void> dragOver(WidgetTester tester, double from, double to) async {
 }
 
 Future<void> tapKey(WidgetTester tester, String key) async {
+  if (find.byKey(Key(key)).evaluate().isEmpty) {
+    // a line's buttons are in its expanded row; Apply / Undo / Discard in the Fixes tab
+    if (RegExp(r'^(fix|play-orig|play-dub|versions|mark)-(\d+)$').firstMatch(key) case final m?) {
+      await openLine(tester, int.parse(m[2]!));
+    } else if (const ['apply', 'undo', 'discard'].contains(key)) {
+      await tab(tester, 'fixes');
+    }
+  }
   await tester.ensureVisible(find.byKey(Key(key)));
   await tester.pump();
   await tester.tap(find.byKey(Key(key)));
@@ -39,10 +47,9 @@ Future<void> tapKey(WidgetTester tester, String key) async {
 void main() {
   testWidgets('click a moment: the menu for that line; Keep original is a fix at once, Undo takes it back', (tester) async {
     final api = demoApi();
-    final p = await pumpReview(tester, api);
+    await pumpReview(tester, api);
     await tapAt(tester, 14.0); // line 3 plays at 13.2-15.7 (line time + 1.2 s offset)
     expect(text(tester, 'quick-what'), 'Line 3:');
-    expect(p.calls.last, 'seek 14.00'); // and the player goes there
     await tapKey(tester, 'quick-keep_original');
     expect(find.byKey(const Key('quick-menu')), findsNothing);
     expect(find.byKey(const Key('pending-3')), findsOneWidget);
@@ -70,7 +77,7 @@ void main() {
     await tapKey(tester, 'voice-Aoki');
     expect(text(tester, 'char-1'), 'Aoki');
     expect(text(tester, 'char-2'), 'Aoki');
-    expect(text(tester, 'pending-count'), '2 fixes waiting · 2 lines to re-dub');
+    expect(await pendingCount(tester), '2 fixes waiting · 2 lines to re-dub');
   });
 
   testWidgets('Wrong voice opens the character\'s saved voice (no separate Voices screen)', (tester) async {
@@ -105,6 +112,7 @@ void main() {
     // cut off: more room + a new take, no questions
     await tapAt(tester, 14.0);
     await tapKey(tester, 'quick-cut_off');
+    await openLine(tester, 3);
     expect(text(tester, 'take-3'), 'Fix: new take, more room');
 
     // wrong emotion: a stronger reference, the wanted emotion, another clip of the same character
@@ -112,6 +120,7 @@ void main() {
     await tapKey(tester, 'quick-wrong_emotion');
     await tester.enterText(find.byKey(const Key('qemotion')), 'excited');
     await tapKey(tester, 'quick-save');
+    await openLine(tester, 4);
     expect(text(tester, 'take-4'), 'Fix: sound excited, new take, stronger emotion');
 
     await tapKey(tester, 'apply');
@@ -144,8 +153,9 @@ void main() {
     expect(find.byKey(const Key('describe-box')), findsNothing);
     expect(find.byKey(const Key('pending-2')), findsOneWidget);
     expect(find.byKey(const Key('pending-3')), findsNothing);
+    await openLine(tester, 2);
     expect(text(tester, 'take-2'), 'Fix: sound excited, new take, stronger emotion');
-    expect(text(tester, 'pending-count'), '2 fixes waiting · 1 line to re-dub');
+    expect(await pendingCount(tester), '2 fixes waiting · 1 line to re-dub');
     expect(api.patches, isEmpty); // applied only with "Apply fixes"
     await tapKey(tester, 'undo');
     expect(find.byKey(const Key('pending-2')), findsNothing);
@@ -165,13 +175,13 @@ void main() {
     expect(api.quick.last, 'revert 2 v1');
     expect(text(tester, 'dub-2'), 'F-F-Four times.');
     expect(find.byKey(const Key('pending-2')), findsOneWidget);
-    expect(text(tester, 'pending-count'), '1 fix waiting · 1 line to re-dub');
+    expect(await pendingCount(tester), '1 fix waiting · 1 line to re-dub');
   });
 
   testWidgets('quick fixes at the minimum window size (1000×680): menu, form and describe fit', (tester) async {
     final size = Size(AppWindow.minSize.width - 200, AppWindow.minSize.height - 52);
     await pumpReview(tester, demoApi(), size: size);
-    await dragOver(tester, 1.0, 16.0);
+    await dragOver(tester, 2.0, 16.0);
     expect(text(tester, 'quick-what'), 'Lines 1–3 (3):');
     await tapKey(tester, 'quick-wrong_words');
     expect(find.byKey(const Key('quick-form')), findsOneWidget);

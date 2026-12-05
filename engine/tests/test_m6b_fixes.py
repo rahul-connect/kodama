@@ -118,8 +118,9 @@ def test_the_speaker_warning_says_why_gemini_was_not_used(monkeypatch):
     why = llm.gemini_reason()
     assert why == "gemini-a over its quota (429 RESOURCE_EXHAUSTED); gemini-b overloaded at Google (503 UNAVAILABLE)"
     w = characters.check([{"character": "unknown"}] * 24, "groq/openai/gpt-oss-120b", why)["warning"]
-    assert w["message"] == ("Speakers could not be identified for 24 of 24 lines (guessed by groq/openai/gpt-oss-120b, "
-                            f"because Gemini could not answer: {why}).")
+    assert w["message"] == "Speakers couldn't be named for 24 of 24 lines."  # plain words; the why is in details
+    assert w["details"] == ("24 of 24 lines without a speaker (guessed by groq/openai/gpt-oss-120b, "
+                            f"because Gemini could not answer: {why}); 0 named by the subtitles.")
     monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.setattr(llm, "DATA_ROOT", Path("/nonexistent"))
     assert llm.gemini_reason() == "there is no Gemini key"

@@ -1,20 +1,22 @@
-import '../../../core/ui/brand.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
-import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/app_button.dart';
+import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
+import '../application/marks.dart';
 import '../application/review_controller.dart';
 import 'quick_fix.dart';
 
-/// Every line with time, character, original subtitle, dub text and flags. Click a line to jump there;
-/// play its original or its dub alone; "Refine" opens a menu: what the AI noticed (if anything) at the top,
-/// the quick fixes (the matching one preselected), the editor for text, character, keep original and names, and
-/// "Describe the problem". The line list shows no AI flags unless Settings → "Show AI quality hints in the list".
+/// The side panel of Watch & review: tabs **Lines** · **Ask Kodama** (placeholder until the next milestone) ·
+/// **Fixes (n)**. Lines: compact rows (time · character · English), a virtualised list that follows playback and
+/// keeps the current line in view; click a row to expand it (original subtitle, Original, Dub, Fix, Mark).
+/// Search and a filter (character, marked, AI suggests checking). Fixes: the pending fixes, the estimate and
+/// "Apply fixes". A quick fix picked on the seek bar, or "Describe a problem", opens above the tabs.
 class ReviewPanel extends ConsumerStatefulWidget {
   const ReviewPanel({
     super.key,
@@ -37,10 +39,10 @@ class ReviewPanel extends ConsumerStatefulWidget {
   final ValueChanged<String>? onDescribe;
   final VoidCallback? onDescribeClose;
 
-  /// A quick fix picked for one line (from its Fix… menu or one of its flags).
+  /// A quick fix picked for one line (from its Fix menu or one of its flags).
   final void Function(ReviewLine line, String kind)? onQuick;
 
-  /// The details of a timeline quick fix, shown above the lines while open.
+  /// The details of a seek-bar quick fix, shown above the tabs while open.
   final Widget? quickForm;
 
   /// The player position (video seconds) for "Describe the problem".
@@ -49,7 +51,7 @@ class ReviewPanel extends ConsumerStatefulWidget {
   final String jobId;
   final ReviewState state;
 
-  /// The line playing now (highlighted), if any.
+  /// The line playing now (highlighted and kept in view), if any.
   final int? current;
   final ValueChanged<ReviewLine> onJump;
   final void Function(ReviewLine line, {required bool original}) onPlayLine;
@@ -57,28 +59,103 @@ class ReviewPanel extends ConsumerStatefulWidget {
   /// A re-dub is running: fixes can still be collected, not applied.
   final bool busy;
 
+  /// Height of a collapsed line row.
+  static const rowHeight = 30.0;
+
   @override
   ConsumerState<ReviewPanel> createState() => _ReviewPanelState();
 }
 
+enum PanelTab { lines, ask, fixes }
+
 class _ReviewPanelState extends ConsumerState<ReviewPanel> {
+  PanelTab _tab = PanelTab.lines;
+  int? _expanded;
   int? _editing;
   int? _fixMenu;
-  String? _preselect;
   final Set<int> _versions = {};
   final _scroll = ScrollController();
+  final _search = TextEditingController();
+  final _expandedKey = GlobalKey();
+  String _query = '';
+
+  /// `all`, `marked`, `ai` or `char:<name>`.
+  String _filter = 'all';
+  DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void dispose() {
     _scroll.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  /// A choice in a line's Fix… menu: a quick fix, 'edit' (the editor) or 'describe'.
+  @override
+  void didUpdateWidget(ReviewPanel old) {
+    super.didUpdateWidget(old);
+    if (old.current != widget.current && widget.current != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
+    }
+  }
+
+  List<ReviewLine> _shown(ReviewState s, Set<int> marks) {
+    final q = _query.trim().toLowerCase();
+    return [
+      for (final l in s.lines.lines)
+        if (switch (_filter) {
+              'marked' => marks.contains(l.id),
+              'ai' => s.isFlagged(l),
+              final f when f.startsWith('char:') => (s.view(l).character ?? 'Unknown') == f.substring(5),
+              _ => true,
+            } &&
+            (q.isEmpty ||
+                s.view(l).dubText.toLowerCase().contains(q) ||
+                l.subText.toLowerCase().contains(q) ||
+                (s.view(l).character ?? '').toLowerCase().contains(q)))
+          l,
+    ];
+  }
+
+  /// Keep the current line in view (not while the user has just scrolled the list by hand).
+  void _follow() {
+    if (!mounted || !_scroll.hasClients || _tab != PanelTab.lines) return;
+    if (DateTime.now().difference(_userScrolled) < const Duration(seconds: 4)) return;
+    final shown = _shown(widget.state, ref.read(marksProvider(widget.jobId)));
+    final i = shown.indexWhere((l) => l.id == widget.current);
+    if (i < 0) return;
+    const h = ReviewPanel.rowHeight;
+    final ei = _expanded == null ? -1 : shown.indexWhere((l) => l.id == _expanded);
+    final extra = ei >= 0 && ei < i ? ((_expandedKey.currentContext?.size?.height ?? h) - h) : 0.0;
+    final top = i * h + extra;
+    final pos = _scroll.position;
+    final rowH = i == ei ? (_expandedKey.currentContext?.size?.height ?? h) : h;
+    if (top < pos.pixels || top + rowH > pos.pixels + pos.viewportDimension) {
+      _scroll.jumpTo((top - pos.viewportDimension / 3).clamp(0.0, pos.maxScrollExtent));
+    }
+  }
+
+  /// Another filter or search: the list starts from its top.
+  void _toTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _tapRow(ReviewLine l) {
+    setState(() {
+      if (_expanded == l.id) {
+        _expanded = null;
+        _fixMenu = _editing = null;
+      } else {
+        _expanded = l.id;
+        _fixMenu = _editing = null;
+      }
+    });
+    widget.onJump(l);
+  }
+
+  /// A choice in a line's Fix menu: a quick fix, 'edit' (the editor) or 'describe'.
   void _choose(ReviewLine l, String choice) {
     setState(() {
       _fixMenu = null;
-      _preselect = null;
       _editing = choice == 'edit' ? l.id : null;
     });
     if (choice == 'describe') {
@@ -89,59 +166,22 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     }
   }
 
-  /// The AI-hint marker was clicked: the line's Fix menu opens (with what the AI noticed and its fix preselected).
-  void _openFix(ReviewLine l) => setState(() {
-        _fixMenu = l.id;
-        _preselect = null;
-        _editing = null;
-      });
-
   @override
   Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
     final s = widget.state;
     final c = ref.read(reviewProvider(widget.jobId).notifier);
-    final shown = s.shown;
-    final showAiHints = ref.watch(prefsProvider.select((p) => p.showAiHints));
-    // the warning and an open form never take the whole panel: each scrolls inside its share, the lines stay visible
     return LayoutBuilder(builder: (context, box) {
       final h = box.maxHeight.isFinite ? box.maxHeight : MediaQuery.sizeOf(context).height;
-      return _build(context, t, s, c, shown, h, showAiHints);
-    });
-  }
-
-  Widget _build(BuildContext context, MacosTypography t, ReviewState s, Review c, List<ReviewLine> shown, double h,
-      bool showAiHints) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Text('${s.lines.lines.length} lines', style: t.headline),
-        // a quiet, optional filter (off by default): what the AI noticed is otherwise only shown in a line's Fix menu
-        if (s.flaggedCount > 0 || s.onlyFlagged)
-          TickBox(
-            key: const Key('only-flagged'),
-            value: s.onlyFlagged,
-            onChanged: c.setOnlyFlagged,
-            label: Text('Lines the AI suggests checking (${s.flaggedCount})', style: t.caption1),
-          ),
-        if (s.lines.dubbed && widget.describe == null)
-          AppButton(
-            key: const Key('describe-open'),
-            controlSize: ControlSize.small,
-            secondary: true,
-            onPressed: () => widget.onDescribe?.call(''),
-            child: const Text('Describe a problem'),
-          ),
-      ]),
-      ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: (h * 0.18).clamp(44.0, 140.0)),
-        child: SingleChildScrollView(child: SpeakerNotice(info: s.lines)),
-      ),
-      const SizedBox(height: 8),
-      if (widget.quickForm != null || widget.describe != null)
-        Builder(builder: (context) {
-          final max = (h * 0.42).clamp(90.0, 420.0);
-          return ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: max),
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PanelTabs(
+          tab: _tab,
+          fixes: s.pendingCount,
+          onTab: (t) => setState(() => _tab = t),
+        ),
+        const SizedBox(height: 8),
+        if (widget.quickForm != null || widget.describe != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: (h * 0.45).clamp(90.0, 420.0)),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 ?widget.quickForm,
@@ -154,168 +194,753 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                     atS: widget.atS ?? () => null,
                     onClose: widget.onDescribeClose ?? () {},
                   ),
+                const SizedBox(height: 8),
               ]),
             ),
-          );
-        }),
+          ),
+        Expanded(
+          child: switch (_tab) {
+            PanelTab.lines => _lines(context, s, c, h),
+            PanelTab.ask => const AskKodamaPlaceholder(),
+            PanelTab.fixes => FixesTab(state: s, busy: widget.busy, controller: c, onJump: widget.onJump),
+          },
+        ),
+      ]);
+    });
+  }
+
+  Widget _lines(BuildContext context, ReviewState s, Review c, double h) {
+    final t = MacosTheme.of(context).typography;
+    final marks = ref.watch(marksProvider(widget.jobId));
+    final showAiHints = ref.watch(prefsProvider.select((p) => p.showAiHints));
+    final shown = _shown(s, marks);
+    final chars = {for (final l in s.lines.lines) s.view(l).character ?? 'Unknown'}.toList();
+    final filters = <String, String>{
+      'all': 'All lines (${s.lines.lines.length})',
+      'marked': 'Marked (${marks.length})',
+      if (s.flaggedCount > 0 || _filter == 'ai') 'ai': 'AI suggests checking (${s.flaggedCount})',
+      for (final ch in chars) 'char:$ch': ch,
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: (h * 0.22).clamp(44.0, 160.0)),
+        child: SingleChildScrollView(
+          child: SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(
+          child: MacosSearchField<void>(
+            key: const Key('line-search'),
+            controller: _search,
+            placeholder: 'Search lines',
+            onChanged: (v) => setState(() {
+              _query = v;
+              _toTop();
+            }),
+          ),
+        ),
+        const SizedBox(width: 6),
+        MenuPick<String>(
+          key: const Key('line-filter'),
+          icon: CupertinoIcons.line_horizontal_3_decrease,
+          tooltip: 'Show only some lines',
+          items: filters,
+          value: _filter,
+          label: _filter == 'all' ? 'All' : filters[_filter] ?? 'All',
+          onChanged: (f) => setState(() {
+            _filter = f;
+            _toTop();
+            if (f == 'ai') c.setOnlyFlagged(true);
+            if (f != 'ai' && s.onlyFlagged) c.setOnlyFlagged(false);
+          }),
+        ),
+        if (s.lines.dubbed && widget.describe == null)
+          IconBtn(
+            key: const Key('describe-open'),
+            icon: CupertinoIcons.text_bubble,
+            tooltip: 'Describe a problem in your own words',
+            onPressed: () => widget.onDescribe?.call(''),
+          ),
+      ]),
+      const SizedBox(height: 6),
       Expanded(
         child: shown.isEmpty
-            ? Center(child: Text(s.onlyFlagged ? 'No flagged lines. 🎉' : 'No lines.', style: t.body))
-            : ListView.builder(
-                key: const Key('lines'),
-                controller: _scroll,
-                itemCount: shown.length,
-                itemBuilder: (context, i) {
-                  final l = shown[i];
-                  return _LineTile(
-                    key: Key('line-${l.id}'),
-                    line: s.view(l),
-                    original: l,
-                    state: s,
-                    current: widget.current == l.id,
-                    editing: _editing == l.id,
-                    afterDubEnd: s.media?.partial == true &&
-                        s.media?.dubEndS != null &&
-                        l.start + s.media!.lineOffsetS >= s.media!.dubEndS!,
-                    onTap: () => widget.onJump(l),
-                    onPlay: (original) => widget.onPlayLine(l, original: original),
-                    onEdit: () => setState(() {
-                      _fixMenu = _fixMenu == l.id || _editing == l.id ? null : l.id;
-                      _editing = null;
-                      _preselect = null;
-                    }),
-                    onDone: () => setState(() => _editing = null),
-                    fixMenu: _fixMenu == l.id,
-                    preselect: _fixMenu == l.id ? _preselect : null,
-                    onFixMenu: (choice) => _choose(l, choice),
-                    onMarker: () => _openFix(l),
-                    aiHints: showAiHints,
-                    controller: c,
-                    versionsOpen: _versions.contains(l.id),
-                    onVersions: () => setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
-                    jobId: widget.jobId,
-                  );
+            ? Center(
+                child: Text(
+                  _query.isNotEmpty ? 'No line matches "$_query".' : _filter == 'all' ? 'No lines.' : 'No lines here.',
+                  style: t.body,
+                ),
+              )
+            : NotificationListener<UserScrollNotification>(
+                onNotification: (_) {
+                  _userScrolled = DateTime.now();
+                  return false;
                 },
+                child: ListView.builder(
+                  key: const Key('lines'),
+                  controller: _scroll,
+                  itemCount: shown.length,
+                  itemBuilder: (context, i) {
+                    final l = shown[i];
+                    final open = _expanded == l.id;
+                    return _LineRow(
+                      key: Key('line-${l.id}'),
+                      boxKey: open ? _expandedKey : null,
+                      line: s.view(l),
+                      original: l,
+                      state: s,
+                      current: widget.current == l.id,
+                      expanded: open,
+                      marked: marks.contains(l.id),
+                      editing: _editing == l.id,
+                      fixMenu: _fixMenu == l.id,
+                      aiHints: showAiHints,
+                      afterDubEnd: s.media?.partial == true &&
+                          s.media?.dubEndS != null &&
+                          l.start + s.media!.lineOffsetS >= s.media!.dubEndS!,
+                      onTap: () => _tapRow(l),
+                      onPlay: (original) => widget.onPlayLine(l, original: original),
+                      onFix: () => setState(() {
+                        _fixMenu = _fixMenu == l.id || _editing == l.id ? null : l.id;
+                        _editing = null;
+                      }),
+                      onMark: () => ref.read(marksProvider(widget.jobId).notifier).toggle(l.id),
+                      onMarker: () => setState(() {
+                        _expanded = l.id;
+                        _fixMenu = l.id;
+                        _editing = null;
+                      }),
+                      onFixMenu: (choice) => _choose(l, choice),
+                      onDone: () => setState(() => _editing = null),
+                      controller: c,
+                      versionsOpen: _versions.contains(l.id),
+                      onVersions: () =>
+                          setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
+                      jobId: widget.jobId,
+                    );
+                  },
+                ),
               ),
       ),
-      _ApplyBar(state: s, busy: widget.busy, controller: c),
+      if (s.pendingCount > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(children: [
+            Icon(CupertinoIcons.pencil, size: 13, color: Brand.working),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('${s.pendingCount} fix${s.pendingCount == 1 ? '' : 'es'} waiting',
+                  key: const Key('lines-pending'), style: t.caption1),
+            ),
+            AppButton(
+              key: const Key('open-fixes'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => setState(() => _tab = PanelTab.fixes),
+              child: const Text('Review fixes'),
+            ),
+          ]),
+        ),
     ]);
   }
 }
 
-class _LineTile extends StatelessWidget {
-  const _LineTile({
+/// The three tabs at the top of the side panel.
+class PanelTabs extends StatelessWidget {
+  const PanelTabs({super.key, required this.tab, required this.fixes, required this.onTab});
+
+  final PanelTab tab;
+  final int fixes;
+  final ValueChanged<PanelTab> onTab;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final strong = Brand.strong(context);
+    Widget one(PanelTab p, String label, Widget? lead) {
+      final on = p == tab;
+      return Expanded(
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: Key('tab-${p.name}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onTab(p),
+            child: Container(
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: on ? Brand.card(context) : null,
+                borderRadius: Btn.radius,
+                boxShadow: on ? const [BoxShadow(color: Color(0x1A000000), blurRadius: 2, offset: Offset(0, 1))] : null,
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (lead != null) ...[lead, const SizedBox(width: 5)],
+                Flexible(
+                  child: Text(label,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.caption1.copyWith(
+                          fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                          color: on ? strong : strong.withValues(alpha: 0.7))),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(color: strong.withValues(alpha: 0.06), borderRadius: const BorderRadius.all(Radius.circular(8))),
+      child: Row(children: [
+        one(PanelTab.lines, 'Lines', null),
+        // the Kodama two-arc mark is reserved for Ask Kodama (no sparkle icons)
+        one(PanelTab.ask, 'Ask Kodama', const KodamaMark(size: 14)),
+        one(PanelTab.fixes, fixes > 0 ? 'Fixes ($fixes)' : 'Fixes', const Icon(CupertinoIcons.pencil, size: 13)),
+      ]),
+    );
+  }
+}
+
+/// "Ask Kodama": filled in the next milestone.
+class AskKodamaPlaceholder extends StatelessWidget {
+  const AskKodamaPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return Center(
+      key: const Key('ask-placeholder'),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const KodamaMark(size: 40),
+          const SizedBox(height: 10),
+          Text('Ask Kodama', style: t.headline),
+          const SizedBox(height: 4),
+          Text('Coming soon: ask about this video and its dub in your own words.',
+              textAlign: TextAlign.center, style: t.caption1),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One line: a compact row (time · character · English) that expands on click.
+class _LineRow extends StatelessWidget {
+  const _LineRow({
     super.key,
+    required this.boxKey,
     required this.line,
     required this.original,
     required this.state,
     required this.current,
+    required this.expanded,
+    required this.marked,
     required this.editing,
+    required this.fixMenu,
+    required this.aiHints,
     required this.afterDubEnd,
     required this.onTap,
     required this.onPlay,
-    required this.onEdit,
+    required this.onFix,
+    required this.onMark,
+    required this.onMarker,
+    required this.onFixMenu,
     required this.onDone,
     required this.controller,
     required this.versionsOpen,
     required this.onVersions,
     required this.jobId,
-    required this.fixMenu,
-    required this.preselect,
-    required this.onFixMenu,
-    required this.onMarker,
-    required this.aiHints,
   });
 
-  final bool fixMenu, aiHints;
-  final String? preselect;
-  final ValueChanged<String> onFixMenu;
-  final VoidCallback onMarker;
+  final Key? boxKey;
   final ReviewLine line, original;
   final ReviewState state;
-  final bool current, editing, afterDubEnd, versionsOpen;
-  final VoidCallback onTap, onEdit, onDone, onVersions;
-  final String jobId;
+  final bool current, expanded, marked, editing, fixMenu, aiHints, afterDubEnd, versionsOpen;
+  final VoidCallback onTap, onFix, onMark, onMarker, onDone, onVersions;
   final ValueChanged<bool> onPlay;
+  final ValueChanged<String> onFixMenu;
   final Review controller;
+  final String jobId;
 
   @override
   Widget build(BuildContext context) {
     final theme = MacosTheme.of(context);
     final t = theme.typography;
     final l = line;
-    final dim = CupertinoColors.systemGrey;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      decoration: BoxDecoration(
-        color: current
-            ? Brand.strong(context).withValues(alpha: 0.07)
-            : Brand.card(context),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: current ? Brand.strong(context).withValues(alpha: 0.5) : theme.dividerColor),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: Key('jump-${l.id}'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text(clock(l.start), style: t.caption1.copyWith(color: dim, fontFeatures: const [FontFeature.tabularFigures()])),
-                  Text(l.character ?? 'Unknown', key: Key('char-${l.id}'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
-                  if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
-                  if (l.pending) Badge('Fix waiting', CupertinoColors.systemGrey, key: Key('pending-${l.id}')),
-                  if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
-                  if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
-                ]),
-                const SizedBox(height: 4),
-                Text(l.subText, style: t.caption1.copyWith(color: dim)),
-                const SizedBox(height: 2),
-                Text(l.skip ? '(the original voice is kept)' : l.dubText, key: Key('dub-${l.id}'), style: t.body),
-                if (l.pending && (l.take != null || l.emotion != original.emotion))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      'Fix: ${[
-                        if (l.emotion != original.emotion && l.emotion != null) 'sound ${l.emotion}',
-                        if (l.take != null) l.take!.text,
-                      ].join(', ')}',
-                      key: Key('take-${l.id}'),
-                      style: t.caption1.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-              ]),
+    final strong = Brand.strong(context);
+    const dim = CupertinoColors.systemGrey;
+    final text = l.skip ? '(the original voice is kept)' : l.dubText;
+    final row = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: Key('jump-${l.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: ReviewPanel.rowHeight,
+          child: Row(children: [
+            Container(width: 3, color: current ? strong : const Color(0x00000000)),
+            const SizedBox(width: 7),
+            SizedBox(
+              width: 40,
+              child: Text(clock(l.start),
+                  style: t.caption1.copyWith(color: dim, fontFeatures: const [FontFeature.tabularFigures()])),
             ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(6, 0, 10, 6),
-          child: Wrap(spacing: 4, runSpacing: 4, children: [
-            _small('▶ Original', () => onPlay(true), Key('play-orig-${l.id}')),
-            if (!original.skip) _small('▶ Dub', () => onPlay(false), Key('play-dub-${l.id}')),
-            _small(editing || fixMenu ? 'Close' : 'Refine', onEdit, Key('fix-${l.id}')),
-            if (l.versions > 0)
-              _small(versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})', onVersions, Key('versions-${l.id}')),
+            SizedBox(
+              width: 78,
+              child: Text(l.character ?? 'Unknown',
+                  key: Key('char-${l.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: expanded
+                  ? const SizedBox.shrink()
+                  : Text(text, key: Key('dub-${l.id}'), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.body),
+            ),
+            if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
+            if (afterDubEnd)
+              MacosTooltip(
+                message: 'Not dubbed yet',
+                child: Icon(CupertinoIcons.hourglass, key: Key('notdubbed-${l.id}'), size: 12, color: Brand.warning),
+              ),
+            if (l.pending)
+              MacosTooltip(
+                message: 'Fix waiting',
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(CupertinoIcons.pencil, key: Key('pending-${l.id}'), size: 12, color: Brand.working),
+                ),
+              ),
+            if (marked)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Icon(CupertinoIcons.bookmark_fill, key: Key('marked-${l.id}'), size: 11, color: strong),
+              ),
+            const SizedBox(width: 8),
           ]),
         ),
-        if (fixMenu) _FixMenu(line: l, original: original, preselect: preselect, onPick: onFixMenu),
-        if (versionsOpen) LineVersions(jobId: jobId, line: l),
-        if (editing) _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
+      ),
+    );
+    return Container(
+      key: boxKey,
+      decoration: BoxDecoration(
+        color: current
+            ? strong.withValues(alpha: 0.07)
+            : expanded
+            ? Brand.card(context)
+            : null,
+      ),
+      // a line, not a border: a border would add to the row's height (rows must be exactly rowHeight to follow)
+      foregroundDecoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        row,
+        if (expanded) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.subText, key: Key('sub-${l.id}'), style: t.caption1.copyWith(color: dim)),
+              const SizedBox(height: 2),
+              Text(text, key: Key('dub-${l.id}'), style: t.body),
+              if (l.pending && (l.take != null || l.emotion != original.emotion))
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    'Fix: ${[
+                      if (l.emotion != original.emotion && l.emotion != null) 'sound ${l.emotion}',
+                      if (l.take != null) l.take!.text,
+                    ].join(', ')}',
+                    key: Key('take-${l.id}'),
+                    style: t.caption1.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              if (afterDubEnd || l.skip) ...[
+                const SizedBox(height: 4),
+                Wrap(spacing: 4, children: [
+                  if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
+                  if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
+                ]),
+              ],
+              const SizedBox(height: 6),
+              Wrap(spacing: 4, runSpacing: 4, children: [
+                AppButton(
+                  key: Key('play-orig-${l.id}'),
+                  controlSize: ControlSize.small,
+                  secondary: true,
+                  icon: CupertinoIcons.play_fill,
+                  onPressed: () => onPlay(true),
+                  child: const Text('Original'),
+                ),
+                if (!original.skip)
+                  AppButton(
+                    key: Key('play-dub-${l.id}'),
+                    controlSize: ControlSize.small,
+                    secondary: true,
+                    icon: CupertinoIcons.play_fill,
+                    onPressed: () => onPlay(false),
+                    child: const Text('Dub'),
+                  ),
+                AppButton(
+                  key: Key('fix-${l.id}'),
+                  controlSize: ControlSize.small,
+                  secondary: !(editing || fixMenu),
+                  icon: editing || fixMenu ? CupertinoIcons.xmark : CupertinoIcons.pencil,
+                  onPressed: onFix,
+                  child: Text(editing || fixMenu ? 'Close' : 'Fix'),
+                ),
+                IconBtn(
+                  key: Key('mark-${l.id}'),
+                  controlSize: ControlSize.small,
+                  icon: marked ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
+                  tooltip: marked ? 'Unmark this line (M)' : 'Mark this line to look at later (M)',
+                  selected: marked,
+                  onPressed: onMark,
+                ),
+                if (l.versions > 0)
+                  TextBtn(
+                    key: Key('versions-${l.id}'),
+                    icon: CupertinoIcons.clock,
+                    label: versionsOpen ? 'Hide earlier' : 'Earlier (${l.versions})',
+                    onPressed: onVersions,
+                  ),
+              ]),
+            ]),
+          ),
+          if (fixMenu) _FixMenu(line: l, original: original, preselect: null, onPick: onFixMenu),
+          if (versionsOpen) LineVersions(jobId: jobId, line: l),
+          if (editing)
+            _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
+          const SizedBox(height: 4),
+        ],
       ]),
     );
   }
+}
 
-  static Widget _small(String label, VoidCallback onPressed, Key key) => AppButton(
-        key: key,
-        controlSize: ControlSize.small,
-        secondary: true,
-        onPressed: onPressed,
-        child: Text(label),
-      );
+/// Settings → "Show AI quality hints in the list": a small neutral marker on a line the AI suggests checking.
+/// Clicking it opens the line's Fix menu, where what the AI noticed is said in plain words.
+class _AiMarker extends StatelessWidget {
+  const _AiMarker({super.key, required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MacosTooltip(
+      message: 'The AI suggests checking this line. Open Fix to see why.',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4),
+            child: Icon(CupertinoIcons.circle, size: 9, color: CupertinoColors.systemGrey),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "tomorrow at 09:00" / "at 17:30" / "on 7 Dec at 09:00": a reset time on this Mac's clock.
+String localTime(DateTime at, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final a = at.toLocal();
+  final hm = '${a.hour.toString().padLeft(2, '0')}:${a.minute.toString().padLeft(2, '0')}';
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(a.year, a.month, a.day).difference(today).inDays;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return switch (day) {
+    0 => 'at $hm',
+    1 => 'tomorrow at $hm',
+    _ => 'on ${a.day} ${months[a.month - 1]} at $hm',
+  };
+}
+
+/// A warning above the lines when the speakers could not be named, or a character has no good voice reference;
+/// in plain words, with the technical words behind "Details". When Gemini's free daily limit was the reason it
+/// says when Kodama names them by itself; once it has, it offers to re-dub only the lines whose voice changed.
+class SpeakerNotice extends StatefulWidget {
+  const SpeakerNotice({super.key, required this.info, this.onOpenFixes});
+
+  final LinesInfo info;
+  final VoidCallback? onOpenFixes;
+
+  static const maxVoices = 3;
+
+  @override
+  State<SpeakerNotice> createState() => _SpeakerNoticeState();
+}
+
+class _SpeakerNoticeState extends State<SpeakerNotice> {
+  bool _details = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final sp = widget.info.speakers;
+    final voices = [for (final v in widget.info.voices) if (v.warning != null) v];
+    final again = sp?.namedAgain ?? const <int>[];
+    if ((sp == null || !sp.hasWarning) && voices.isEmpty && again.isEmpty) return const SizedBox.shrink();
+    const color = Color(0xFFC77700);
+    String? action = sp?.warningAction;
+    if (sp != null && sp.quota && sp.retryAt != null) {
+      final when = sp.retryAt!.isAfter(DateTime.now()) ? ' (${localTime(sp.retryAt!)})' : ' (in a moment)';
+      action = 'Kodama will name them automatically after it resets$when, or set them yourself with Fix → Wrong voice.';
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (again.isNotEmpty)
+        Container(
+          key: const Key('named-again'),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: Brand.strong(context).withValues(alpha: 0.05), borderRadius: Btn.radius),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                'Speakers were named automatically. ${again.length} line${again.length == 1 ? '' : 's'} get'
+                '${again.length == 1 ? 's' : ''} another voice; only ${again.length == 1 ? 'it is' : 'they are'} re-dubbed.',
+                style: t.caption1,
+              ),
+            ),
+            if (widget.onOpenFixes != null)
+              AppButton(
+                key: const Key('named-again-review'),
+                controlSize: ControlSize.small,
+                secondary: true,
+                onPressed: widget.onOpenFixes,
+                child: const Text('Review in Fixes'),
+              ),
+          ]),
+        ),
+      if ((sp != null && sp.hasWarning) || voices.isNotEmpty)
+        Container(
+          key: const Key('speaker-notice'),
+          margin: EdgeInsets.only(top: again.isEmpty ? 0 : 6),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: CupertinoColors.systemOrange.withValues(alpha: 0.08),
+            borderRadius: Btn.radius,
+            border: Border.all(color: CupertinoColors.systemOrange.withValues(alpha: 0.4)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (sp != null && sp.hasWarning) ...[
+              Text('⚠ ${sp.warningMessage}', key: const Key('speaker-warning'), style: t.caption1.copyWith(color: color)),
+              if (action != null) Text(action, key: const Key('speaker-action'), style: t.caption1),
+              if (sp.warningDetails != null) ...[
+                TextBtn(
+                  key: const Key('speaker-details-toggle'),
+                  label: _details ? 'Hide details' : 'Details',
+                  onPressed: () => setState(() => _details = !_details),
+                ),
+                if (_details)
+                  Text(sp.warningDetails!,
+                      key: const Key('speaker-details'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+              ],
+            ],
+            for (final v in voices.take(SpeakerNotice.maxVoices))
+              Text('⚠ ${v.character}: ${v.warning}',
+                  key: Key('voice-warning-${v.character}'), style: t.caption1.copyWith(color: color)),
+            if (voices.length > SpeakerNotice.maxVoices)
+              Text('and ${voices.length - SpeakerNotice.maxVoices} more character(s) without a good voice reference',
+                  style: t.caption1),
+          ]),
+        ),
+    ]);
+  }
+}
+
+/// The Fixes tab: every pending fix (click one to go there), the estimate and Apply / Undo / Discard.
+class FixesTab extends StatelessWidget {
+  const FixesTab({super.key, required this.state, required this.busy, required this.controller, required this.onJump});
+
+  final ReviewState state;
+  final bool busy;
+  final Review controller;
+  final ValueChanged<ReviewLine> onJump;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final s = state;
+    final byId = {for (final l in s.lines.lines) l.id: l};
+    final ids = s.redubIds;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(
+        child: ids.isEmpty && s.nameFixes.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text('No fixes yet. Open a line and choose Fix, or drag across the seek bar.',
+                      key: const Key('no-fixes'), textAlign: TextAlign.center, style: t.caption1),
+                ),
+              )
+            : ListView(key: const Key('fixes'), children: [
+                for (final e in s.nameFixes.entries)
+                  _FixRow(
+                    key: Key('fixrow-name-${e.key}'),
+                    what: 'Say "${e.key}" as "${e.value ?? e.key}" (whole series)',
+                    onTap: null,
+                  ),
+                for (final id in ids)
+                  if (byId[id] case final l?)
+                    _FixRow(
+                      key: Key('fixrow-$id'),
+                      time: clock(l.start),
+                      who: s.view(l).character,
+                      what: _what(l, s.view(l), s),
+                      onTap: () => onJump(l),
+                    ),
+              ]),
+      ),
+      _ApplyBar(state: s, busy: busy, controller: controller),
+    ]);
+  }
+
+  static String _what(ReviewLine o, ReviewLine v, ReviewState s) {
+    final f = s.fixes[o.id];
+    final parts = <String>[
+      if (f?.dubText != null) '"${v.dubText}"',
+      if (f?.character != null || (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
+        'voice of ${v.character ?? 'Unknown'}',
+      if (f?.skip == true) 'keep the original voice',
+      if (f?.skip == false) 'dub again',
+      if (f?.emotion != null) 'sound ${f!.emotion}',
+      if (v.take != null && (f?.hasTake ?? false)) v.take!.text,
+    ];
+    if (parts.isEmpty) parts.add(o.pending ? 'saved fix, not re-dubbed yet' : 'a name in this line sounds different');
+    return parts.join(' · ');
+  }
+}
+
+class _FixRow extends StatelessWidget {
+  const _FixRow({super.key, this.time, this.who, required this.what, required this.onTap});
+
+  final String? time, who;
+  final String what;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return MouseRegion(
+      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: MacosTheme.of(context).dividerColor.withValues(alpha: 0.5), width: 0.5)),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2, right: 6),
+              child: Icon(CupertinoIcons.pencil, size: 12, color: Brand.working),
+            ),
+            if (time != null)
+              SizedBox(
+                width: 40,
+                child: Text(time!,
+                    style: t.caption1.copyWith(
+                        color: CupertinoColors.systemGrey, fontFeatures: const [FontFeature.tabularFigures()])),
+              ),
+            if (who != null)
+              SizedBox(
+                width: 78,
+                child: Text(who!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+              ),
+            Expanded(child: Text(what, style: t.caption1)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// "3 fixes waiting · About 9 min …   Apply fixes   Undo   Discard".
+class _ApplyBar extends StatelessWidget {
+  const _ApplyBar({required this.state, required this.busy, required this.controller});
+
+  final ReviewState state;
+  final bool busy;
+  final Review controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final n = state.pendingCount;
+    final err = state.error;
+    if (n == 0 && err == null && state.undo.isEmpty) return const SizedBox.shrink();
+    return Container(
+      key: const Key('apply-bar'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Brand.strong(context).withValues(alpha: 0.05),
+        borderRadius: Btn.radius,
+        border: Border.all(color: Brand.strong(context).withValues(alpha: 0.15)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (n > 0) ...[
+          Text('$n fix${n == 1 ? '' : 'es'} waiting · ${state.redubIds.length} line${state.redubIds.length == 1 ? '' : 's'} to re-dub',
+              key: const Key('pending-count'), style: t.headline),
+          const SizedBox(height: 2),
+          Text(
+            busy
+                ? 'A re-dub is running; apply these when it has finished.'
+                : state.estimate?.summary ?? 'Working out how long it takes…',
+            key: const Key('estimate'),
+            style: t.caption1,
+          ),
+        ],
+        if (err != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: ErrorLine('${err.message} ${err.action}', key: const Key('apply-error')),
+          ),
+        if (n == 0 && state.undo.isNotEmpty) Text('No fixes waiting.', style: t.caption1),
+        if (n > 0 || state.undo.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            if (n > 0)
+              AppButton(
+                key: const Key('apply'),
+                controlSize: ControlSize.regular,
+                onPressed: busy || state.applying ? null : controller.apply,
+                child: Text(state.applying ? 'Starting…' : 'Apply fixes'),
+              ),
+            if (state.undo.isNotEmpty)
+              AppButton(
+                key: const Key('undo'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                icon: CupertinoIcons.arrow_uturn_left,
+                onPressed: state.applying ? null : controller.undo,
+                child: const Text('Undo'),
+              ),
+            if (state.fixes.isNotEmpty || state.nameFixes.isNotEmpty)
+              AppButton(
+                key: const Key('discard'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: state.applying ? null : controller.discard,
+                child: const Text('Discard'),
+              ),
+          ]),
+        ],
+      ]),
+    );
+  }
 }
 
 /// "Fix…" of one line: the quick fixes, the editor, "Describe the problem…".
@@ -348,7 +973,7 @@ class _FixMenu extends StatelessWidget {
             child: Text(n, key: Key('ainote-${line.id}-$i'), style: t.caption1),
           ),
         if (notes.isNotEmpty) const SizedBox(height: 3),
-        Text('Refine line ${line.id}', key: Key('refine-title-${line.id}'), style: t.headline),
+        Text('Fix line ${line.id}', key: Key('fix-title-${line.id}'), style: t.headline),
         const SizedBox(height: 2),
         Text("What's wrong?", style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
@@ -358,68 +983,6 @@ class _FixMenu extends StatelessWidget {
           b('edit', 'Edit text, voice or names…'),
           b('describe', 'Describe the problem…'),
         ]),
-      ]),
-    );
-  }
-}
-
-/// Settings → "Show AI quality hints in the list": a small neutral marker on a line the AI suggests checking.
-/// Clicking it opens the line's Fix menu, where what the AI noticed is said in plain words.
-class _AiMarker extends StatelessWidget {
-  const _AiMarker({super.key, required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    return MacosTooltip(
-      message: 'The AI suggests checking this line. Open Fix to see why.',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onTap,
-          child: Text('◦ AI hint', style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
-        ),
-      ),
-    );
-  }
-}
-
-/// A warning above the lines when the speakers could not be identified, or a character has no good voice reference.
-class SpeakerNotice extends StatelessWidget {
-  const SpeakerNotice({super.key, required this.info});
-
-  final LinesInfo info;
-
-  static const maxVoices = 3;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final sp = info.speakers;
-    final voices = [for (final v in info.voices) if (v.warning != null) v];
-    if ((sp == null || !sp.hasWarning) && voices.isEmpty) return const SizedBox.shrink();
-    const color = Color(0xFFC77700);
-    return Container(
-      key: const Key('speaker-notice'),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: CupertinoColors.systemOrange.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CupertinoColors.systemOrange.withValues(alpha: 0.4)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (sp != null && sp.hasWarning) ...[
-          Text('⚠ ${sp.warningMessage}', key: const Key('speaker-warning'), style: t.caption1.copyWith(color: color)),
-          if (sp.warningAction != null) Text('What to do: ${sp.warningAction}', style: t.caption1),
-        ],
-        for (final v in voices.take(maxVoices))
-          Text('⚠ ${v.character}: ${v.warning}', key: Key('voice-warning-${v.character}'),
-              style: t.caption1.copyWith(color: color)),
-        if (voices.length > maxVoices)
-          Text('and ${voices.length - maxVoices} more character(s) without a good voice reference', style: t.caption1),
       ]),
     );
   }
@@ -543,77 +1106,3 @@ class _EditorState extends State<_Editor> {
   }
 }
 
-/// "3 fixes waiting · About 9 min …   Discard   Apply fixes".
-class _ApplyBar extends StatelessWidget {
-  const _ApplyBar({required this.state, required this.busy, required this.controller});
-
-  final ReviewState state;
-  final bool busy;
-  final Review controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final n = state.pendingCount;
-    final err = state.error;
-    if (n == 0 && err == null && state.undo.isEmpty) return const SizedBox.shrink();
-    return Container(
-      key: const Key('apply-bar'),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Brand.strong(context).withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Brand.strong(context).withValues(alpha: 0.2)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (n > 0) ...[
-          Text('$n fix${n == 1 ? '' : 'es'} waiting · ${state.redubIds.length} line${state.redubIds.length == 1 ? '' : 's'} to re-dub',
-              key: const Key('pending-count'), style: t.headline),
-          const SizedBox(height: 2),
-          Text(
-            busy
-                ? 'A re-dub is running; apply these when it has finished.'
-                : state.estimate?.summary ?? 'Working out how long it takes…',
-            key: const Key('estimate'),
-            style: t.caption1,
-          ),
-        ],
-        if (err != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: ErrorLine('${err.message} ${err.action}', key: const Key('apply-error')),
-          ),
-        if (n == 0 && state.undo.isNotEmpty) Text('No fixes waiting.', style: t.caption1),
-        if (n > 0 || state.undo.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 6, children: [
-            if (n > 0)
-            AppButton(
-              key: const Key('apply'),
-              controlSize: ControlSize.regular,
-              onPressed: busy || state.applying ? null : controller.apply,
-              child: Text(state.applying ? 'Starting…' : 'Apply fixes'),
-            ),
-            if (state.undo.isNotEmpty)
-              AppButton(
-                key: const Key('undo'),
-                controlSize: ControlSize.regular,
-                secondary: true,
-                onPressed: state.applying ? null : controller.undo,
-                child: const Text('Undo'),
-              ),
-            if (state.fixes.isNotEmpty || state.nameFixes.isNotEmpty)
-              AppButton(
-                key: const Key('discard'),
-                controlSize: ControlSize.regular,
-                secondary: true,
-                onPressed: state.applying ? null : controller.discard,
-                child: const Text('Discard'),
-              ),
-          ]),
-        ],
-      ]),
-    );
-  }
-}

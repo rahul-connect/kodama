@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:aidub_studio/core/ui/app_button.dart';
 
 import '../../../core/api/engine_api.dart';
 import '../../../core/api/models.dart';
@@ -156,7 +157,7 @@ class _GpuCacheSectionState extends ConsumerState<GpuCacheSection> {
           ),
         if (c.available && c.bytes != null && !deleting) ...[
           const SizedBox(height: 6),
-          PushButton(
+          AppButton(
             key: Key('gpu-cache-$p-delete'),
             controlSize: ControlSize.regular,
             secondary: true,

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
+import 'review_helpers.dart';
 import 'queue_screen_test.dart' show fakeScope, pumpQueue, settle, text;
 import 'review_screen_test.dart' show pumpReview;
 
@@ -218,6 +219,7 @@ void main() {
 
   group('GPU setup speed settings (M6c)', () {
     Future<void> addAFix(WidgetTester tester) async {
+      await openLine(tester, 2);
       await tester.tap(find.byKey(const Key('fix-2')));
       await settle(tester);
       await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
@@ -235,6 +237,7 @@ void main() {
       expect(api.warmups, 0);
       await addAFix(tester);
       expect(api.warmups, 1);
+      await openLine(tester, 3);
       await tester.tap(find.byKey(const Key('fix-3')));
       await settle(tester);
       await tester.tap(find.byKey(const Key('fixmenu-3-edit')));

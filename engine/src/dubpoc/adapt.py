@@ -97,6 +97,14 @@ def word_budget(ln: dict[str, Any]) -> tuple[int, int]:
     return max(1, int(t * MIN_WPS)), max(1, round(t * MAX_WPS))
 
 
+def far_off(ln: dict[str, Any], text: str) -> bool:
+    """Outside the word range by more than one word. Off by one is left alone: the GPU worker fits each line to the
+    real English speech anyway, and asking Gemini again for it would cost a request on most clips."""
+    lo, hi = word_budget(ln)
+    n = word_count(text)
+    return n > hi + 1 or n < lo - 1
+
+
 def budget_problem(ln: dict[str, Any], text: str) -> str | None:
     lo, hi = word_budget(ln)
     n = word_count(text)
@@ -225,7 +233,7 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
         got = {dl.id: dl.model_dump() for dl in script.lines if dl.id in ids}
         models = {m}
         off = [l for l in batch if l["id"] in got and not got[l["id"]]["skip"]
-               and budget_problem(l, got[l["id"]]["dub_text"])]
+               and far_off(l, got[l["id"]]["dub_text"])]
         lost = [l for l in batch if l["id"] not in got]
         if off or lost:
             print(f"  fixing {len(off)} lines outside their word range and {len(lost)} missing lines...")

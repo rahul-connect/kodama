@@ -10,6 +10,7 @@ import 'package:macos_ui/macos_ui.dart';
 import 'fakes.dart';
 import 'queue_screen_test.dart' show fakeScope, pumpQueue, settle, text;
 import 'quick_fix_test.dart' show dragOver, tapAt, tapKey;
+import 'review_helpers.dart';
 import 'review_screen_test.dart' show pumpReview;
 
 String fieldText(WidgetTester tester, String key) =>
@@ -21,7 +22,7 @@ void main() {
     await pumpReview(tester, api);
     expect(find.textContaining('Possible problem'), findsNothing);
     expect(find.byKey(const Key('aihint-2')), findsNothing);
-    expect(find.text('Refine'), findsNWidgets(4)); // no "…" on buttons in the list
+    expect(find.text('Refine'), findsNothing); // the fix flow is called Fix
     expect(find.text('Fix…'), findsNothing);
 
     // line 2: words, timing, voice; "Wrong words" preselected
@@ -32,7 +33,7 @@ void main() {
     expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
     expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
     await tapKey(tester, 'fixmenu-2-wrong_words');
-    expect(find.text('Refine · Wrong words · line 2'), findsOneWidget);
+    expect(find.text('Fix · Wrong words · line 2'), findsOneWidget);
     await tapKey(tester, 'quick-cancel');
 
     // line 3: too long → "Too fast" preselected
@@ -67,9 +68,9 @@ void main() {
 
   testWidgets('a quiet optional filter: lines the AI suggests checking, off by default', (tester) async {
     await pumpReview(tester, demoApi());
-    expect(find.text('Lines the AI suggests checking (2)'), findsOneWidget);
     expect(find.byKey(const Key('line-1')), findsOneWidget);
-    await tapKey(tester, 'only-flagged');
+    await pickMenu(tester, 'line-filter', 'ai');
+    expect(find.textContaining('AI suggests checking'), findsWidgets); // the filter's label
     expect(find.byKey(const Key('line-1')), findsNothing);
     expect(find.byKey(const Key('line-2')), findsOneWidget);
     expect(find.byKey(const Key('line-3')), findsOneWidget);
@@ -116,7 +117,7 @@ void main() {
 
     await tapAt(tester, 30.0); // no line there: describing still works
     await tapKey(tester, 'quick-describe');
-    expect(fieldText(tester, 'describe'), 'At 0:30: ');
+    expect(fieldText(tester, 'describe'), 'From 0:30 to 0:30: ');
   });
 
   testWidgets('speakers not identified / no good voice reference: a clear warning above the lines', (tester) async {
@@ -130,7 +131,7 @@ void main() {
         'model': 'groq/openai/gpt-oss-120b',
         'warning': {
           'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
-          'action': 'Set the right character on those lines (Refine → Wrong voice).',
+          'action': 'Set the right character on those lines (Fix → Wrong voice).',
         },
       }
       ..voicesJson = [
@@ -140,7 +141,7 @@ void main() {
       ];
     await pumpReview(tester, api);
     expect(text(tester, 'speaker-warning'), startsWith('⚠ Speakers could not be identified for 10 of 40 lines'));
-    expect(find.textContaining('What to do: Set the right character'), findsOneWidget);
+    expect(find.textContaining('Set the right character'), findsOneWidget);
     expect(text(tester, 'voice-warning-Aoki'), startsWith('⚠ Aoki: no good voice reference'));
     expect(find.byKey(const Key('voice-warning-Kamogawa')), findsNothing);
   });

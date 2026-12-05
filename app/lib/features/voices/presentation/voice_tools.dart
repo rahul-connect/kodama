@@ -196,8 +196,9 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
                 key: Key('sample-${c.name}'),
                 controlSize: ControlSize.regular,
                 secondary: true,
+                icon: CupertinoIcons.play_fill,
                 onPressed: r.quality == 'none' ? null : () => _play((api) => api.voiceSample(widget.seriesId, c.name)),
-                child: const Text('▶ Sample'),
+                child: const Text('Sample'),
               ),
               AppButton(
                 key: Key('rename-${c.name}'),
@@ -290,9 +291,11 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
             for (final x in c.candidates)
               Row(
                 children: [
-                  MacosIconButton(
+                  IconBtn(
                     key: Key('play-${x.id}'),
-                    icon: const MacosIcon(CupertinoIcons.play_fill, size: 12),
+                    icon: CupertinoIcons.play_fill,
+                    tooltip: 'Play this clip',
+                    controlSize: ControlSize.small,
                     onPressed: () => _play((api) => api.clipAudio(widget.seriesId, x.id)),
                   ),
                   Expanded(

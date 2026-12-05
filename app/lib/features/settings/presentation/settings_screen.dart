@@ -708,18 +708,17 @@ class _GpuOrder extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 if (order.indexOf(p) > 0)
-                  MacosTooltip(
-                    message: 'Try this one earlier',
-                    child: MacosIconButton(
+                  IconBtn(
+                      tooltip: 'Try this one earlier',
+                      controlSize: ControlSize.small,
                       key: Key('gpu-up-$p'),
-                      icon: const MacosIcon(CupertinoIcons.arrow_up, size: 14),
+                      icon: CupertinoIcons.arrow_up,
                       onPressed: () => n.setGpuOrder(
                         [...order]
                           ..remove(p)
                           ..insert(order.indexOf(p) - 1, p),
                       ),
                     ),
-                  ),
                 TestButton(p),
               ],
             ),

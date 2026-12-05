@@ -194,6 +194,22 @@ def _sub_text(sub_path: Path) -> tuple[str, str]:
     return text, digest
 
 
+def name_lines(text: str) -> list[str]:
+    """Only the subtitle lines that can hold a name, each once: a capitalised word after the first one, or a first
+    word followed by a comma / ! / ? ("Ippo, wait!"). A whole episode's ~470 lines become ~150: one request on
+    Groq instead of three, and far fewer tokens on Gemini."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        t = line.strip()
+        if not t or t in seen:
+            continue
+        words = t.split()
+        if any(re.match(r"[A-Z][a-z']", w) for w in words[1:]) or re.match(r"[A-Z][A-Za-z']+[,!?]", t):
+            seen.add(t)
+            out.append(t)
+    return out
+
+
 def needs_extraction(stem: str, sub_path: Path) -> bool:
     return _sub_text(sub_path)[1] not in load(stem).get("extracted", [])
 
@@ -209,8 +225,8 @@ def extract_names(stem: str, sub_path: Path) -> dict:
 
     found: NameList | None = None
     try:
-        found, _ = llm.ask("name list", text.splitlines(), lambda part: PROMPT + "\n\n" + "\n".join(part), NameList,
-                           list_field="names", rounds=3, out_per_item=2)
+        found, _ = llm.ask("name list", name_lines(text), lambda part: PROMPT + "\n\n" + "\n".join(part), NameList,
+                           list_field="names", rounds=3, out_per_item=2, light=True)
     except RuntimeError as e:
         print(f"  {e}")
     if not found:

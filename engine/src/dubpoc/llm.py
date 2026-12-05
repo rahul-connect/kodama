@@ -88,8 +88,34 @@ def gemini_key() -> str | None:
     return os.environ.get("GEMINI_API_KEY") or None
 
 
-def chain() -> list[tuple[str, str]]:
-    """[(kind, model)] in fallback order: the user's order, only providers that are set up and not out of quota."""
+def gemini_out(model: str) -> bool:
+    """A Gemini model answered 429 (its free daily quota is used up): skipped by every job until Google's reset
+    (midnight Pacific). Kept in <app-data>/llm_quota.json, so a new job does not spend a failed request on it."""
+    return model in EXHAUSTED or bool(lp.out_until(f"gemini:{model}"))
+
+
+def mark_gemini_out(model: str) -> None:
+    from .core import quota  # noqa: PLC0415
+
+    EXHAUSTED.add(model)
+    lp.mark_out(f"gemini:{model}", quota.next_reset("day", kind="gemini") - time.time(), "quota")
+
+
+def out_models() -> list[str]:
+    """Gemini models out of quota now (the GPU worker skips them too: job lines.json `llm_out`)."""
+    return sorted({m for m in (model_name(), *FALLBACK_MODELS, LITE) if gemini_out(m)})
+
+
+def is_quota(e: Exception) -> bool:
+    s = str(e)
+    return (getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in s or "quota exhausted" in s
+            or isinstance(e, lp.QuotaOut))
+
+
+def chain(light: bool = False) -> list[tuple[str, str]]:
+    """[(kind, model)] in fallback order: the user's order, only providers that are set up and not out of quota.
+    `light`: a simple step (e.g. the name list) asks Gemini's flash-lite first, which has its own, larger free quota,
+    so the main models' daily requests are kept for the dub script and the speakers."""
     s = lp.settings()
     out: list[tuple[str, str]] = []
     gem = False
@@ -99,15 +125,18 @@ def chain() -> list[tuple[str, str]]:
                 continue
             best = model_name()
             second = next(m for m in FALLBACK_MODELS if m != best and "lite" not in m)
-            out += [("gemini", best), ("gemini", second)]
+            out += [("gemini", m) for m in (best, second) if not gemini_out(m)]
             gem = True
         elif kind == "groq":
             if groq_key() and "quota" not in GROQ_OUT and not lp.out_until("groq"):
                 out.append(("groq", groq_rest.MODEL))
         elif lp.configured(kind, s) and kind not in OUT and not lp.out_until(kind):
             out.append((kind, lp.model_for(kind, s) or ""))
-    if gem:
-        out.append(("gemini", LITE))
+    if gem and not gemini_out(LITE):
+        if light:
+            out.insert(0, ("gemini", LITE))
+        else:
+            out.append(("gemini", LITE))
     return out
 
 
@@ -139,17 +168,21 @@ def _max_tokens(n: int, out_per_item: int) -> int:
 
 def ask(step: str, items: list, render: Callable[[list], str], schema: type[BaseModel], list_field: str = "lines",
         system: str | None = None, temperature: float = 0.0, rounds: int = 1, out_per_item: int = 60,
-        thinking: bool = False, skip: Callable[[str], bool] | None = None) -> tuple[BaseModel, str]:
+        thinking: bool = False, skip: Callable[[str], bool] | None = None,
+        light: bool = False) -> tuple[BaseModel, str]:
     """Answer for all items, parsed as `schema`, and the provider that gave it.
     `skip(provider)` can rule a provider out (e.g. a weak one when a strong answer is cached).
-    Raises RuntimeError when every provider failed in every round."""
+    `light`: a simple step; Gemini flash-lite is asked first (see chain).
+    Raises RuntimeError when every provider failed in every round. A round in which every provider was out of quota
+    is not repeated (a retry would only spend more failed requests)."""
     last: Exception | None = None
     if not chain():
         raise RuntimeError(f"{step}: no language model is set up (LLM_NONE)")
     for rnd in range(rounds):
-        for kind, model in chain():
+        quota_only = True
+        for kind, model in chain(light):
             name = label(kind, model)
-            if (kind == "gemini" and model in EXHAUSTED) or (skip and skip(name)):
+            if (kind == "gemini" and gemini_out(model)) or (skip and skip(name)):
                 continue
             try:
                 if kind == "gemini":
@@ -192,10 +225,11 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                 return out, name
             except Exception as e:  # noqa: BLE001 - overloaded, quota, timeout, bad JSON: next provider
                 last = e
+                quota_only = quota_only and is_quota(e)
                 if kind == "gemini":
                     GEMINI_FAIL[model] = why_failed(e)
-                    if getattr(e, "code", None) == 429:
-                        EXHAUSTED.add(model)
+                    if getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in str(e):
+                        mark_gemini_out(model)
                 if kind == "groq" and "quota exhausted" in str(e):
                     GROQ_OUT.add("quota")
                     m = re.search(r"for (\d+) min", str(e))
@@ -204,6 +238,8 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                     OUT.add(kind)
                 print(f"  {step}: {name}: {type(e).__name__}: {str(e)[:110]}")
                 _meter(name, 1, False, step)  # a failed request still uses quota
+        if quota_only:
+            break
         if rnd + 1 < rounds:
             wait = 20 * (rnd + 1)
             print(f"  {step}: every provider failed; retrying in {wait}s...")

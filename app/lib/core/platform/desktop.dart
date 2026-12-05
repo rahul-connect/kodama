@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:macos_window_utils/macos_window_utils.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'desktop.g.dart';
@@ -36,6 +37,18 @@ class Desktop {
 
   Future<String?> pickFolder({String? initial}) =>
       getDirectoryPath(initialDirectory: initial, confirmButtonText: 'Choose');
+
+  /// The window in or out of full screen (Watch & review). Returns whether it is full screen now.
+  Future<bool> toggleFullScreen() async {
+    if (!Platform.isMacOS) return false;
+    try {
+      final on = await WindowManipulator.isWindowFullscreened();
+      on ? await WindowManipulator.exitFullscreen() : await WindowManipulator.enterFullscreen();
+      return !on;
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 @Riverpod(keepAlive: true)

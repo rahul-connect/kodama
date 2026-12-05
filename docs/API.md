@@ -375,6 +375,14 @@ speaker, e.g. the ASS "Name" field), `subtitles + language model`, `language mod
 `model` names it) or `none` (nothing answered). `warning` (`{"message", "action"}`, like an error) is set whenever
 the speakers could not really be identified (a quarter or more of the lines without a speaker, nothing answered, or
 one speaker given most lines of a scene by a guess); the app shows it, never hides it.
+Since the Watch & review redesign the warning is in plain words and also carries `details` (the technical words:
+which model, why it failed; the app shows them behind "Details"). When the reason is Gemini's free daily quota it
+also has `"code": "llm_quota"` and `retry_at` (unix time of the reset, midnight Pacific; the app shows it in local
+time): after that time the engine prepares the finished job again by itself on the Mac (no GPU, once per job; only
+the speaker names are asked again, everything else is cached). Lines whose speaker changed then come back
+`"pending": true` with the new `character` (see PATCH below), and `speakers.named_again` =
+`{"at": <unix time>, "changed": [line ids]}` says so (otherwise `null`); the app offers to re-dub only those
+lines, with the usual `/redub/estimate`. A `warning` event with code `speakers_named` is sent when it is done.
 `voices` lists each character's voice reference from the GPU run: `reference` = the original lines it was cut from
 (clean lines only: little music/noise left after separation, at least 3 s, each line's audio confirmed as that
 character and not another one), or `null` with a `warning` (its lines then use their own clip as the voice).
@@ -385,7 +393,7 @@ character and not another one), or `null` with a `warning` (its lines then use t
  "series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
  "characters": ["Kamogawa", "Ippo", "Yagi"],
  "speakers": {"source": "language model", "model": "gemini-2.5-flash", "unknown": 0, "from_subtitles": 0,
-              "warning": null},
+              "warning": null, "named_again": null},
  "voices": [{"character": "Kamogawa", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2, "source": "clip"},
              "warning": null},
             {"character": "Yagi", "lines": 2, "reference": null,

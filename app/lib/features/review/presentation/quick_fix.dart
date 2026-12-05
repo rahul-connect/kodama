@@ -53,7 +53,8 @@ class QuickMenu extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text('Refine', key: const Key('quick-title'), style: t.caption1.copyWith(fontWeight: FontWeight.w700)),
+            const Icon(CupertinoIcons.pencil, size: 13),
+            Text('Fix', key: const Key('quick-title'), style: t.caption1.copyWith(fontWeight: FontWeight.w700)),
             Text('$what:', key: const Key('quick-what'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
             if (ids.isNotEmpty)
               for (final k in quickKinds)
@@ -74,10 +75,11 @@ class QuickMenu extends StatelessWidget {
               ),
           ]),
         ),
-        MacosIconButton(
+        IconBtn(
           key: const Key('quick-close'),
-          semanticLabel: 'Close',
-          icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
+          icon: CupertinoIcons.xmark,
+          tooltip: 'Close',
+          controlSize: ControlSize.small,
           onPressed: onClose,
         ),
       ]),
@@ -189,7 +191,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
     final dim = CupertinoColors.systemGrey;
     final lines = _lines;
     final n = widget.ids.length;
-    final title = 'Refine · ${fixKindText(widget.kind)} · ${n == 1 ? 'line ${widget.ids.first}' : '$n lines'}';
+    final title = 'Fix · ${fixKindText(widget.kind)} · ${n == 1 ? 'line ${widget.ids.first}' : '$n lines'}';
     final body = <Widget>[];
     switch (widget.kind) {
       case 'wrong_voice':
@@ -610,12 +612,12 @@ class _LineVersionsState extends ConsumerState<LineVersions> {
                 style: t.caption1,
               ),
               if (x.audio)
-                AppButton(
+                IconBtn(
                   key: Key('vplay-$id-${x.version}'),
-                  controlSize: ControlSize.mini,
-                  secondary: true,
+                  icon: CupertinoIcons.play_fill,
+                  tooltip: 'Play this version',
+                  controlSize: ControlSize.small,
                   onPressed: () => _play(x),
-                  child: const Text('▶'),
                 ),
               AppButton(
                 key: Key('revert-$id-${x.version}'),

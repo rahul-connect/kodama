@@ -1712,6 +1712,10 @@ def main() -> None:
     groq_key = os.environ.pop("GROQ_API_KEY", None)
     import gemini_rest  # noqa: PLC0415
     gemini_rest.GROQ_KEY = groq_key
+    try:  # Gemini models the Mac already found out of quota today: no failed requests for them here
+        gemini_rest._out.update(json.loads((args.job / "lines.json").read_text()).get("llm_out") or [])
+    except (OSError, ValueError):
+        pass
     VOICE_SETTINGS.update(TTS_QUALITY[args.tts_quality])
     if args.py:
         PY_OVERRIDE.append(args.py)

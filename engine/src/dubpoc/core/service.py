@@ -196,10 +196,32 @@ def lines(j: Job) -> dict:
     used = {row["character"] for row in out if row["character"]}
     chars = [c for c in chars if c in used] + [c for c in chars if c not in used]
     return {"job": j.id, "dubbed": bool(report), "evaluated": bool(metrics), "series": review.series(j),
-            "characters": chars, "speakers": speakers_info(job, out), "voices": voices_info(report, out), "lines": out}
+            "characters": chars, "speakers": speakers_info(job, out, j), "voices": voices_info(report, out), "lines": out}
 
 
-def speakers_info(job: dict, rows: list[dict]) -> dict:
+def prepared_speakers(j: Job) -> dict | None:
+    """The `speakers` check prepare wrote into the clip's job/lines.json (None before preparing)."""
+    p = clip_dir(j) / "job" / "lines.json"
+    try:
+        return json.loads(p.read_text()).get("speakers")
+    except (OSError, json.JSONDecodeError, BadRequest):
+        return None
+
+
+def speaker_changes(j: Job) -> list[int]:
+    """Lines whose speaker (so whose voice) differs from the last GPU run: they are pending in GET /lines."""
+    try:
+        rows = lines(j)["lines"]
+    except BadRequest:
+        return []
+    d = clip_dir(j)
+    rep = json.loads((d / "results" / "report.json").read_text()) if (d / "results" / "report.json").exists() else {}
+    old = {x["id"]: x.get("character") for x in rep.get("lines") or []}
+    return [r["id"] for r in rows if r.get("pending") and r["id"] in old and old[r["id"]] != r["character"]
+            and not r["skip"]]
+
+
+def speakers_info(job: dict, rows: list[dict], j: Job | None = None) -> dict:
     """Where the speaker names come from and a warning when they could not be identified (docs/API.md)."""
     sp = job.get("speakers")
     if not sp:  # prepared before speaker checks existed: judge from the lines themselves
@@ -207,8 +229,12 @@ def speakers_info(job: dict, rows: list[dict]) -> dict:
 
         sp = characters.check([{"character": r["character"], "skip": r["skip"]} for r in rows],
                               "" if job.get("character_trust", True) else "failed")
+    named = (j.progress.get("speakers_named") if j else None) or None
     return {"source": sp.get("source"), "model": sp.get("model"), "unknown": sp.get("unknown", 0),
-            "from_subtitles": sp.get("from_subtitles", 0), "warning": sp.get("warning")}
+            "from_subtitles": sp.get("from_subtitles", 0), "warning": sp.get("warning"),
+            "named_again": {"at": named["at"], "changed": [i for i in named.get("changed") or []
+                                                           if any(r["id"] == i and r.get("pending") for r in rows)]}
+            if named and named.get("ok") else None}
 
 
 def voices_info(report: dict, rows: list[dict]) -> list[dict]:

@@ -771,6 +771,14 @@ class FakeDesktop extends Desktop {
 
   @override
   Future<void> openUrl(String url) async => calls.add('url $url');
+
+  bool fullScreen = false;
+
+  @override
+  Future<bool> toggleFullScreen() async {
+    calls.add('fullscreen');
+    return fullScreen = !fullScreen;
+  }
 }
 
 /// The Keychain in memory.

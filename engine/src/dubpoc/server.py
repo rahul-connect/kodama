@@ -135,26 +135,83 @@ class Engine:
         """M7d: continue every job whose quota has reset (`progress.resume_at` passed). Returns their ids."""
         now = time.time() if now is None else now
         done = []
-        for j in self.store.list({S.PAUSED, S.PARTIAL}):
+        st = Store(persist_events=False)  # called from the cleanup loop's worker thread: its own connection
+        try:
+            self._auto_resume(st, now, done)
+        finally:
+            st.close()
+        return done
+
+    def _auto_resume(self, st: Store, now: float, done: list[str]) -> None:
+        for j in st.list({S.PAUSED, S.PARTIAL}):
             at = j.progress.get("resume_at")
             if not at or at > now or self.running(j.id):
                 continue
             reason = j.progress.get("resume_reason") or "gpu"
             p = {k: v for k, v in j.progress.items() if k not in ("resume_at", "resume_reason", "notice")}
-            self.store.update(j.id, progress=p)
+            st.update(j.id, progress=p)
             try:
                 if j.state == S.PAUSED:
-                    self.store.resume(j.id)
+                    st.resume(j.id)
                 else:  # partial: the watchable part stays; the GPU goes on from where it stopped
-                    self.store.transition(j.id, S.WAITING_GPU, "quota reset: continuing")
+                    st.transition(j.id, S.WAITING_GPU, "quota reset: continuing")
             except Exception:  # noqa: BLE001 - e.g. the user cancelled meanwhile
                 log.exception("auto resume %s", j.id)
                 continue
             what = "the language model's daily limit" if reason == "llm" else "the GPU quota"
-            self.store.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now ({what} has reset).")
+            st.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now ({what} has reset).")
             self.run_job(j.id)
             done.append(j.id)
-        return done
+
+    def auto_name_speakers(self, now: float | None = None) -> list[str]:
+        """After Gemini's daily reset: a finished job whose speakers could not be named for lack of quota (its
+        speaker warning has `retry_at`) is prepared again on this Mac (no GPU; everything but the speaker names is
+        cached). Lines whose voice changes then show as pending fixes, so only they are re-dubbed when the user
+        applies them (GET /lines `speakers.named_again`). Once per job. Returns the ids started."""
+        now = time.time() if now is None else now
+        started: list[str] = []
+        main = Store(persist_events=False)  # called from the cleanup loop's worker thread: its own connection
+        try:
+            self._auto_name(main, now, started)
+        finally:
+            main.close()
+        return started
+
+    def _auto_name(self, main: Store, now: float, started: list[str]) -> None:
+        for j in main.list({S.DONE}):
+            w = (service.prepared_speakers(j) or {}).get("warning") or {}
+            at = w.get("retry_at")
+            if not at or at > now or j.progress.get("speakers_retry") or self.running(j.id):
+                continue
+            main.update(j.id, progress={**j.progress, "speakers_retry": now})
+            started.append(j.id)
+
+            def work(jid: str = j.id) -> None:
+                st = Store(persist_events=False)
+                try:
+                    from .core.runner import prepare_args  # noqa: PLC0415
+
+                    job = st.get(jid)
+                    code, _ = Runner(st, echo=False, stop=self.stop).step(
+                        job, "prepare", prepare_args(job) + ["--redo-weak"], S.DONE)
+                    job = st.get(jid)
+                    sp = service.prepared_speakers(job) or {}
+                    changed = service.speaker_changes(job) if not code else []
+                    ok = not code and not (sp.get("warning") or {}).get("retry_at")
+                    st.update(jid, progress={**job.progress, "speakers_named": {
+                        "at": round(time.time(), 0), "ok": ok, "changed": changed}})
+                    if ok:
+                        st.bus.warning(jid, "speakers_named",
+                                       f"{Path(job.file).stem}: speakers named; {len(changed)} line(s) get another voice."
+                                       if changed else f"{Path(job.file).stem}: speakers named; no voice changes.")
+                except Exception:  # noqa: BLE001 - the job stays as it was; the warning stays
+                    log.exception("name speakers %s", jid)
+                finally:
+                    st.close()
+
+            t = threading.Thread(target=work, name=f"speakers-{j.id}", daemon=True)
+            self.threads[j.id] = t
+            t.start()
 
     def heal_outputs(self) -> list[str]:
         """On start: a finished job without its file gets the MKV assemble already wrote (Runner.heal_delivery)."""
@@ -1142,6 +1199,7 @@ def make_app(engine: Engine) -> web.Application:
                         for g in gone:
                             log.info("voice library of %s deleted: not used for %d days", g, voicelib.UNUSED_DAYS)
                     await asyncio.get_running_loop().run_in_executor(None, engine.auto_resume)
+                    await asyncio.get_running_loop().run_in_executor(None, engine.auto_name_speakers)
                     if stale := colab_share.stale_warm():  # a handed-over Colab session nobody took
                         await asyncio.get_running_loop().run_in_executor(
                             None, lambda s=stale: gpus.get("colab").release(None, {"session": s}))

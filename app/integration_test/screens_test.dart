@@ -15,6 +15,7 @@ import 'package:aidub_studio/app/window.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
@@ -135,7 +136,7 @@ void main() {
           'model': 'groq/openai/gpt-oss-120b',
           'warning': {
             'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
-            'action': 'Set the right character on those lines (Refine → Wrong voice), or add a Gemini key / wait for its '
+            'action': 'Set the right character on those lines (Fix → Wrong voice), or add a Gemini key / wait for its '
                 'quota and prepare the clip again.',
           },
         }
@@ -192,76 +193,60 @@ void main() {
       await capture(tester, '${label}_setup_2');
       await tester.tap(find.byKey(const Key('next')));
       await capture(tester, '${label}_setup_3');
+    });
+  }
+
+  // Watch & review alone (run with --plain-name "review screens"): the redesign at 1000×680 and wide
+  for (final (label, size, dark) in [('min', AppWindow.minSize, false), ('wide', const Size(1600, 1000), false), ('dark', AppWindow.minSize, true)]) {
+    testWidgets('review screens: $label', (tester) async {
+      final reset = DateTime.now().add(const Duration(hours: 9));
+      final api = demoApi()
+        ..speakersJson = {
+          'source': 'none',
+          'model': 'failed: grouping by voice only',
+          'warning': {
+            'message': "Gemini's free limit for today is used up, so speakers couldn't be named.",
+            'action': 'Kodama will name them automatically after it resets, or set them yourself with Fix → Wrong voice.',
+            'details': 'Speaker names: failed; Gemini: gemini-3.8-flash over its quota (429 RESOURCE_EXHAUSTED)',
+            'code': 'llm_quota',
+            'retry_at': reset.millisecondsSinceEpoch / 1000,
+          },
+        };
+      voicesApi(api);
+      final router = await pumpApp(tester, size, api: api, dark: dark);
+      await tester.pumpAndSettle();
       router.go('/review/j_done');
+      await tester.pumpAndSettle();
       await capture(tester, '${label}_review');
-      router.go('/review/j_part');
-      await capture(tester, '${label}_review_partial');
-      await tester.ensureVisible(find.byKey(const Key('fix-2')));
+      // a line expanded with its Fix menu
+      await tester.tap(find.byKey(const Key('jump-2')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('fix-2')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));
       await capture(tester, '${label}_review_fix_menu');
-      await tester.ensureVisible(find.byKey(const Key('fixmenu-2-edit')));
-      await tester.pump();
       await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
-      await capture(tester, '${label}_review_fix');
-      // M5b: a range on the lines lane → the quick-fix menu → a form; describe the problem; earlier versions
-      router.go('/review/j_done');
-      await capture(tester, '${label}_review_again');
-      await tester.ensureVisible(find.byKey(const Key('fix-2')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('fix-2')));
+      await tester.enterText(find.byKey(const Key('edit-text')), 'Four times, Aoki.');
+      await tester.tap(find.byKey(const Key('edit-save')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('ainote-2-0')));
-      await capture(tester, '${label}_review_ai_notes');
-      await tester.ensureVisible(find.byKey(const Key('fix-2')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('fix-2')));
-      await tester.pump();
+      // a drag on the seek bar → the fix menu; the shortcuts popover
       final lane = tester.getRect(find.byKey(const Key('lane')));
       Offset at(double s) => Offset(lane.left + lane.width * s / 81.19, lane.center.dy);
-      final g = await tester.startGesture(at(3));
+      final g = await tester.startGesture(at(3), kind: PointerDeviceKind.mouse);
       await g.moveTo(at(5));
       await g.moveTo(at(7));
       await g.up();
-      await capture(tester, '${label}_review_quick_menu');
-      await tester.tap(find.byKey(const Key('quick-describe')));
-      await capture(tester, '${label}_review_describe_range');
-      await tester.ensureVisible(find.byKey(const Key('describe-close')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('describe-close')));
-      await tester.pump();
-      final g2 = await tester.startGesture(at(3));
-      await g2.moveTo(at(5));
-      await g2.moveTo(at(7));
-      await g2.up();
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('quick-wrong_voice')));
-      await capture(tester, '${label}_review_quick_voice');
-      // M7a: the character's saved voice (no Voices screen): Sample, Rename, Merge, reference
-      await tester.ensureVisible(find.byKey(const Key('voice-tools-open')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('voice-tools-open')));
-      await capture(tester, '${label}_review_saved_voice');
-      await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('quick-cancel')));
-      await tester.tap(find.byKey(const Key('describe-open')));
-      await tester.pump();
-      await tester.enterText(find.byKey(const Key('describe')), 'Ippo sounds bored, keep line 3');
-      await tester.ensureVisible(find.byKey(const Key('describe-go')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('describe-go')));
-      await capture(tester, '${label}_review_describe');
-      await tester.ensureVisible(find.byKey(const Key('describe-close')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('describe-close')));
-      await tester.pump();
-      await tester.scrollUntilVisible(find.byKey(const Key('versions-2')), 80,
-          scrollable: find.descendant(of: find.byKey(const Key('lines')), matching: find.byType(Scrollable)).first);
-      await tester.tap(find.byKey(const Key('versions-2')));
-      await capture(tester, '${label}_review_versions');
+      await tester.tap(find.byKey(const Key('shortcuts')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_seek_menu');
+      await tester.tap(find.byKey(const Key('quick-close')));
+      await tester.tap(find.byKey(const Key('tab-fixes')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_fixes');
+      await tester.tap(find.byKey(const Key('toggle-panel')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_no_panel');
     });
   }
 

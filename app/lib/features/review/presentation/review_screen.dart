@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
+import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/app_button.dart';
 import '../../queue/application/queue_controller.dart';
 import '../../queue/presentation/job_tile.dart' show timeLeft;
+import '../application/marks.dart';
 import '../application/review_controller.dart';
 import '../data/dub_player.dart';
 import 'player_panel.dart';
@@ -29,11 +33,13 @@ class ReviewScreen extends ConsumerWidget {
       toolBar: ToolBar(
         title: Text(job?.title ?? 'Review'),
         titleWidth: 420,
-        leading: MacosTooltip(
-          message: 'Back to the library',
-          child: MacosIconButton(
+        leading: Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1,
+          child: IconBtn(
             key: const Key('back'),
-            icon: const MacosIcon(CupertinoIcons.chevron_left),
+            icon: CupertinoIcons.chevron_left,
+            tooltip: 'Back to the library',
             onPressed: () => context.go('/library'),
           ),
         ),
@@ -48,8 +54,11 @@ class ReviewView extends ConsumerStatefulWidget {
 
   final String jobId;
 
-  /// Side by side from this width; below it the video is above the lines.
-  static const sideBySide = 1050.0;
+  /// Side by side from this width (the smallest window is wider); below it the video is above the lines.
+  static const sideBySide = 700.0;
+
+  /// The side panel's width limits (it is resizable by dragging its edge).
+  static const minPanel = 280.0, maxPanelShare = 0.6;
 
   @override
   ConsumerState<ReviewView> createState() => _ReviewViewState();
@@ -70,6 +79,12 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
   /// "Describe the problem" is open with this text to start from.
   String? _describe;
 
+  /// The side panel: shown, and its width once the user has dragged its edge.
+  bool _panel = true;
+  double? _panelW;
+  bool _fullScreen = false;
+  final _focus = FocusNode(debugLabel: 'review');
+
   @override
   void initState() {
     super.initState();
@@ -80,6 +95,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
   void dispose() {
     _pos?.cancel();
     _lineStop?.cancel();
+    _focus.dispose();
     unawaited(_player.dispose());
     super.dispose();
   }
@@ -135,6 +151,96 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       await _player.pause();
       if (track != null && track.index != before) await _player.setAudio(before);
     });
+  }
+
+  double get _nowLineTime {
+    final m = ref.read(reviewProvider(widget.jobId)).value?.media;
+    return _player.positionNow.inMilliseconds / 1000 - (m?.lineOffsetS ?? 0);
+  }
+
+  /// The line playing now, else the nearest one.
+  ReviewLine? _lineNow() {
+    final s = ref.read(reviewProvider(widget.jobId)).value;
+    if (s == null) return null;
+    final ls = s.lines.lines;
+    if (_current != null) return ls.where((l) => l.id == _current).firstOrNull;
+    if (ls.isEmpty) return null;
+    final t = _nowLineTime;
+    double gap(ReviewLine l) => t < l.start ? l.start - t : t > l.end ? t - l.end : 0;
+    return ls.reduce((a, b) => gap(b) < gap(a) ? b : a); // e.g. in the lead-in just before a line: that line
+  }
+
+  /// ← / →: the start of the previous / next line.
+  void _step(int dir) {
+    final s = ref.read(reviewProvider(widget.jobId)).value;
+    if (s == null || s.lines.lines.isEmpty) return;
+    final t = _nowLineTime;
+    final ls = s.lines.lines;
+    final ReviewLine? to = dir > 0
+        ? ls.where((l) => l.start > t + 0.35).firstOrNull // past the 0.3 s lead-in of a jump
+        : ls.where((l) => l.start < t - 0.6).lastOrNull;
+    if (to != null) unawaited(_jump(to));
+  }
+
+  /// R: the current line again from its start, on the track that is on.
+  Future<void> _replay() async {
+    final l = _lineNow(), m = ref.read(reviewProvider(widget.jobId)).value?.media;
+    if (l == null || m == null) return;
+    await _player.seek(_at(l.start - 0.15, m));
+    await _player.play();
+  }
+
+  /// L: Japanese ↔ English at the same moment (mpv switches tracks without moving).
+  void _switchLanguage() {
+    final m = ref.read(reviewProvider(widget.jobId)).value?.media;
+    final o = m?.originalAudio, d = m?.dubAudio;
+    if (o == null || d == null) return;
+    final to = _audio == d.index ? o.index : d.index;
+    setState(() => _audio = to);
+    unawaited(_player.setAudio(to));
+  }
+
+  void _mark() {
+    final l = _lineNow();
+    if (l != null) ref.read(marksProvider(widget.jobId).notifier).toggle(l.id);
+  }
+
+  Future<void> _toggleFullScreen() async {
+    final on = await ref.read(desktopProvider).toggleFullScreen();
+    if (mounted) setState(() => _fullScreen = on);
+  }
+
+  /// Typing in a text field (search, an edit): the letters and Space are text, not shortcuts.
+  static bool _typing() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText || ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent || _typing()) return KeyEventResult.ignored;
+    if (HardwareKeyboard.instance.isMetaPressed || HardwareKeyboard.instance.isControlPressed) {
+      return KeyEventResult.ignored;
+    }
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.space) {
+      unawaited(_player.isPlaying ? _player.pause() : _player.play());
+    } else if (k == LogicalKeyboardKey.arrowLeft) {
+      _step(-1);
+    } else if (k == LogicalKeyboardKey.arrowRight) {
+      _step(1);
+    } else if (k == LogicalKeyboardKey.keyR) {
+      unawaited(_replay());
+    } else if (k == LogicalKeyboardKey.keyM) {
+      _mark();
+    } else if (k == LogicalKeyboardKey.keyL) {
+      _switchLanguage();
+    } else if (k == LogicalKeyboardKey.escape && _sel != null) {
+      _closeQuick();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
   }
 
   void _select(ReviewState s, MediaInfo m, double from, double to) {
@@ -227,6 +333,16 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
               _player.setSubtitles(i);
             },
             aiHints: ref.watch(prefsProvider.select((p) => p.showAiHints)),
+            marks: {
+              for (final l in s.lines.lines)
+                if (ref.watch(marksProvider(widget.jobId)).contains(l.id)) l.id,
+            },
+            onPrev: () => _step(-1),
+            onNext: () => _step(1),
+            panelShown: _panel,
+            onTogglePanel: () => setState(() => _panel = !_panel),
+            fullScreen: _fullScreen,
+            onFullScreen: _toggleFullScreen,
             selection: _sel == null ? null : (_sel!.from, _sel!.to),
             onSelect: s.lines.dubbed ? (a, b) => _select(s, media, a, b) : null,
             menu: _sel == null || _kind != null
@@ -257,29 +373,70 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
           : null,
     );
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (busy && job.running) _RedubBanner(view: jv!),
-        Expanded(
-          child: LayoutBuilder(builder: (context, c) {
-            if (c.maxWidth >= ReviewView.sideBySide) {
-              final side = (c.maxWidth * 0.38).clamp(380.0, 540.0);
-              return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(child: player),
-                const SizedBox(width: 16),
-                SizedBox(width: side, child: panel),
-              ]);
-            }
-            final top = (c.maxHeight * 0.48).clamp(220.0, 520.0);
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SizedBox(height: top, child: player),
-              const SizedBox(height: 12),
-              Expanded(child: panel),
-            ]);
-          }),
+    // a seek-bar quick fix or "Describe a problem" opens in the panel: show it
+    final panelOn = _panel || _sel != null && _kind != null || _describe != null;
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _key,
+      child: GestureDetector(
+        // a click outside a text field gives the keys back to the player
+        behavior: HitTestBehavior.translucent,
+        onTapDown: (_) {
+          if (!_typing()) _focus.requestFocus();
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (busy && job.running) _RedubBanner(view: jv!),
+            Expanded(
+              child: LayoutBuilder(builder: (context, c) {
+                if (!panelOn) return player;
+                if (c.maxWidth >= ReviewView.sideBySide) {
+                  final max = c.maxWidth * ReviewView.maxPanelShare;
+                  final side = (_panelW ?? (c.maxWidth * 0.38).clamp(300.0, 480.0)).clamp(ReviewView.minPanel, max);
+                  return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Expanded(child: player),
+                    _PanelEdge(onDrag: (dx) => setState(() => _panelW = (side - dx).clamp(ReviewView.minPanel, max))),
+                    SizedBox(width: side, child: panel),
+                  ]);
+                }
+                final top = (c.maxHeight * 0.48).clamp(220.0, 520.0);
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(height: top, child: player),
+                  const SizedBox(height: 12),
+                  Expanded(child: panel),
+                ]);
+              }),
+            ),
+          ]),
         ),
-      ]),
+      ),
+    );
+  }
+}
+
+/// The side panel's left edge: drag it to make the panel wider or narrower.
+class _PanelEdge extends StatelessWidget {
+  const _PanelEdge({required this.onDrag});
+
+  final ValueChanged<double> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        key: const Key('panel-edge'),
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
+        child: SizedBox(
+          width: 13,
+          child: Center(
+            child: Container(width: 1, color: MacosTheme.of(context).dividerColor),
+          ),
+        ),
+      ),
     );
   }
 }

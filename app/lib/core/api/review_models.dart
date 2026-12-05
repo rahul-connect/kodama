@@ -314,22 +314,55 @@ class LinesInfo {
 
 /// `speakers` of `GET /v1/jobs/{id}/lines`.
 class SpeakersInfo {
-  const SpeakersInfo({this.source, this.model, this.warningMessage, this.warningAction});
+  const SpeakersInfo({
+    this.source,
+    this.model,
+    this.warningMessage,
+    this.warningAction,
+    this.warningDetails,
+    this.warningCode,
+    this.retryAt,
+    this.namedAgainAt,
+    this.namedAgain = const [],
+  });
 
   /// `subtitles`, `subtitles + language model`, `language model` or `none`.
   final String? source;
   final String? model;
   final String? warningMessage, warningAction;
 
+  /// The technical words (model, why it failed), shown behind "Details".
+  final String? warningDetails;
+
+  /// `llm_quota` when Gemini's free daily limit was the reason.
+  final String? warningCode;
+
+  /// When that limit resets (the engine names the speakers again by itself after it).
+  final DateTime? retryAt;
+
+  /// The speakers were named automatically after the reset: when, and the lines whose voice changes (pending).
+  final DateTime? namedAgainAt;
+  final List<int> namedAgain;
+
   bool get hasWarning => warningMessage != null;
+  bool get quota => warningCode == 'llm_quota';
+
+  static DateTime? _time(Object? v) =>
+      v is num ? DateTime.fromMillisecondsSinceEpoch((v * 1000).round()) : null;
 
   factory SpeakersInfo.fromJson(Map<String, dynamic> j) {
     final w = j['warning'] is Map ? (j['warning'] as Map).cast<String, dynamic>() : null;
+    final again = j['named_again'] is Map ? (j['named_again'] as Map).cast<String, dynamic>() : null;
     return SpeakersInfo(
       source: j['source'] as String?,
       model: j['model'] as String?,
       warningMessage: w?['message'] as String?,
       warningAction: w?['action'] as String?,
+      warningDetails: w?['details'] as String?,
+      warningCode: w?['code'] as String?,
+      retryAt: _time(w?['retry_at']),
+      namedAgainAt: _time(again?['at']),
+      namedAgain: [for (final i in (again?['changed'] as List?) ?? const []) i as int],
     );
   }
 }

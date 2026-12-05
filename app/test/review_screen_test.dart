@@ -9,6 +9,7 @@ import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
 import 'queue_screen_test.dart' show fakeScope, settle, text;
+import 'review_helpers.dart';
 
 /// The review of job [id] alone (no window chrome), at [size].
 final clips = FakeClipPlayer();
@@ -53,15 +54,15 @@ void main() {
     expect(text(tester, 'time'), startsWith('0:13'));
 
     // the quiet filter: lines the AI suggests checking (strong flags only; minor hints never count)
-    await tester.tap(find.byKey(const Key('only-flagged')));
-    await settle(tester);
+    await pickMenu(tester, 'line-filter', 'ai');
     expect(find.byKey(const Key('line-1')), findsNothing);
     expect(find.byKey(const Key('line-2')), findsOneWidget);
-    expect(find.text('Lines the AI suggests checking (2)'), findsOneWidget);
+    expect(find.textContaining('AI suggests checking'), findsWidgets);
   });
 
   testWidgets('play a line alone: the original voice, then back to the dub track', (tester) async {
     final p = await pumpReview(tester, demoApi());
+    await openLine(tester, 2);
     p.calls.clear();
     await tester.tap(find.byKey(const Key('play-orig-2')));
     await settle(tester);
@@ -81,6 +82,7 @@ void main() {
     expect(find.byKey(const Key('apply-bar')), findsNothing);
 
     // line 2: new text + the name's pronunciation for the series
+    await openLine(tester, 2);
     await tester.tap(find.byKey(const Key('fix-2')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
@@ -93,6 +95,7 @@ void main() {
     expect(find.byKey(const Key('pending-2')), findsOneWidget);
 
     // line 3: keep the original voice; line 4: another character
+    await openLine(tester, 3);
     await tester.tap(find.byKey(const Key('fix-3')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('fixmenu-3-edit')));
@@ -101,6 +104,7 @@ void main() {
     await tester.tap(find.byKey(const Key('edit-save')));
     await settle(tester);
     expect(find.text('(the original voice is kept)'), findsOneWidget);
+    await openLine(tester, 4);
     await tester.tap(find.byKey(const Key('fix-4')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('fixmenu-4-edit')));
@@ -115,6 +119,10 @@ void main() {
     expect(text(tester, 'char-4'), 'Kamogawa');
 
     // 3 line fixes + 1 name; the name also re-dubs its line (2): lines 2, 3, 4 in one run
+    expect(text(tester, 'lines-pending'), '4 fixes waiting');
+    await tab(tester, 'fixes');
+    expect(find.byKey(const Key('fixrow-name-Aoki')), findsOneWidget);
+    expect(find.byKey(const Key('fixrow-4')), findsOneWidget);
     expect(text(tester, 'pending-count'), '4 fixes waiting · 3 lines to re-dub');
     expect(text(tester, 'estimate'), startsWith('About 9 min: GPU setup ~6 min'));
     expect(api.estimates.last, [2, 3, 4]);
@@ -130,12 +138,14 @@ void main() {
     expect(api.redubs.single, [2, 3, 4]);
     expect(find.byKey(const Key('redub-banner')), findsOneWidget);
     // saved in the engine: still shown as waiting until the re-dub is done
+    await tab(tester, 'lines');
     expect(find.byKey(const Key('pending-3')), findsOneWidget);
   });
 
   testWidgets('discard and undo drop the fixes', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
+    await openLine(tester, 1);
     await tester.tap(find.byKey(const Key('fix-1')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('fixmenu-1-edit')));
@@ -143,17 +153,17 @@ void main() {
     await tester.enterText(find.byKey(const Key('edit-text')), 'Something else.');
     await tester.tap(find.byKey(const Key('edit-save')));
     await settle(tester);
+    await tab(tester, 'fixes');
     expect(find.byKey(const Key('apply-bar')), findsOneWidget);
     await tester.tap(find.byKey(const Key('discard')));
     await tester.pump(const Duration(milliseconds: 300));
     await settle(tester);
-    expect(find.byKey(const Key('pending-1')), findsNothing);
     expect(find.byKey(const Key('apply')), findsNothing);
     // undo brings the discarded fix back; undo again goes back to no fixes
     await tester.tap(find.byKey(const Key('undo')));
     await tester.pump(const Duration(milliseconds: 300));
     await settle(tester);
-    expect(text(tester, 'dub-1'), 'Something else.');
+    expect(find.byKey(const Key('fixrow-1')), findsOneWidget);
     await tester.tap(find.byKey(const Key('undo')));
     await tester.pump(const Duration(milliseconds: 300));
     await settle(tester);
@@ -165,15 +175,18 @@ void main() {
     await pumpReview(tester, demoApi(), id: 'j_part');
     expect(find.byKey(const Key('partial-marker')), findsOneWidget);
     expect(find.byKey(const Key('partial-note')), findsOneWidget);
+    expect(find.byKey(const Key('notdubbed-4')), findsOneWidget);
+    expect(find.byKey(const Key('notdubbed-1')), findsNothing);
+    await openLine(tester, 4);
     expect(find.descendant(of: find.byKey(const Key('line-4')), matching: find.text('Not dubbed yet')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('line-1')), matching: find.text('Not dubbed yet')), findsNothing);
   });
 
-  testWidgets('review at the minimum window size: video above the lines, nothing overflows', (tester) async {
+  testWidgets('review at the minimum window size (1000×680): player left, side panel right, nothing overflows', (tester) async {
     // the content area of the smallest window: minus the sidebar (200) and the toolbar (52)
     final size = Size(AppWindow.minSize.width - 200, AppWindow.minSize.height - 52);
     await pumpReview(tester, demoApi(), size: size);
-    expect(tester.getTopLeft(find.byKey(const Key('lines'))).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('video'))).dy));
+    expect(tester.getTopLeft(find.byKey(const Key('lines'))).dx, greaterThan(tester.getTopRight(find.byKey(const Key('video'))).dx));
+    await openLine(tester, 2);
     await tester.tap(find.byKey(const Key('fix-2')));
     await settle(tester);
     await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));

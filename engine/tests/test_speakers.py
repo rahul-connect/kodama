@@ -67,13 +67,15 @@ def test_speaker_check_warns_instead_of_failing_silently():
         return [{"id": i, "character": c} for i, c in enumerate(chars, 1)]
 
     w = characters.check(ls(*["unknown"] * 5), "failed: grouping by voice only")
-    assert w["source"] == "none" and "no language model answered" in w["warning"]["message"]
+    assert w["source"] == "none" and w["warning"]["message"].startswith("Speakers couldn't be named")
     # the New Challenger 24 case: Gemini out of quota, a fallback model guessed "Announcer" / "unknown"
     w = characters.check(ls(*(["unknown"] * 10 + ["Announcer"] * 30)), "groq/openai/gpt-oss-120b")
-    assert w["warning"]["message"] == "Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b)."
-    assert w["warning"]["action"]
+    assert w["warning"]["message"] == "Speakers couldn't be named for 10 of 40 lines."  # plain words
+    assert "Fix → Wrong voice" in w["warning"]["action"]
+    assert "guessed by groq/openai/gpt-oss-120b" in w["warning"]["details"]  # the technical words
     w = characters.check(ls(*(["Announcer"] * 12 + ["Ippo"] * 2)), "groq/x")
     assert "12 of 14 lines were given to one speaker (Announcer)" in w["warning"]["message"]
+    assert "Refine" not in str(w)
     assert characters.check(ls(*(["Ippo"] * 6 + ["Aoki"] * 6 + ["Kimura"] * 2)), "gemini-x")["warning"] is None
 
 
@@ -141,7 +143,8 @@ def test_lines_show_speakers_voices_and_newly_prepared_speakers(api):  # noqa: F
             row = next(x for x in got["lines"] if x["id"] == first["id"])
             assert row["character"] == "Itagaki" and row["pending"]
             assert got["characters"][0] == "Itagaki"
-            assert got["speakers"] == {"source": "subtitles", "model": None, "unknown": 0, "from_subtitles": 1, "warning": None}
+            assert got["speakers"] == {"source": "subtitles", "model": None, "unknown": 0, "from_subtitles": 1, "warning": None,
+                                       "named_again": None}
             assert got["voices"] == [{"character": "Itagaki", "lines": 1, "reference": None,
                                       "warning": "no good voice reference: only 1.0 s of speech; its lines keep their own clip as the voice"}]
 
@@ -155,7 +158,7 @@ def test_lines_show_speakers_voices_and_newly_prepared_speakers(api):  # noqa: F
                 x["character"] = "unknown"
             rp.write_text(json.dumps(rep))
             got = await (await c.get(f"/v1/jobs/{jid}/lines", headers=H)).json()
-            assert got["speakers"]["warning"]["message"].startswith("Speakers could not be identified for")
+            assert got["speakers"]["warning"]["message"].startswith("Speakers couldn't be named for")
         finally:
             await c.close()
             eng.shutdown(5)

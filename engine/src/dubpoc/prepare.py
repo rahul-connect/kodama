@@ -499,7 +499,7 @@ def main() -> None:
             "audio_track": source_info["audio_track"], "source_info": source_info,
             "glossary": {n: {k: e[k] for k in ("tts", "status", "votes", "retry") if k in e} for n, e in g["names"].items()},
             "stammers": g.get("stammers", {}), "sep_choice": load_sep_choice(), "speaker_decisions": decisions,
-            "llm_log": llm.LOG,
+            "llm_log": llm.LOG, "llm_out": llm.out_models(),  # Gemini models out of quota: the worker skips them
             "lines": lines}
     (job / "lines.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
     (cdir / "job_meta.json").write_text(json.dumps({k: v for k, v in meta.items() if k != "lines"}, indent=2))

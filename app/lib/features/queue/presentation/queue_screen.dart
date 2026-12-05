@@ -430,8 +430,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
               Expanded(
                 child: Text(p.basename(f), style: t.body, overflow: TextOverflow.ellipsis),
               ),
-              MacosIconButton(
-                icon: const MacosIcon(CupertinoIcons.xmark_circle, size: 14),
+              IconBtn(
+                icon: CupertinoIcons.xmark_circle,
+                tooltip: 'Remove from the list',
+                controlSize: ControlSize.small,
                 onPressed: () => setState(() => _staged.remove(f)),
               ),
             ],
@@ -646,8 +648,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
       Positioned(
         right: 2,
         top: 10,
-        child: MacosIconButton(
-          icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
+        child: IconBtn(
+          icon: CupertinoIcons.xmark,
+          tooltip: 'Dismiss',
+          controlSize: ControlSize.small,
           onPressed: ref.read(queueProvider.notifier).dismissError,
         ),
       ),

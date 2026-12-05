@@ -3,7 +3,7 @@
 **Name:** Kodama  
 **Descriptor:** Emotion-aware video dubbing  
 **Tagline:** Different language. Same emotion.  
-**GitHub description:** Kodama — Emotion-aware AI dubbing for your videos. Keeps each character's voice, emotion and timing, with synced subtitles and line-by-line refinement. macOS app (Flutter + Python).  
+**GitHub description:** Kodama — Emotion-aware AI dubbing for your videos. Keeps each character's voice, emotion and timing, with synced subtitles and line-by-line fixes. macOS app (Flutter + Python).  
 **GitHub topics:** ai-dubbing, voice-cloning, text-to-speech, subtitles, anime, flutter, macos
 
 Where each one goes:
@@ -52,5 +52,7 @@ Two arcs facing each other: the original voice (solid) and its echo (lighter). T
 | Paper | #F3ECE2 | Light backgrounds |
 
 ## Feature names
-- **Refine** — the fix flow (timeline quick fixes, Describe a problem, Apply fixes)
+- **Fix** — the fix flow (timeline quick fixes, Describe a problem, Apply fixes). Icon: a pencil.
+- **Ask Kodama** — asking the assistant about the video and the dub. Icon: the Kodama two-arc mark (reserved for
+  this; no sparkle icons anywhere).
 Everything else uses plain names (Library, Settings, Watch & review). The series voice library works automatically in the background and has no screen of its own.

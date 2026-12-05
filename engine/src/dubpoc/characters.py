@@ -177,17 +177,31 @@ def check(lines: list[dict], model: str, why_not_gemini: str | None = None) -> d
     by = f" (guessed by {model})" if model and not model.startswith("failed") else ""
     if by and not model.startswith("gemini") and (why := why_not_gemini or WHY_NOT_GEMINI[0]):
         by = f" (guessed by {model}, because Gemini could not answer: {why})"
-    fix = ("Set the right character on those lines (Refine → Wrong voice), or add a Gemini key / wait for its quota "
-           "and prepare the clip again.")
+    fix = "Set the right character on those lines with Fix → Wrong voice."
+    why = why_not_gemini or WHY_NOT_GEMINI[0]
+    tech = (f"{unknown} of {n} lines without a speaker{by or f' ({model or 'no model'})'}"
+            + (f"; Gemini: {why}" if why and "Gemini could not answer" not in by else "")
+            + f"; {named} named by the subtitles.")
     if n and source == "none":
-        why = why_not_gemini or WHY_NOT_GEMINI[0]
-        out["warning"] = {"message": "Speakers could not be identified: no language model answered"
-                                     + (f" (Gemini: {why})" if why else "") + ", so every line is grouped by voice only.",
-                          "action": fix}
+        w = {"message": "Speakers couldn't be named, so every line is grouped by voice only.", "action": fix}
     elif n and unknown / n >= 0.25:
-        out["warning"] = {"message": f"Speakers could not be identified for {unknown} of {n} lines{by}.",
-                       "action": fix}
+        w = {"message": f"Speakers couldn't be named for {unknown} of {n} lines.", "action": fix}
     elif n >= 12 and named < n and top != "unknown" and top_n / n >= 0.6 and len(counts) <= 3:
-        out["warning"] = {"message": f"{top_n} of {n} lines were given to one speaker ({top}); the speakers may not "
-                                     f"have been identified{by}.", "action": fix}
+        w = {"message": f"{top_n} of {n} lines were given to one speaker ({top}); the speakers may be wrong.",
+             "action": fix}
+    else:
+        return out
+    w["details"] = tech  # the technical words, behind "Details" in the app
+    from . import llm  # noqa: PLC0415
+
+    if (source == "none" or not model.startswith("gemini")) and llm.out_models():
+        from .core import quota  # noqa: PLC0415
+
+        # Gemini's free daily quota is used up: plain words; the app names the reset in local time, and the engine
+        # names the speakers again by itself after it (Engine.auto_name_speakers)
+        w = {**w, "code": "llm_quota", "retry_at": round(quota.next_reset("day", kind="gemini"), 0),
+             "message": "Gemini's free limit for today is used up, so speakers couldn't be named"
+                        + ("" if source == "none" else f" for {unknown} of {n} lines") + ".",
+             "action": "Kodama will name them automatically after it resets, or set them yourself with Fix → Wrong voice."}
+    out["warning"] = w
     return out

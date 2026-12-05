@@ -167,13 +167,12 @@ class KeyRow extends ConsumerWidget {
       KeyBadge(name),
       const SizedBox(width: 8),
       if (onRemove != null && src == 'app') ...[
-        MacosTooltip(
-          message: 'Remove this key from the ${PlatformWords.keyStore}',
-          child: MacosIconButton(
-            key: Key('remove-key-$name'),
-            icon: const MacosIcon(CupertinoIcons.trash, size: 14),
-            onPressed: onRemove,
-          ),
+        IconBtn(
+          key: Key('remove-key-$name'),
+          tooltip: 'Remove this key from the ${PlatformWords.keyStore}',
+          controlSize: ControlSize.small,
+          icon: CupertinoIcons.trash,
+          onPressed: onRemove,
         ),
         const SizedBox(width: 4),
       ],
