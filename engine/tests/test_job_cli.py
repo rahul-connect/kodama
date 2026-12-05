@@ -45,10 +45,10 @@ def test_job_lifecycle(env):
     jid = json.loads(job(env, "list", "--json"))["jobs"][0]["id"]
     assert status(env, jid)["state"] == "queued"
 
-    # a stub GPU provider fails clearly, before any work
-    job(env, "start", jid, "--gpu", "local_nvidia")
+    # a GPU provider that cannot run here fails clearly, before any work (This computer: no voice tools)
+    job(env, "start", jid, "--gpu", "local")
     s = status(env, jid)
-    assert s["state"] == "failed" and s["error"]["code"] == "provider_not_implemented"
+    assert s["state"] == "failed" and s["error"]["code"] == "gpu_unavailable"
     # so does an automatic one whose command-line tool is not installed
     job(env, "start", jid, "--gpu", "colab")
     s = status(env, jid)

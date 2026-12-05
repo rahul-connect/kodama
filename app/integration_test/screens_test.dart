@@ -31,6 +31,17 @@ bool _dark = false;
 
 /// macos_ui clears the window background for the native vibrancy, so the PNG gets the window colour painted
 /// behind it here.
+/// Lazy lists at the minimum size: drag the content area until [key] is built, then show it.
+Future<void> dragTo(WidgetTester tester, String key) async {
+  final f = find.byKey(Key(key));
+  for (var i = 0; i < 40 && f.evaluate().isEmpty; i++) {
+    await tester.dragFrom(Offset(AppWindow.minSize.width * 0.65, AppWindow.minSize.height * 0.6), const Offset(0, -300));
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+}
+
 Future<void> capture(WidgetTester tester, String name) async {
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
@@ -308,15 +319,70 @@ void main() {
       await capture(tester, '${label}_library_repair');
     });
     testWidgets('screens: uninstall ($label)', (tester) async {
-      final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), dark: dark);
+      final router = await pumpApp(tester, AppWindow.minSize, dark: dark);
       router.go('/settings');
       await tester.pumpAndSettle();
+      await dragTo(tester, 'advanced');
       await tester.tap(find.byKey(const Key('advanced')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('uninstall')));
+      await dragTo(tester, 'uninstall');
       await tester.tap(find.byKey(const Key('uninstall')));
       await tester.pumpAndSettle();
       await capture(tester, '${label}_uninstall');
+    });
+  }
+
+  // M7d part 2: This computer, wizard defaults, quota waits.
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('screens: wizard plan on an NVIDIA PC + the download explainer ($label)', (tester) async {
+      final api = demoApi()..sys = SystemInfo.fromJson(capableSystem('cuda'));
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, setupDone: false, dark: dark);
+      router.go('/setup');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('next')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_setup_plan_pc');
+      await tester.ensureVisible(find.byKey(const Key('local-download')));
+      await tester.tap(find.byKey(const Key('local-download')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_local_explain');
+    });
+    testWidgets('screens: wizard on the 8 GB M1 ($label)', (tester) async {
+      final router = await pumpApp(tester, AppWindow.minSize, setupDone: false, dark: dark);
+      router.go('/setup');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('next')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_setup_plan_m1');
+      await tester.tap(find.byKey(const Key('next')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_setup_keys_m1');
+    });
+    testWidgets('screens: jobs waiting for a quota reset ($label)', (tester) async {
+      final ts = DateTime.now().add(const Duration(hours: 9)).millisecondsSinceEpoch / 1000;
+      final api = FakeEngineApi([
+        jobJson('j_wait', 'paused', file: '/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv')
+          ..['resume_at'] = ts
+          ..['resume_reason'] = 'llm',
+        jobJson('j_part', 'partial', file: '/Users/me/Videos/Hajime_no_Ippo_S03E02.mkv', gpu: 'kaggle',
+            output: '/Users/me/Movies/Kodama/S03E02 (partial).mkv')
+          ..['resume_at'] = ts
+          ..['resume_reason'] = 'gpu',
+        jobJson('j_new', 'queued', file: '/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv'),
+      ]);
+      api.preflights['j_new'] = const Preflight(
+          summary: 'About 15 of 23 min can be dubbed today; the rest continues automatically after 01:00.',
+          limitedBy: 'gpu');
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
+      router.go('/library');
+      await capture(tester, '${label}_library_quota');
+    });
+    testWidgets('screens: Settings with This computer ($label)', (tester) async {
+      final api = demoApi()..sys = SystemInfo.fromJson(capableSystem('mps', state: 'ready'));
+      final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), api: api, dark: dark);
+      router.go('/settings');
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_settings_local');
     });
   }
 }

@@ -18,6 +18,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:aidub_studio/core/permissions/permissions.dart';
 
+import 'package:aidub_studio/core/platform/notify.dart';
+
 import 'fakes.dart';
 
 const conn = EngineConnection(port: 1234, token: 't');
@@ -32,6 +34,7 @@ Future<List<Override>> fakeScope({
   Map<String, Object> prefs = const {},
   HardwareFacts hardware = fakeHardware,
   BuildIdentity identity = const BuildIdentity(adHoc: false, build: 'test'),
+  FakeNotifications? notifications,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -47,6 +50,8 @@ Future<List<Override>> fakeScope({
     runtimePathsProvider.overrideWithValue(null),
     // M7d: how the app is signed (no codesign call in tests); a test may override it again
     buildIdentityProvider.overrideWith((ref) async => identity),
+    // M7d: no system notifications in tests ("unsupported" unless a test gives its own)
+    notificationsProvider.overrideWithValue(notifications ?? FakeNotifications()),
   ];
 }
 
@@ -279,7 +284,7 @@ void main() {
     expect(find.byKey(const Key('engine-banner')), findsOneWidget);
     expect(find.text('uv was not found.'), findsOneWidget);
     expect(find.text('Restart engine'), findsOneWidget);
-    expect(find.text('The engine is starting…'), findsOneWidget);
+    expect(find.text('The engine is starting…'), findsNothing); // it is not starting: the banner says why
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
     expect(tester.widget<AppButton>(find.byKey(const Key('dub'))).onPressed, isNull);

@@ -97,6 +97,10 @@ Hardware scan, installed components and provider status.
  "data_root": "/Users/me/anime-dub-poc", "pid": 67291}
 ```
 GPU provider `status`: `ready`, `unavailable` (tool or token missing: see `message`), `not_implemented`.
+GPU provider ids: `local` ("This computer", M7d; the old id `local_nvidia` is accepted as an alias), `colab`, `kaggle`,
+`manual`. The `local` row has `offered`: `false` when this computer cannot make voices (then hide it; `message` is
+the one-line reason), `true` when it can (`ready` once the voice tools are downloaded).
+`local_gpu` (M7d): the hardware check and the voice tools of this computer, as `GET /v1/gpu/local`.
 `quota` only where the engine can track it (Colab units, Kaggle hours); `manual` has a plain `note` instead
 (its GPU time is the user's own notebook session).
 
@@ -223,6 +227,8 @@ Create one job per file. `options` are all optional:
   (or the list) every few seconds while it runs; `progress` events carry chunk x/y as before.
 - After results: `progress` has `chunk`, `chunks`, `dub_end`, `results_zip`.
 - When done: `output` is the MKV.
+- `resume_at` / `resume_reason` (M7d): `null`, or when a job waiting for a quota reset continues by itself (see
+  "Waiting for a quota reset").
 
 ### `GET /v1/jobs/{id}/events?limit=50`
 Catch-up after a reconnect: the job's last events (the same objects as the WebSocket) and its state history.
@@ -251,6 +257,16 @@ A JPEG frame of the job's video, 320 px wide (`image/jpeg`; made once, kept in `
 - `resume`: back to the paused state, and the engine continues.
 - `cancel`: `failed` with `cancelled`; a Colab GPU is released.
 - All return `200` with the job. Invalid moves (e.g. resuming a job that is not paused) get `409`.
+- `start`, `resume` and `cancel` clear a waiting `resume_at` (the user decided).
+
+#### Waiting for a quota reset (M7d)
+When a language model's or the GPU's quota runs out and no fallback can take the job, it does not fail: it waits
+and the engine continues it by itself after the reset (checked every minute).
+- Before dubbing: the job is `paused` with `resume_at` (unix time) and `resume_reason` (`llm` | `gpu`) on the job and a
+  `notice` ("Google Gemini's daily limit is used up; this continues automatically after 09:00.").
+- During dubbing: what is finished is assembled as usual (`partial`, watchable), with `resume_at` when the GPU quota
+  ended the run; after the reset it goes on from there (`waiting_gpu`).
+- At `resume_at` the engine resumes it and sends a `resumed` event (the app shows a notification).
 
 ### `POST /v1/jobs/{id}/move` (M6b)
 `{"gpu": "colab"}`: a job waiting for its GPU (not yet dubbing) leaves its provider's queue (the Kaggle run is
@@ -293,8 +309,20 @@ Body `{"file": "/Users/me/Videos/Episode 01.mkv"}` →
  "speed_source": "2 complete earlier run(s) on Tesla T4; 1 from older reports (scaled)",
  "llm_requests": 1, "llm_requests_done": 0, "llm_requests_left": 2500, "can_dub_minutes": 1.3,
  "summary": "Can dub all 1 min now (~13 GPU min on Tesla T4; 0.4 of 100 compute units used this month, ~55.3 GPU h left)",
- "notes": ["If the GPU cache of the last run of this clip still exists: ~10 GPU min (0 line(s) regenerate)."]}
+ "notes": ["If the GPU cache of the last run of this clip still exists: ~10 GPU min (0 line(s) regenerate)."],
+ "llm_tokens": 2500, "llm_wait_minutes": 0.0, "limited_by": null, "resume_at": null,
+ "llm_limits": [{"provider": "gemini", "label": "Google Gemini", "requests_per_day": 250, "requests_left": 238,
+                 "tokens_per_day": null, "tokens_left": null, "requests_per_minute": 10, "tokens_per_minute": 250000,
+                 "resets_at": 1796371200, "out_until": null}]}
 ```
+M7d: the language models' limits (requests **and** tokens, per day and per minute) count next to the GPU quota.
+- `llm_tokens`: estimated tokens the job still needs; `llm_requests_left`: what the user's set-up providers can still
+  answer today at that size (tokens used today are estimated from the requests).
+- `limited_by`: `gpu` | `llm` | `null`; `resume_at`: when the rest continues automatically (unix time) or `null`.
+- `summary` in plain words: "About 15 of 23 min can be dubbed today; the rest continues automatically after 01:00." /
+  "Nothing can be dubbed today: Google Gemini's daily limit is used up. It starts automatically after 09:00, or
+  sooner with another provider."
+- `llm_wait_minutes`: what the first provider's per-minute limits add (also a note when ≥ 1 min).
 
 ### `GET /v1/jobs/{id}/media`
 What the player needs for a finished (`done`) or `partial` job's video (M5). The app plays `file` itself.
@@ -486,10 +514,28 @@ and dubbed videos, the dub cache (line fixes, cached voices), glossary and setti
 Cleanup body: `{"items": ["gpu_downloads", "job_packages", "logs", "thumbnails"]}` (any of them)
 → `{"freed_bytes": 76546048, "storage": <the usage as above>}`.
 
+### This computer as a GPU (M7d): `GET /v1/gpu/local` · `POST /v1/gpu/local/install` · `DELETE /v1/gpu/local`
+Offered only when the hardware check passes: Windows / Linux with an NVIDIA card of 8 GB or more (CUDA), or Apple
+silicon with 16 GB or more memory (MPS, experimental and slow). Never chosen by itself: the app puts it in the
+user's GPU order only when the user picks it.
+```json
+{"ok": false, "kind": null, "experimental": false, "name": null, "memory_gb": 8, "speed": null,
+ "reason": "This Mac has 8 GB of memory; making voices on a Mac needs Apple silicon with 16 GB or more, so a cloud GPU in your own account does it.",
+ "state": "not_installed", "step": null, "steps_done": 0, "steps": 5, "error": null, "download_gb": 11.3,
+ "items": [{"id": "python", "label": "Python with PyTorch for Apple silicon", "gb": 1.2}, …], "path": null}
+```
+- `ok` / `kind` (`cuda` | `mps`) / `reason`: the check, in one plain sentence when it fails. `speed`: a plain note.
+- `state`: `not_installed` | `installing` (`step` = what is downloading, `steps_done` of `steps`) | `ready` | `failed`
+  (`error`: plain words; Download again keeps finished parts). Poll every 2 s while `installing`.
+- `items` / `download_gb`: what will be downloaded, for the app's explainer **before** asking (docs/PERMISSIONS.md).
+- `POST …/install`: only after the user agreed. `202` + the status. `409 local_gpu_unavailable` when the check fails
+  or the disk is too full (message says how much is needed).
+- `DELETE`: removes the voice tools → `{"removed": true, …status}`; `409 local_gpu_busy` while downloading.
+
 ### `POST /v1/providers/{id}/test`
 Does a provider work right now? `id`: `gemini`, `groq`, `openai`, `anthropic`, `openrouter` (a free call with the
 key), `custom` (does the server answer and have the chosen model; codes `not_set_up`, `model_missing`), `colab` (is the Colab
-login valid), `kaggle` (is the token accepted), `manual`, `local_nvidia`. Always `200`:
+login valid), `kaggle` (is the token accepted), `manual`, `local` (hardware check + voice tools downloaded; `local_nvidia` is an alias). Always `200`:
 ```json
 {"id": "gemini", "ok": true, "message": "Gemini accepted the key.", "action": null, "source": "app"}
 {"id": "colab", "ok": false, "code": "gpu_auth_expired", "message": "The Colab login has expired (or was never done).", "action": "Sign in to Colab (button above)."}
@@ -580,6 +626,7 @@ object per event, for every job the engine runs:
 {"type": "warning", "job": "j_6ada80", "ts": …, "code": "gpu_fallback", "message": "Colab could not run this job, so it runs on Kaggle.", "details": "Colab says your compute units / usage limit are used up. …"}
 {"type": "error", "job": "j_88abe4", "ts": 1796310780.578, "error": {"code": "cancelled", "message": "You cancelled this job.", "action": "…"}}
 {"type": "finished", "job": "j_6ada80", "ts": …, "output": "/Users/me/…/Hajime_no_Ippo_sample_1330_dubbed.mkv", "partial": false}
+{"type": "resumed", "job": "j_6ada80", "ts": …, "reason": "llm", "message": "Episode 2: continues now (the language model's daily limit has reset)."}
 {"type": "shutdown", "job": null, "ts": 1796310822.331}
 ```
 Every event carries `type`, `job` and `ts`. A `progress` event may carry a `message`.

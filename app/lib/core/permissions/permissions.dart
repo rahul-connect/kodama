@@ -10,7 +10,7 @@ import '../prefs/app_prefs.dart';
 
 /// M7d: every system or Google prompt is announced by a short Kodama screen first (what will be asked, why, what
 /// is stored where), and asked at most once per install. `docs/PERMISSIONS.md` lists every flow.
-enum Perm { keychain, folders, colabSignIn }
+enum Perm { keychain, folders, colabSignIn, notifications }
 
 class PermText {
   const PermText(this.title, this.body, this.button, this.icon);
@@ -50,6 +50,14 @@ class PermText {
           'sessions on your Colab account.',
       'Open the sign-in page',
       CupertinoIcons.person_crop_circle,
+    ),
+    Perm.notifications => const PermText(
+      'Kodama can tell you when a dub is ready',
+      'Long videos can take hours, and when a free daily limit runs out Kodama continues by itself after it '
+          'resets. A notification says when a dub is finished or continues. macOS asks once whether Kodama may '
+          'show notifications; if you say no, nothing else changes.',
+      'Continue',
+      CupertinoIcons.bell,
     ),
   };
 }

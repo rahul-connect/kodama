@@ -31,7 +31,7 @@ from aiohttp import WSMsgType, web
 from .core import colab_account, quickfix
 from .core import versions as lineversions
 from .core import keys as appkeys
-from .core import colab_share, gpu_cache, preflight, review, service, storage, voicelib
+from .core import colab_share, gpu_cache, local_gpu, preflight, review, service, storage, voicelib
 from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
@@ -129,6 +129,31 @@ class Engine:
         t = threading.Thread(target=work, name=f"job-{jid}", daemon=True)
         self.threads[jid] = t
         t.start()
+
+    def auto_resume(self, now: float | None = None) -> list[str]:
+        """M7d: continue every job whose quota has reset (`progress.resume_at` passed). Returns their ids."""
+        now = time.time() if now is None else now
+        done = []
+        for j in self.store.list({S.PAUSED, S.PARTIAL}):
+            at = j.progress.get("resume_at")
+            if not at or at > now or self.running(j.id):
+                continue
+            reason = j.progress.get("resume_reason") or "gpu"
+            p = {k: v for k, v in j.progress.items() if k not in ("resume_at", "resume_reason", "notice")}
+            self.store.update(j.id, progress=p)
+            try:
+                if j.state == S.PAUSED:
+                    self.store.resume(j.id)
+                else:  # partial: the watchable part stays; the GPU goes on from where it stopped
+                    self.store.transition(j.id, S.WAITING_GPU, "quota reset: continuing")
+            except Exception:  # noqa: BLE001 - e.g. the user cancelled meanwhile
+                log.exception("auto resume %s", j.id)
+                continue
+            what = "the language model's daily limit" if reason == "llm" else "the GPU quota"
+            self.store.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now ({what} has reset).")
+            self.run_job(j.id)
+            done.append(j.id)
+        return done
 
     def reattach_remote(self) -> list[str]:
         """After a restart: follow remote GPU runs that went on while the engine was down."""
@@ -258,7 +283,8 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
         out["error"] = public_error(out["error"])
     return {**out, "running": eng.running(jid), "eta": eng.eta(j), "waiting": waiting and j.gpu_provider != "manual",
             "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
-            "queue": queue_out(eng, j), "run_order": orders.get(j.id)}
+            "queue": queue_out(eng, j), "run_order": orders.get(j.id),
+            "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason")}
 
 
 async def in_thread(fn, *args):
@@ -451,6 +477,10 @@ async def job_action(request: web.Request) -> web.Response:
     eng: Engine = request.app[ENGINE]
     j, action = eng.store.get(request.match_info["id"]), request.match_info["action"]
     b = await body(request)
+    if action in ("start", "resume", "cancel") and "resume_at" in j.progress:  # the user decides now
+        eng.store.update(j.id, progress={k: v for k, v in j.progress.items()
+                                         if k not in ("resume_at", "resume_reason", "notice")})
+        j = eng.store.get(j.id)
     if action == "start":
         if eng.running(j.id) and j.state not in (S.PAUSED, S.FAILED):
             return web.json_response(job_out(eng, j.id))  # already being worked on
@@ -726,6 +756,30 @@ async def gpu_warmup(request: web.Request) -> web.Response:
         raise service.BadRequest("bad_request", "Only Colab can be warmed up.", "Send {\"gpu\": \"colab\"}.")
     eng: Engine = request.app[ENGINE]
     return web.json_response({"status": await in_thread(start_warmup, eng)}, status=202)
+
+
+@routes.get(f"/{API}/gpu/local")
+async def get_local_gpu(request: web.Request) -> web.Response:
+    """M7d "This computer": the hardware check, the download (sizes, progress) and its state."""
+    return web.json_response(await in_thread(local_gpu.status))
+
+
+@routes.post(f"/{API}/gpu/local/install")
+async def install_local_gpu(request: web.Request) -> web.Response:
+    """Start downloading the voice tools (the app asked the user first). 202 + the status to poll."""
+    try:
+        return web.json_response(await in_thread(local_gpu.install), status=202)
+    except (ValueError, RuntimeError) as e:
+        return err(409, "local_gpu_unavailable", str(e), "Choose Colab, Kaggle or Manual instead.")
+
+
+@routes.delete(f"/{API}/gpu/local")
+async def remove_local_gpu(request: web.Request) -> web.Response:
+    try:
+        removed = await in_thread(local_gpu.remove)
+    except ValueError as e:
+        return err(409, "local_gpu_busy", str(e), "Try again when the download has ended.")
+    return web.json_response({"removed": removed, **(await in_thread(local_gpu.status))})
 
 
 @routes.get(f"/{API}/storage")
@@ -1010,6 +1064,7 @@ def make_app(engine: Engine) -> web.Application:
                         gone = await asyncio.get_running_loop().run_in_executor(None, voicelib.cleanup)
                         for g in gone:
                             log.info("voice library of %s deleted: not used for %d days", g, voicelib.UNUSED_DAYS)
+                    await asyncio.get_running_loop().run_in_executor(None, engine.auto_resume)
                     if stale := colab_share.stale_warm():  # a handed-over Colab session nobody took
                         await asyncio.get_running_loop().run_in_executor(
                             None, lambda s=stale: gpus.get("colab").release(None, {"session": s}))

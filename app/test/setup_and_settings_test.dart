@@ -44,15 +44,18 @@ void main() {
     expect(text(tester, 'scan-Mac'), 'Apple silicon (Apple M1), macOS 15.6.1');
     expect(text(tester, 'scan-Memory'), '8 GB');
     expect(text(tester, 'scan-Free disk space'), '40 GB');
-    expect(text(tester, 'scan-Graphics'), contains('cloud GPU'));
+    expect(text(tester, 'scan-Graphics'), startsWith('This Mac has 8 GB of memory')); // M7d: the engine's check
     expect(text(tester, 'scan-Video tools'), 'ffmpeg 7.0 found');
     await next(tester);
 
-    // 2. plan: Colab recommended and chosen by default; local GPU is greyed out on a Mac
-    expect(find.text('Recommended'), findsOneWidget);
+    // 2. plan: Colab suggested and chosen by default; an 8 GB Mac is not offered "This computer", with one line why
+    expect(find.text('Suggested for this Mac'), findsOneWidget);
+    expect(find.byKey(const Key('suggested-colab')), findsOneWidget);
     expect(find.text('0.4 of 100 compute units used this month'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('plan-local_nvidia')));
-    await settle(tester);
+    expect(find.byKey(const Key('plan-local')), findsNothing);
+    expect(find.byKey(const Key('local-not-offered')), findsOneWidget);
+    expect(find.textContaining('This Mac has 8 GB of memory'), findsWidgets);
+    expect(text(tester, 'gpu-order-line'), 'Order: 1. Google Colab · 2. Kaggle · 3. Manual');
     expect(find.byKey(const Key('colab-signin')), findsNothing); // still on step 2
     await next(tester);
 

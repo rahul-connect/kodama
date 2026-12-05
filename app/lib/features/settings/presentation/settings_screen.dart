@@ -23,6 +23,7 @@ import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
 import 'gpu_cache_section.dart';
+import 'local_gpu_panel.dart';
 import 'keychain_notice.dart';
 import 'llm_section.dart';
 import 'uninstall_sheet.dart';
@@ -642,8 +643,9 @@ class _GpuOrder extends ConsumerWidget {
 
   final AppPrefs prefs;
 
-  static const names = {'colab': 'Google Colab', 'kaggle': 'Kaggle', 'manual': 'Manual'};
-  static const desc = {
+  static final names = {'local': 'This computer', 'colab': 'Google Colab', 'kaggle': 'Kaggle', 'manual': 'Manual'};
+  static final desc = {
+    'local': 'Voices are made on ${PlatformWords.thisComputer} itself (the voice tools are a one-time download).',
     'colab': 'Your Google account; runs by itself.',
     'kaggle': 'Your Kaggle account; runs by itself (about 30 free GPU hours a week).',
     'manual': 'You run the notebook yourself and bring back the results.',
@@ -653,11 +655,15 @@ class _GpuOrder extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = MacosTheme.of(context).typography;
     final order = prefs.gpuOrder;
-    final off = allGpuProviders.where((p) => !order.contains(p)).toList();
+    final sys = ref.watch(systemInfoProvider).value;
+    // M7d: "This computer" only when the hardware check passes (else one line why, below the list)
+    final localOk = sys?.localGpu?.ok ?? false;
+    final off = allGpuProviders.where((p) => !order.contains(p) && (p != 'local' || localOk)).toList();
+    final shown = [...order.where((p) => p != 'local' || localOk), ...off];
     final n = ref.read(prefsProvider.notifier);
     final tests = ref.watch(testResultsProvider);
     final scan = {
-      for (final s in ref.watch(systemInfoProvider).value?.gpuProviders ?? const <ProviderStatus>[]) s.id: s,
+      for (final s in sys?.gpuProviders ?? const <ProviderStatus>[]) s.id: s,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -668,7 +674,7 @@ class _GpuOrder extends ConsumerWidget {
             child: WarningLine('None is chosen: videos cannot be dubbed until you tick one (Manual always works). '
                 '"Only English subtitles" still works.', key: Key('gpu-none')),
           ),
-        for (final (i, p) in [...order, ...off].indexed)
+        for (final p in shown)
           Container(
             key: Key('gpu-row-$p'),
             margin: const EdgeInsets.only(bottom: 8),
@@ -703,7 +709,7 @@ class _GpuOrder extends ConsumerWidget {
                           Text(names[p]!, style: t.headline),
                           if (order.contains(p))
                             Badge(
-                              i == 0 ? 'Default' : 'Fallback $i',
+                              order.indexOf(p) == 0 ? 'Default' : 'Fallback ${order.indexOf(p)}',
                               CupertinoColors.systemGrey,
                               key: Key('gpu-role-$p'),
                             )
@@ -713,12 +719,15 @@ class _GpuOrder extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(desc[p]!, style: t.caption1),
-                      _status(t, tests[p], scan[p], key: Key('gpu-status-$p')),
+                      if (p == 'local')
+                        const LocalGpuPanel()
+                      else
+                        _status(t, tests[p], scan[p], key: Key('gpu-status-$p')),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (order.contains(p) && i > 0)
+                if (order.indexOf(p) > 0)
                   MacosTooltip(
                     message: 'Try this one earlier',
                     child: MacosIconButton(
@@ -726,14 +735,20 @@ class _GpuOrder extends ConsumerWidget {
                       icon: const MacosIcon(CupertinoIcons.arrow_up, size: 14),
                       onPressed: () => n.setGpuOrder(
                         [...order]
-                          ..removeAt(i)
-                          ..insert(i - 1, p),
+                          ..remove(p)
+                          ..insert(order.indexOf(p) - 1, p),
                       ),
                     ),
                   ),
                 TestButton(p),
               ],
             ),
+          ),
+        if (!localOk && sys?.localGpu?.reason != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text('This computer: ${sys!.localGpu!.reason}',
+                key: const Key('gpu-local-reason'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
           ),
       ],
     );

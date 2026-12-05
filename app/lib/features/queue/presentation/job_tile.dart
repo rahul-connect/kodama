@@ -12,6 +12,18 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/queue_controller.dart';
 
+/// M7d: the pre-flight of a job that has not started dubbing yet, re-read when its state changes. Shown only when
+/// not everything fits today ("About 15 of 23 min can be dubbed today; the rest continues automatically after …").
+final preflightProvider = FutureProvider.autoDispose.family<Preflight?, (String, JobState)>((ref, key) async {
+  final api = ref.watch(engineApiProvider);
+  if (api == null) return null;
+  try {
+    return await api.preflight(key.$1);
+  } on ApiError {
+    return null;
+  }
+});
+
 /// One job: preview, title (full path on hover), what is happening in plain words,
 /// percent + time left, its controls, and its error with what to do.
 class JobTile extends ConsumerWidget {
@@ -73,16 +85,30 @@ class JobTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _StateBadge(j.state, waiting: j.isWaiting, cancelled: cancelled),
+              _StateBadge(j.state, waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
             if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')
               Text(_sourceText(j.source!), key: Key('source-${j.id}'), style: t.caption1),
-            if (working || j.state == JobState.paused) ...[
+            if (working || (j.state == JobState.paused && j.resumeAt == null)) ...[
               const SizedBox(height: 6),
               _Progress(view),
             ],
+            if (_preflightFor(j))
+              ...switch (ref.watch(preflightProvider((j.id, j.state))).value) {
+                Preflight(limited: true) && final pf => [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const MacosIcon(CupertinoIcons.clock, size: 13, color: CupertinoColors.systemGrey),
+                        const SizedBox(width: 5),
+                        Expanded(child: Text(pf.summary, key: Key('preflight-${j.id}'), style: t.caption1)),
+                      ]),
+                    ),
+                  ],
+                _ => const <Widget>[],
+              },
             if (j.notice != null && j.state.isActive)
               NoticeLine(j.notice!, id: j.id)
             else if (view.warning != null && j.state.isActive)
@@ -114,6 +140,13 @@ class JobTile extends ConsumerWidget {
     final p = providerName(j.gpuProvider);
     final manual = j.gpuProvider == 'manual';
     if (j.isCancelled) return 'You cancelled this dub';
+    if (j.resumeAt != null && (j.state == JobState.paused || j.state == JobState.partial)) {
+      final when = whenText(j.resumeAt!);
+      final what = j.resumeReason == 'llm' ? 'the language model\'s daily limit' : 'the $p quota';
+      return j.state == JobState.partial
+          ? 'Partly dubbed (watch what is done): the rest continues by itself after $when, when $what resets'
+          : 'Waiting for $what to reset: continues by itself after $when';
+    }
     return switch (j.state) {
       JobState.done => manual ? 'Dubbed with the notebook' : 'Dubbed on $p',
       JobState.partial => 'Partly dubbed on $p: the rest can be finished later',
@@ -129,6 +162,10 @@ class JobTile extends ConsumerWidget {
   static String _sourceText(JobSource s) => s.mode == 'transcribed'
       ? 'English made from the speech: the quality may be lower than with subtitles'
       : 'English translated from the video\'s own subtitles';
+
+  /// The pre-flight is worth showing before the GPU starts (not for subtitles only or a waiting quota).
+  static bool _preflightFor(Job j) =>
+      !j.subtitlesOnly && j.resumeAt == null && (j.state == JobState.queued || j.state == JobState.preparing);
 
   static bool _canStart(Job j) => switch (j.state) {
         JobState.queued || JobState.waitingGpu || JobState.dubbing => !j.running,
@@ -216,6 +253,7 @@ class _StateBadge extends StatelessWidget {
       _ when cancelled => CupertinoColors.systemGrey,
       JobState.done => CupertinoColors.systemGrey,
       JobState.failed => CupertinoColors.systemRed,
+      JobState.paused when waiting => CupertinoColors.systemGrey, // M7d: waits for a quota reset by itself
       JobState.paused || JobState.partial => CupertinoColors.systemOrange,
       JobState.queued => CupertinoColors.systemGrey,
       _ when waiting => CupertinoColors.systemGrey,
@@ -226,6 +264,7 @@ class _StateBadge extends StatelessWidget {
       _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
       JobState.failed => 'Failed',
+      JobState.paused when waiting => 'Waiting',
       JobState.paused => 'Paused',
       JobState.partial => 'Partly dubbed',
       JobState.queued => 'Queued',

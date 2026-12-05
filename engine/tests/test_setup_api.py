@@ -95,7 +95,7 @@ def test_provider_tests_without_accounts(monkeypatch, home):
     assert not g["ok"] and g["code"] == "key_missing" and g["action"]
     c = provsetup.test("colab")  # AIDUB_NO_REMOTE_TOOLS: the CLI counts as missing
     assert not c["ok"] and c["code"] == "colab_cli_missing"
-    assert provsetup.test("local_nvidia")["code"] == "provider_not_implemented"
+    assert provsetup.test("local_nvidia")["code"] == "gpu_unavailable"  # This computer (old id): not set up
     calls = []
     monkeypatch.setattr(provsetup, "env_value", lambda name: "k-123")
     monkeypatch.setattr(provsetup, "_http", lambda url, headers, timeout=15: (calls.append(url), (401, "API key not valid"))[1])

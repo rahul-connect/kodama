@@ -278,7 +278,7 @@ def test_no_gpu_provider_can_run_it_ends_in_a_plain_error(setup):  # noqa: F811
         store.update(j.id, options={**j.options, "gpu_fallback": ["kaggle"]})
         r.run(j.id)
         j = store.get(j.id)
-        assert j.state == State.FAILED and j.error["code"] == "gpu_quota_exhausted"
-        assert public_error(j.error)["action"]
+        # M7d part 2: out of quota everywhere = wait for the reset and continue by itself (test_m7d2.py)
+        assert j.state == State.PAUSED and j.progress["resume_reason"] == "gpu" and j.progress["notice"]["message"]
     finally:
         mp.undo()

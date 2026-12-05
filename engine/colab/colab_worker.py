@@ -68,6 +68,9 @@ FADE_S = 0.08
 XFADE_S = 0.04  # crossfade between original vocals and a dubbed line
 DUCK_PAD_S = 0.05  # original vocals muted this much around each dubbed line's slot
 TOKENS_PER_SEC = 50  # semantic codes ~50 Hz (mel frames = codes * 1.72 at 22050/256)
+# M7d: the device of this run ($DUBPOC_DEVICE: cuda on Colab/Kaggle/NVIDIA, mps on Apple silicon). The ONNX
+# speaker embeddings use CUDA or the CPU only.
+EMB_DEVICE = "cuda" if os.environ.get("DUBPOC_DEVICE", "cuda") == "cuda" else "cpu"
 _BS = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 # audio-separator ignores batch size for RoFormer models (it runs one chunk at a time),
 # so precision and window overlap (model default 4) are the real speed levers.
@@ -625,7 +628,7 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     (tmp / "items.json").write_text(json.dumps(items))
     with Timer("speakers"):
         r = subprocess.run([sep_python(sep_cli), str(job / "speaker_embed.py"), "--embed", str(tmp / "items.json"),
-                            "--out", str(tmp / "embs.json"), "--device", "cuda"], capture_output=True, text=True)
+                            "--out", str(tmp / "embs.json"), "--device", EMB_DEVICE], capture_output=True, text=True)
     if r.returncode:
         log("spk", f"speaker embedding failed ({r.stderr.strip()[-200:]}); every line keeps its own voice clip")
         return []
@@ -1463,7 +1466,7 @@ def benchmark_tts(lines: list[dict], meta: dict, res: Path, job: Path, sep_cli: 
         heard = asr(items, res, job, sep_cli, "ttsbench")
         (TMP / "tb.json").write_text(json.dumps(pairs))
         r = subprocess.run([sep_python(sep_cli), str(job / "speaker_embed.py"), "--pairs", str(TMP / "tb.json"),
-                            "--out", str(TMP / "tb_out.json"), "--device", "cuda"], capture_output=True, text=True)
+                            "--out", str(TMP / "tb_out.json"), "--device", EMB_DEVICE], capture_output=True, text=True)
         sims = json.loads((TMP / "tb_out.json").read_text())["sims"] if not r.returncode else {}
     for o, row in rows.items():
         hit = total = 0
@@ -1619,7 +1622,7 @@ def voice_similarity(lines: list[dict], vocals: np.ndarray, res: Path, job: Path
     (tmp / "items.json").write_text(json.dumps(items))
     with Timer("voice_similarity"):
         r = subprocess.run([sep_python(sep_cli), str(job / "speaker_embed.py"), "--embed", str(tmp / "items.json"),
-                            "--out", str(tmp / "embs.json"), "--device", "cuda"], text=True, capture_output=True)
+                            "--out", str(tmp / "embs.json"), "--device", EMB_DEVICE], text=True, capture_output=True)
     if r.returncode:
         log("spk", f"voice similarity failed: {r.stderr.strip()[-300:]}")
         return

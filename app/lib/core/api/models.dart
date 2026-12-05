@@ -3,6 +3,10 @@
 library;
 
 export 'llm_models.dart';
+
+import '../platform/words.dart';
+import 'llm_models.dart' show LocalGpu, unixTime;
+
 export 'review_models.dart';
 export 'series_models.dart';
 export 'source_models.dart';
@@ -99,7 +103,15 @@ class Job {
     this.subtitlesOnly = false,
     this.queue,
     this.runOrder,
+    this.resumeAt,
+    this.resumeReason,
   });
+
+  /// M7d: the job waits for a quota reset and continues by itself at this time (null: nothing waits).
+  final DateTime? resumeAt;
+
+  /// `llm` | `gpu`: what it waits for.
+  final String? resumeReason;
 
   /// M6c: the job's place in the line for the shared Colab session ("Next on Colab", "2nd in queue"); null when
   /// nobody is ahead of it.
@@ -194,6 +206,8 @@ class Job {
       subtitlesOnly: o['mode'] == 'subtitles',
       queue: j['queue'] is Map ? JobQueue.fromJson((j['queue'] as Map).cast<String, dynamic>()) : null,
       runOrder: (j['run_order'] as num?)?.toInt(),
+      resumeAt: unixTime(j['resume_at']),
+      resumeReason: j['resume_reason'] as String?,
     );
   }
 
@@ -363,7 +377,7 @@ String providerName(String? id) => switch (id) {
       'colab' => 'Colab',
       'kaggle' => 'Kaggle',
       'manual' => 'Manual',
-      'local_nvidia' => 'this computer\'s GPU',
+      'local' || 'local_nvidia' => PlatformWords.thisComputer,
       _ => id ?? 'GPU',
     };
 
@@ -379,7 +393,11 @@ class SystemInfo {
     this.ffmpeg,
     this.gpuProviders = const [],
     this.llm = const [],
+    this.localGpu,
   });
+
+  /// M7d: can this computer make the voices itself (null: an older engine).
+  final LocalGpu? localGpu;
 
   final String os;
   final String chip;
@@ -407,6 +425,7 @@ class SystemInfo {
         for (final p in (prov['gpu'] as List? ?? const [])) ProviderStatus.fromJson((p as Map).cast<String, dynamic>()),
       ],
       llm: [for (final p in (prov['llm'] as List? ?? const [])) (p as Map).cast<String, dynamic>()],
+      localGpu: j['local_gpu'] is Map ? LocalGpu.fromJson((j['local_gpu'] as Map).cast<String, dynamic>()) : null,
     );
   }
 }

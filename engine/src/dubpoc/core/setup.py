@@ -72,6 +72,7 @@ def test(pid: str) -> dict:
 
     if pid in lp.KINDS:
         return {**lp.test(pid), "source": src.get(pid)}
+    pid = gpus.ALIASES.get(pid, pid)
     if pid not in gpus.PROVIDERS:
         return _bad(pid, "unknown_provider", f"There is no provider called {pid!r}.", "Use gemini, groq or a GPU provider.")
     prov = gpus.get(pid)

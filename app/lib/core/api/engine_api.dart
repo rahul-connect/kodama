@@ -139,6 +139,14 @@ abstract class EngineApi {
 
   /// `POST /v1/repair`: what the engine can fix itself (e.g. a model).
   Future<HealthInfo> repair(List<String> items);
+
+  /// M7d: this computer as a GPU (`GET /v1/gpu/local`), its download (after the user agreed), removing it.
+  Future<LocalGpu> localGpu();
+  Future<LocalGpu> installLocalGpu();
+  Future<LocalGpu> removeLocalGpu();
+
+  /// `GET /v1/jobs/{id}/preflight` (M7d: with the language models' limits and when the rest continues).
+  Future<Preflight> preflight(String id);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -420,4 +428,18 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<HealthInfo> repair(List<String> items) => _call(() => _dio.post('/repair', data: {'items': items},
       options: Options(receiveTimeout: const Duration(minutes: 5))), (d) => HealthInfo.fromJson(_map(d)));
+
+  @override
+  Future<LocalGpu> localGpu() => _call(() => _dio.get('/gpu/local'), (d) => LocalGpu.fromJson(_map(d)));
+
+  @override
+  Future<LocalGpu> installLocalGpu() =>
+      _call(() => _dio.post('/gpu/local/install'), (d) => LocalGpu.fromJson(_map(d)));
+
+  @override
+  Future<LocalGpu> removeLocalGpu() => _call(() => _dio.delete('/gpu/local'), (d) => LocalGpu.fromJson(_map(d)));
+
+  @override
+  Future<Preflight> preflight(String id) =>
+      _call(() => _dio.get('/jobs/$id/preflight'), (d) => Preflight.fromJson(_map(d)));
 }

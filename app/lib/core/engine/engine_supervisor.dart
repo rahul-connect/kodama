@@ -12,7 +12,12 @@ import 'runtime.dart';
 /// `installing`: installing or updating it ([EngineStatus.progress]).
 /// `needsRepair` (M7d): the runtime of this version is installed but something is missing or damaged; the
 /// library shows what and a Repair button (nothing is downloaded before the user presses it).
-enum EnginePhase { starting, running, restarting, failed, stopping, stopped, needsInstall, installing, needsRepair }
+enum EnginePhase {
+  starting, running, restarting, failed, stopping, stopped, needsInstall, installing, needsRepair;
+
+  /// The engine is on its way up (the library may say "The engine is starting…").
+  bool get isStarting => this == EnginePhase.starting || this == EnginePhase.restarting;
+}
 
 class EngineStatus {
   const EngineStatus(this.phase, {this.connection, this.message = '', this.action, this.detail, this.progress});

@@ -5,6 +5,7 @@ import 'package:aidub_studio/core/platform/hardware.dart';
 import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
+import 'package:aidub_studio/core/platform/notify.dart';
 import 'package:aidub_studio/core/platform/desktop.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
 import 'package:aidub_studio/features/settings/data/keys_store.dart';
@@ -30,6 +31,44 @@ Map<String, dynamic> jobJson(String id, String state,
     };
 
 /// The engine API in memory: records every call, answers like docs/API.md.
+const m1Reason = 'This Mac has 8 GB of memory; making voices on a Mac needs Apple silicon with 16 GB or more, '
+    'so a cloud GPU in your own account does it.';
+
+/// `GET /v1/system` of a computer that can make voices itself ([kind]: cuda | mps).
+Map<String, dynamic> capableSystem(String kind, {String state = 'not_installed'}) => {
+      'os': kind == 'cuda' ? 'Windows 11' : 'macOS 15.6.1',
+      'chip': kind == 'cuda' ? 'AMD Ryzen 7' : 'Apple M2 Pro',
+      'ram_gb': kind == 'cuda' ? 32 : 16,
+      'disk_free_gb': 200,
+      'gpu': kind == 'cuda'
+          ? {'kind': 'nvidia', 'name': 'NVIDIA GeForce RTX 4070', 'vram_gb': 12.0}
+          : {'kind': 'apple', 'name': 'Apple M2 Pro'},
+      'components': {'ffmpeg': '7.0'},
+      'providers': {
+        'gpu': [
+          {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
+          {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
+          {'id': 'manual', 'status': 'ready'},
+          {'id': 'local', 'status': state == 'ready' ? 'ready' : 'unavailable', 'offered': true,
+           'message': state == 'ready' ? 'Ready.' : 'The voice tools are not downloaded yet (about 13 GB).'},
+        ],
+      },
+      'local_gpu': {
+        'ok': true, 'kind': kind, 'experimental': kind == 'mps',
+        'name': kind == 'cuda' ? 'NVIDIA GeForce RTX 4070' : 'Apple silicon', 'memory_gb': kind == 'cuda' ? 12 : 16,
+        'speed': kind == 'cuda'
+            ? 'About as fast as a Colab GPU, with no waiting and no quota.'
+            : 'Experimental and slow: a dub takes several times longer than on Colab.',
+        'state': state, 'steps': 5, 'download_gb': kind == 'cuda' ? 14.1 : 10.8,
+        'items': [
+          {'label': 'Python with PyTorch', 'gb': kind == 'cuda' ? 4.5 : 1.2},
+          {'label': 'The voice tools (IndexTTS2, separator, speech recognition)', 'gb': 1.5},
+          {'label': 'The voice model (IndexTTS2)', 'gb': 5.9},
+          {'label': 'Separation and speech-recognition models (on the first dub)', 'gb': 2.2},
+        ],
+      },
+    };
+
 class FakeEngineApi implements EngineApi {
   FakeEngineApi(List<Map<String, dynamic>> jobs) {
     for (final j in jobs) {
@@ -120,9 +159,10 @@ class FakeEngineApi implements EngineApi {
         {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
         {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
         {'id': 'manual', 'status': 'ready', 'note': 'You run the notebook yourself; its GPU time is not tracked here.'},
-        {'id': 'local_nvidia', 'status': 'not_implemented'},
+        {'id': 'local', 'status': 'unavailable', 'offered': false, 'message': m1Reason},
       ],
     },
+    'local_gpu': {'ok': false, 'memory_gb': 8, 'reason': m1Reason, 'state': 'not_installed', 'download_gb': 11.3},
   });
   Map<String, ProviderTest> tests = {};
   final List<String> signins = [];
@@ -266,6 +306,34 @@ class FakeEngineApi implements EngineApi {
     repaired.add(items);
     return healthInfo = const HealthInfo();
   }
+
+  // ---- M7d part 2
+  /// What `GET /v1/gpu/local` answers (null: from [sys]).
+  LocalGpu? localGpuState;
+  int installs = 0, removes = 0;
+
+  @override
+  Future<LocalGpu> localGpu() async => localGpuState ?? sys.localGpu ?? const LocalGpu();
+
+  @override
+  Future<LocalGpu> installLocalGpu() async {
+    installs++;
+    final l = await localGpu();
+    return localGpuState = LocalGpu(ok: l.ok, kind: l.kind, experimental: l.experimental, name: l.name, memoryGb: l.memoryGb,
+        speed: l.speed, state: 'installing', step: 'PyTorch', stepsDone: 1, steps: 5, downloadGb: l.downloadGb, items: l.items);
+  }
+
+  @override
+  Future<LocalGpu> removeLocalGpu() async {
+    removes++;
+    final l = await localGpu();
+    return localGpuState = LocalGpu(ok: l.ok, kind: l.kind, name: l.name, memoryGb: l.memoryGb, downloadGb: l.downloadGb, items: l.items);
+  }
+
+  final Map<String, Preflight> preflights = {};
+
+  @override
+  Future<Preflight> preflight(String id) async => preflights[id] ?? const Preflight(summary: 'Can dub all 1 min now.');
 
   @override
   Future<GpuSettings> gpuSettings() async => gpu;
@@ -812,3 +880,27 @@ Map<String, dynamic> sourceJson({
 /// An Apple-silicon Mac that meets every minimum.
 const fakeHardware = HardwareFacts(
     kind: ComputerKind.appleSilicon, osName: 'macOS', osVersion: '15.6.1', chip: 'Apple M1', ramGb: 8, freeDiskGb: 40);
+
+
+/// M7d: system notifications in memory.
+class FakeNotifications implements Notifications {
+  FakeNotifications({this.state = 'unsupported', this.grant = true});
+
+  String state;
+  final bool grant;
+  int requests = 0;
+  final List<(String, String)> shown = [];
+
+  @override
+  Future<String> status() async => state;
+
+  @override
+  Future<bool> request() async {
+    requests++;
+    state = grant ? 'granted' : 'denied';
+    return grant;
+  }
+
+  @override
+  Future<void> show(String title, String body) async => shown.add((title, body));
+}

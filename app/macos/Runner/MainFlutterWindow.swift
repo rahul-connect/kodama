@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import UserNotifications
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -16,6 +17,7 @@ class MainFlutterWindow: NSWindow {
     self.center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    Notify.register(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }
@@ -41,5 +43,45 @@ enum PrefsMigration {
       break
     }
     d.set(true, forKey: doneKey)
+  }
+}
+
+/// M7d: local notifications ("continues now", "dub finished") through UserNotifications, no plugin.
+/// Channel "kodama/notify": status → "granted" | "denied" | "not_asked"; request → Bool (macOS asks once; the app
+/// shows its own explainer first, docs/PERMISSIONS.md); show {title, body}. A refusal only turns notifications off.
+enum Notify {
+  static var channel: FlutterMethodChannel?
+
+  static func register(_ messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "kodama/notify", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      let center = UNUserNotificationCenter.current()
+      switch call.method {
+      case "status":
+        center.getNotificationSettings { s in
+          let v: String
+          switch s.authorizationStatus {
+          case .authorized, .provisional: v = "granted"
+          case .denied: v = "denied"
+          default: v = "not_asked"
+          }
+          DispatchQueue.main.async { result(v) }
+        }
+      case "request":
+        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in DispatchQueue.main.async { result(ok) } }
+      case "show":
+        let a = call.arguments as? [String: Any] ?? [:]
+        let c = UNMutableNotificationContent()
+        c.title = a["title"] as? String ?? "Kodama"
+        c.body = a["body"] as? String ?? ""
+        c.sound = .default
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { _ in
+          DispatchQueue.main.async { result(nil) }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    channel = ch
   }
 }

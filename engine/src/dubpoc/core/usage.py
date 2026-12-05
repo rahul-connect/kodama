@@ -23,11 +23,12 @@ DEFAULT_LIMITS = {
              "GPU type. 'manual' runs the notebook on your own Colab account, so it uses Colab's units.",
     "llm_requests_per_day": {"gemini": 250, "gemini-lite": 1000, "groq": 1000, "openrouter": 50,
                              "openai": None, "anthropic": None, "custom": None},
+    "llm_limits": {},  # M7d: {provider: {"rpm", "rpd", "tpm", "tpd"}} over the published free-tier limits
     "gpu_quota": {
         "colab": {"unit": "compute units", "per": "month", "limit": 100,
                   "units_per_hour": {"Tesla T4": 1.8, "NVIDIA L4": 1.7, "default": 2.0}},
         "kaggle": {"unit": "hours", "per": "week", "limit": 30},
-        "local_nvidia": None,
+        "local": None,
     },
     "gpu_shares_quota": {"manual": "colab"},
 }

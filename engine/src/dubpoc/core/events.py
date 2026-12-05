@@ -175,6 +175,10 @@ class EventBus:
     def state(self, job: str, state: str, previous: str | None = None, **extra) -> Event:
         return self.publish(Event("state", job, {"state": state, "previous": previous, **extra}))
 
+    def resumed(self, job: str, reason: str, message: str) -> Event:
+        """M7d: a job that waited for a quota reset continues by itself (the app may notify)."""
+        return self.publish(Event("resumed", job, {"reason": reason, "message": message}))
+
     def finished(self, job: str, output: str | None, partial: bool = False) -> Event:
         return self.publish(Event("finished", job, {"output": output, "partial": partial}))
 

@@ -9,7 +9,10 @@ part 'app_prefs.g.dart';
 @Riverpod(keepAlive: true)
 SharedPreferences sharedPrefs(Ref ref) => throw UnimplementedError('override sharedPrefsProvider');
 
-const allGpuProviders = ['colab', 'kaggle', 'manual'];
+/// The GPU providers the app knows. `local` ("This computer", M7d) is offered only when the engine's hardware check
+/// passes, and is in the order only when the user put it there.
+const allGpuProviders = ['local', 'colab', 'kaggle', 'manual'];
+const cloudGpuProviders = ['colab', 'kaggle', 'manual'];
 
 /// New dubs go here by default. Before the M7a rename it was ~/Movies/AI Dub Studio: files there stay there.
 String defaultOutputDir() => '${Platform.environment['HOME'] ?? ''}/Movies/Kodama';
@@ -60,13 +63,13 @@ class Prefs extends _$Prefs {
   @override
   AppPrefs build() {
     final sp = ref.watch(sharedPrefsProvider);
-    final order = sp.getStringList(_order)?.where(allGpuProviders.contains).toList();
+    final order = sp.getStringList(_order)?.map((p) => p == 'local_nvidia' ? 'local' : p).where(allGpuProviders.contains).toList();
     final legacy = sp.getString('gpu_provider'); // M4a stored only the default
     return AppPrefs(
       outputDir: sp.getString(_out) ?? defaultOutputDir(),
       // M7d: may be empty (no GPU provider chosen)
       gpuOrder: order ??
-          (legacy != null ? [legacy, ...allGpuProviders.where((p) => p != legacy)] : const ['colab', 'kaggle', 'manual']),
+          (legacy != null ? [legacy, ...cloudGpuProviders.where((p) => p != legacy)] : const ['colab', 'kaggle', 'manual']),
       quality: sp.getString(_q) ?? 'fast',
       setupDone: sp.getBool(_done) ?? false,
       engineDir: sp.getString(_dir),

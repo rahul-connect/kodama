@@ -5,7 +5,8 @@ manual        working: export the job zip (to the Drive folder when Google Drive
               the results zip. Always available, also when automation breaks.
 colab         working (M2): your Colab account through the official Colab CLI  } providers/remote.py:
 kaggle        working (M2): your Kaggle account through the Kaggle CLI          } run, poll, import by themselves
-local_nvidia  stub (needs an NVIDIA GPU on this machine): a clear "not implemented yet" error
+local         M7d "This computer" (providers/local.py): NVIDIA >= 8 GB (CUDA) or Apple silicon >= 16 GB (MPS,
+              experimental); offered only when core.local_gpu.assess() passes. `local_nvidia` is its old id.
 
 GPU hours are taken from the results' report.json ("sessions", minutes per GPU session)
 and counted per provider in the usage meter, each session once (also as Colab compute units).
@@ -100,7 +101,7 @@ class NotImplementedGPU(GPUProvider):
 
 PROVIDERS = {
     "manual": lambda: ManualGPU(),
-    "local_nvidia": lambda: NotImplementedGPU("local_nvidia", "Local NVIDIA GPU", "planned after M2"),
+    "local": lambda: _local(),
     "colab": lambda: _remote("colab"),
     "kaggle": lambda: _remote("kaggle"),
 }
@@ -112,7 +113,17 @@ def _remote(pid: str) -> GPUProvider:
     return REMOTE[pid]()
 
 
+def _local() -> GPUProvider:
+    from .local import LocalGPU  # noqa: PLC0415
+
+    return LocalGPU()
+
+
+ALIASES = {"local_nvidia": "local"}  # the M1 id of "This computer"
+
+
 def get(pid: str) -> GPUProvider:
+    pid = ALIASES.get(pid, pid)
     if pid not in PROVIDERS:
         raise GPUProviderError(ErrorInfo("unknown_provider", f"There is no GPU provider called {pid!r}.",
                                          f"Choose one of: {', '.join(PROVIDERS)}."))

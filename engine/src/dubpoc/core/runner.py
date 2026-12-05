@@ -32,7 +32,7 @@ from ..providers.remote import GPU_FLAG, RemoteGPU
 from .appdata import logs_dir
 from . import colab_share, timings
 from .events import ErrorInfo
-from .states import InvalidTransition, State
+from .states import InvalidTransition, State, can
 from .store import Job, Store
 from .usage import Meter
 
@@ -129,7 +129,7 @@ def low_disk(j: Job) -> ErrorInfo | None:
     return None
 
 
-NAMES = {"colab": "Colab", "kaggle": "Kaggle", "manual": "the notebook", "local_nvidia": "this computer"}
+NAMES = {"colab": "Colab", "kaggle": "Kaggle", "manual": "the notebook", "local": "this computer", "local_nvidia": "this computer"}
 
 
 def fallback_line(old: str, new: str, code: str) -> str:
@@ -159,9 +159,35 @@ class Runner:
         except InvalidTransition as e:
             raise Stopped(str(e)) from e
 
+    QUOTA_CODES = {"llm_quota", "gpu_quota_exhausted"}
+
     def fail(self, job_id: str, err: ErrorInfo) -> Job:
+        if err.code in self.QUOTA_CODES and (waiting := self.wait_for_reset(job_id, err)):
+            return waiting
         self.say(f"FAILED: {err.message}\n  -> {err.action}")
         return self.store.transition(job_id, S.FAILED, err.code, error=err, owner_pid=None)
+
+    def wait_for_reset(self, job_id: str, err: ErrorInfo | None, partial: bool = False) -> Job | None:
+        """M7d: a quota ran out (no fallback could take the job): instead of failing, the job waits and the engine
+        continues it by itself after the reset (`resume_at`, server.py `auto_resume`). Partial results stay
+        watchable (a `partial` job keeps its file and goes on from there)."""
+        from . import quota  # noqa: PLC0415
+
+        j = self.store.get(job_id)
+        code = err.code if err else "gpu_quota_exhausted"
+        at, what = quota.resume_time(code, j.gpu_provider, self.meter)
+        if not at or (not partial and not can(j.state, S.PAUSED)):
+            return None
+        when = quota.when(at)
+        msg = f"{what[0].upper()}{what[1:]} is used up; this continues automatically after {when}."
+        p = {**j.progress, "resume_at": round(at), "resume_reason": "llm" if code == "llm_quota" else "gpu",
+             "notice": {"message": msg, "details": err.message if err else None}}
+        self.store.update(job_id, progress=p)
+        if not partial:
+            j = self.store.transition(job_id, S.PAUSED, f"waiting for {what} (until {when})", owner_pid=None)
+        self.store.bus.warning(job_id, "quota_wait", msg, details=err.message if err else None)
+        self.say(f"WAITING: {msg}")
+        return self.store.get(job_id)
 
     def step(self, job: Job, cmd: str, args: list[str], expect: State) -> tuple[int, str]:
         """Run one engine command; stop it if the job leaves `expect` (paused / cancelled)."""
@@ -250,7 +276,7 @@ class Runner:
         if j.state not in (S.QUEUED, S.PREPARING, S.WAITING_GPU):
             return None
         tried = list(j.progress.get("gpu_tried") or []) + [j.gpu_provider]
-        nxt = next((p for p in j.options.get("gpu_fallback") or [] if p not in tried and p in gpus.PROVIDERS), None)
+        nxt = next((p for p in (gpus.ALIASES.get(x, x) for x in j.options.get("gpu_fallback") or []) if p not in tried and p in gpus.PROVIDERS), None)
         if not nxt:
             return None
         old, new = gpus.get(j.gpu_provider).label, gpus.get(nxt).label
@@ -650,6 +676,9 @@ class Runner:
             self.move(j, S.PARTIAL, S.ASSEMBLING, "partial dub", output=mkv, owner_pid=None)
             self.store.bus.finished(j.id, mkv, partial=True)
             self.say(f"Partial dub (up to {j.progress.get('dub_end') or 0:.0f} s): {mkv}")
+            left = self.meter.gpu_left_hours(j.gpu_provider)
+            if left is not None and left < 0.05:  # the GPU quota ended the run: go on after its reset
+                self.wait_for_reset(j.id, None, partial=True)
             raise Stopped("partial: waiting for more GPU results")
         self.move(j, S.EVALUATING, S.ASSEMBLING, output=mkv)
 

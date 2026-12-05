@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -108,8 +109,9 @@ def test_partial_when_gpu_quota_is_short(home, data, job):
     # whole-video work first (600 s), then 0.2 s per video second + 4 s per line started:
     # at 440 s: 600 + 88 + 8 lines * 4 = 720 -> fits; at 450 s: 722 -> does not
     assert e.can_dub_minutes == round(440 / 60, 1)
-    assert e.summary.startswith("Can dub ~7 of 10 min now") and e.gpu_hours_left == 0.2
-    assert "the 1st of the month" in e.summary
+    assert e.summary.startswith("About 7 of 10 min can be dubbed today; the rest continues automatically after ")
+    assert e.gpu_hours_left == 0.2 and e.limited_by == "gpu" and e.resume_at > time.time()
+    assert any("the 1st of the month" in n for n in e.notes)
 
 
 def test_used_quota_reduces_what_is_left(home, data, job):
@@ -126,5 +128,8 @@ def test_unprepared_job_without_llm_quota(home, data):
     e = preflight.estimate(j, data=data, llm_chain=["gemini-x"])
     assert not e.prepared and e.lines == 300  # 20 min at 15 lines/min
     assert e.llm_requests_left == 0 and e.llm_requests >= 5
-    assert e.can_dub_minutes == 0 and e.summary.startswith("Cannot start now")
+    assert e.can_dub_minutes == 0 and e.summary.startswith("Nothing can be dubbed today: Google Gemini's daily limit")
+    assert e.limited_by == "llm" and "starts automatically after" in e.summary and e.llm_tokens > 5 * 10_000
+    lim = e.llm_limits[0]
+    assert lim["provider"] == "gemini" and lim["requests_left"] == 0 and lim["requests_per_minute"] == 10
     s.close()

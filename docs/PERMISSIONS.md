@@ -15,7 +15,8 @@ never turns into a loop of prompts.
 | **Google Drive** | Not used by the automatic providers (M7c: `colab drivemount` would ask on every new runtime, so Colab's GPU cache waits for Kodama's own Google sign-in, PRODUCT_SPEC §8). The **Manual** notebook mounts Drive in the user's own browser session (optional; upload works too). | Manual mode only, by design (the user runs the notebook by hand). | – | Upload the job zip instead. |
 | **Network / firewall** | The engine listens on 127.0.0.1 only, which does not trigger the macOS or Windows firewall prompt. | Never. | – | – |
 | **Gatekeeper** (first open of a self-signed / ad-hoc app) | Right-click → Open, once per download. | Once. A Developer ID + notarization (M7) removes it. | README. | – |
-| **Notifications** | Not used yet (M7 polish). When added: the Kodama screen first, asked once, a refusal only turns notifications off. | – | – | – |
+| **Notifications** (macOS) | Right after the first Dub (M7d): "Kodama can tell you when a dub is ready" — a finished dub, a partial one, a job that continues after a quota reset. | Once per install (`Perm.notifications`); macOS remembers the answer. | Yes (`askNotificationsOnce`, `app/lib/core/platform/notify.dart`). | "Not now" or macOS "Don't Allow": notifications stay off, nothing else changes, never asked again by Kodama (System Settings → Notifications can turn them on). Windows: not used yet. |
+| **Download of the voice tools** ("This computer" as GPU, M7d) | When the user presses Download for This computer (Settings or the wizard), only on machines that pass the hardware check. | Every download is asked (it is ~11–14 GB). | Yes: what is downloaded, item by item with sizes, where it goes, that Settings can remove it (`LocalGpuPanel`). | Nothing is downloaded; Colab / Kaggle / Manual work as before. |
 
 ## Keychain and updates: the trade-off
 

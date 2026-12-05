@@ -350,13 +350,17 @@ def system(meter) -> dict:
         row = {**gpus.get(p).status(), "label": gpus.get(p).label}
         if p == "manual":  # the user's own notebook session: nothing the engine can count
             row["note"] = "You run the notebook yourself; its GPU time is not tracked here."
-        elif p != "local_nvidia":
+        elif p != "local":
             row["quota"] = meter.quota_text(p)
         gpu_prov.append(row)
     llm = [{"id": p["id"], "status": p.get("status") or "ready", "requests_today": p["requests_today"],
             "limit_per_day": p["limit_per_day"]} for p in default().status(meter)]
+    from . import local_gpu  # noqa: PLC0415
+
+    lg = local_gpu.status()
     osname = f"macOS {platform.mac_ver()[0]}" if mac else f"{platform.system()} {platform.release()}"
     return {"os": osname, "chip": chip, "ram_gb": round(ram) if ram else None, "disk_free_gb": round(disk),
             "gpu": gpu, "components": {"ffmpeg": ff[1] if ff else None, "engine": version("dubpoc"),
-                                       "local_tts": False, "python": platform.python_version()},
+                                       "local_tts": lg["state"] == "ready", "python": platform.python_version()},
+            "local_gpu": lg,
             "providers": {"gpu": gpu_prov, "llm": llm}, "data_root": str(DATA_ROOT), "pid": os.getpid()}

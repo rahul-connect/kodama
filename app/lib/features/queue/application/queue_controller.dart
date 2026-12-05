@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/api/engine_api.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/notify.dart';
 
 part 'queue_controller.g.dart';
 
@@ -161,7 +162,16 @@ class Queue extends _$Queue {
                 message: e.message ?? (e.stage == v.live?.stage ? v.live?.message : null))));
       case 'warning' when id != null:
         _update(id, (v) => v.copyWith(warning: e.message));
-      case 'state' || 'error' || 'finished' when id != null:
+      case 'resumed' when id != null: // M7d: a quota reset: the job goes on by itself
+        _refreshJob(id);
+        ref.read(notificationsProvider).show('Kodama', e.message ?? 'A dub continues now.');
+      case 'finished' when id != null:
+        _refreshJob(id);
+        final title = state.jobs.where((v) => v.job.id == id).firstOrNull?.job.title ?? 'Your video';
+        ref.read(notificationsProvider).show(
+            e.partial == true ? 'Partly dubbed' : 'Dub finished',
+            e.partial == true ? '$title: what is done can be watched now.' : '$title is dubbed.');
+      case 'state' || 'error' when id != null:
         _refreshJob(id);
       default:
         break;

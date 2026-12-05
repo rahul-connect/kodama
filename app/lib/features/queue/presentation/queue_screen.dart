@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -15,6 +16,7 @@ import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../../core/permissions/permissions.dart';
+import '../../../core/platform/notify.dart';
 import '../../settings/presentation/keychain_notice.dart';
 import '../../settings/presentation/llm_section.dart' show llmInfoProvider;
 import '../../shell/engine_banner.dart';
@@ -200,6 +202,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
       done.addAll(e.value);
     }
     if (!mounted) return;
+    // M7d: once per install, right after the first dub starts (Kodama's screen, then macOS's question; a refusal
+    // only turns notifications off)
+    if (done.isNotEmpty) unawaited(askNotificationsOnce(context, ref));
     setState(() {
       _busy = false;
       _staged.removeWhere(done.contains);
@@ -269,7 +274,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
           if (q.lastError != null) _requestError(t, q.lastError!),
           const SizedBox(height: 16),
           if (q.jobs.isEmpty && _staged.isEmpty)
-            _emptyState(t, q.connected)
+            _emptyState(t, q.connected || !(ref.watch(engineStatusProvider).value?.phase.isStarting ?? true))
           else ...[
             _section(
               t,

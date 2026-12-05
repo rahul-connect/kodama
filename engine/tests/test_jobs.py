@@ -171,12 +171,11 @@ def test_limits_file_is_editable(home):
 
 
 def test_gpu_provider_stubs(store):
-    j = store.create("/v/ep.mkv", gpu_provider="local_nvidia")
-    p = gpus.get("local_nvidia")
-    assert p.status()["status"] == "not_implemented"
+    p = gpus.get("local_nvidia")  # M7d: "This computer" (old id); a fresh app-data folder has no voice tools
+    assert p.id == "local" and p.status()["status"] == "unavailable"
     with pytest.raises(gpus.GPUProviderError) as e:
-        p.submit(j, Path("/nonexistent.zip"))
-    assert e.value.err.code == "provider_not_implemented" and "manual" in e.value.err.action
+        p.check()
+    assert e.value.err.code == "gpu_unavailable" and e.value.err.action
     for pid in ("colab", "kaggle"):  # their CLI tools are hidden from the tests
         assert gpus.get(pid).status()["status"] == "unavailable"
     assert gpus.get("manual").status()["status"] == "ready"

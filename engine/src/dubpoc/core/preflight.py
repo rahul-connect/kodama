@@ -16,12 +16,14 @@ from __future__ import annotations
 import json
 import math
 import statistics
+import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..paths import DATA_ROOT
-from .usage import RESETS, Meter
+from . import quota
+from .usage import RESETS, Meter, llm_family
 
 DEFAULT_GPU = "Tesla T4"
 WHOLE_VIDEO = ("separation", "vad", "speakers")  # done for the whole video before chunk 1
@@ -70,6 +72,12 @@ class Estimate:
     can_dub_minutes: float
     summary: str
     notes: list[str] = field(default_factory=list)
+    # M7d: language-model limits next to the GPU quota, and when the rest continues by itself
+    llm_tokens: int = 0
+    llm_limits: list[dict] = field(default_factory=list)
+    llm_wait_minutes: float = 0.0
+    limited_by: str | None = None  # "gpu" | "llm" | None (all of it fits)
+    resume_at: float | None = None  # unix time the rest continues automatically (null: nothing waits)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -200,11 +208,32 @@ def gpu_seconds(sp: Speed, lines: list[dict], video_s: float, upto_s: float, onl
 
 
 def _llm_needed(prepared: bool, n_lines: int, rewrite_rate: float) -> int:
+    return _llm_plan(prepared, n_lines, rewrite_rate)[0]
+
+
+def _llm_plan(prepared: bool, n_lines: int, rewrite_rate: float) -> tuple[int, int]:
+    """(requests, tokens) the job still needs from the language models (tokens estimated: quota.TOKENS)."""
+    T = quota.TOKENS
     rewrites = math.ceil(rewrite_rate * n_lines / REWRITE_BATCH) if n_lines else 0
     if prepared:
-        return rewrites  # dub script, names and speakers were already asked during prepare
+        return rewrites, rewrites * T["rewrite"]  # dub script, names and speakers were already asked during prepare
     batches = max(1, math.ceil(n_lines / SCRIPT_BATCH))
-    return 2 * batches + 1 + 1 + 1 + rewrites  # script + word fixes (worst case), names, speakers, judge
+    # script + word fixes (worst case), names, speakers, judge, rewrites
+    tokens = batches * (T["script"] + T["fixes"]) + T["names"] + T["speakers"] + T["judge"] + rewrites * T["rewrite"]
+    return 2 * batches + 1 + 1 + 1 + rewrites, tokens
+
+
+def _kinds(llm_chain: list[str] | None) -> list[str]:
+    """Provider kinds of the user's chain (an explicit list of model names: their families)."""
+    if llm_chain is None:
+        return quota.configured_kinds()
+    out: list[str] = []
+    for m in llm_chain:
+        k = llm_family(m)
+        k = "gemini" if k == "gemini-lite" else k
+        if k not in out:
+            out.append(k)
+    return out
 
 
 def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter: Meter | None = None,
@@ -251,38 +280,54 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
             m = step
             while m <= video_s and gpu_seconds(sp, lines, video_s, m) <= budget:
                 can_s, m = m, m + step
-    chain = llm_chain if llm_chain is not None else _chain()
-    llm_need = _llm_needed(prepared, len(dubbed), sp.rewrite_rate)
-    llm_left = meter.llm_left(chain, now) if chain else None
+    now_ts = time.time() if now is None else now
+    caps = quota.llm_capacity(_kinds(llm_chain), meter, now_ts)
+    llm_need, llm_tokens = _llm_plan(prepared, len(dubbed), sp.rewrite_rate)
+    per_req = max(1, llm_tokens // max(1, llm_need)) if llm_need else quota.TOKENS["rewrite"]
+    llm_left = quota.total_possible(caps, per_req) if caps else None
+    limited_by, resume_at, why = None, None, ""
+    if can_s < video_s and left_h is not None:
+        limited_by, resume_at = "gpu", quota.gpu_reset(provider, meter, now_ts)
+        why = f"the {gpus_name(provider)} GPU quota"
     if llm_left is not None and llm_left < llm_need:
         if prepared:
-            notes.append(f"LLM: {llm_need} rewrite request(s) expected, {llm_left} left today: lines that don't fit "
-                         "may stay unrewritten.")
+            notes.append(f"Language models: {llm_need} rewrite request(s) expected, {llm_left} left today: lines that "
+                         "don't fit may stay unrewritten.")
         else:
-            can_s = 0.0
-            notes.append(f"LLM: preparing needs about {llm_need} request(s), {llm_left} left today. "
-                         "Add a Groq key, or wait until tomorrow (UTC).")
-    q = meter.quota(provider)
-    reset = RESETS[q["per"]] if q else ""
+            can_s, limited_by, resume_at = 0.0, "llm", quota.first_reset(caps)
+            short = [c for c in caps if c["requests_left"] == 0 or c["tokens_left"] == 0] or caps
+            why = f"{short[0]['label']}'s daily limit" if len(caps) == 1 else "today's language-model limits"
+            notes.append(f"Language models: preparing needs about {llm_need} request(s) (~{llm_tokens // 1000}k tokens), "
+                         f"{llm_left} left today. Another provider in Settings → Language models helps.")
+    wait_s = quota.minute_wait_s(caps, llm_need, llm_tokens)
+    if wait_s >= 60:
+        notes.append(f"{caps[0]['label']}'s per-minute limit adds about {wait_s / 60:.0f} min of waiting.")
     mins, total_min = can_s / 60, video_s / 60
+    at = quota.when(resume_at, now_ts) if resume_at else None
     if can_s >= video_s:
         summary = f"Can dub all {total_min:.0f} min now (~{total / 60:.0f} GPU min on {gpu}"
         summary += ")" if left_h is None else f"; {meter.quota_text(provider, now)}, ~{left_h:.1f} GPU h left)"
     elif can_s <= 0:
-        summary = (f"Cannot start now: {'GPU' if left_h is not None and left_h * 3600 < total else 'LLM'} quota "
-                   f"is used up. It resumes when the quota resets (GPU: {reset or '-'}; LLM: midnight UTC), "
-                   "or with another provider.")
+        summary = (f"Nothing can be dubbed today: {why or 'the quota'} is used up. "
+                   + (f"It starts automatically after {at}, or sooner with another provider." if at else
+                      "It can start with another provider."))
     else:
-        summary = (f"Can dub ~{mins:.0f} of {total_min:.0f} min now; the rest resumes when the GPU quota resets "
-                   f"({reset}) or with another provider. ({total / 60:.0f} GPU min needed, "
-                   f"{left_h * 60:.0f} left)")
+        summary = (f"About {mins:.0f} of {total_min:.0f} min can be dubbed today; the rest continues automatically "
+                   f"after {at}." if at else f"About {mins:.0f} of {total_min:.0f} min can be dubbed today.")
+        notes.append(f"GPU: {total / 60:.0f} GPU min needed, {left_h * 60:.0f} left ({meter.quota_text(provider, now)}; "
+                     f"resets {RESETS[meter.quota(provider)['per']]}).")
     if cached is not None:
         notes.append(f"If the GPU cache of the last run of this clip still exists: ~{cached / 60:.0f} GPU min "
                      f"({len(regen)} line(s) regenerate).")
     return Estimate(job.id, prepared, round(video_s, 1), round(speech, 1), len(lines), len(dubbed), gpu, sp.source,
                     round(total / 60, 1), None if cached is None else round(cached / 60, 1),
                     None if left_h is None else round(left_h, 2), llm_need, done, llm_left, round(mins, 1),
-                    summary, notes)
+                    summary, notes, llm_tokens, caps, round(wait_s / 60, 1), limited_by,
+                    round(resume_at) if resume_at else None)
+
+
+def gpus_name(provider: str | None) -> str:
+    return {"colab": "Colab", "kaggle": "Kaggle", "manual": "Colab"}.get(provider or "", provider or "GPU")
 
 
 def _chain() -> list[str]:
