@@ -8,11 +8,21 @@ lines and keeps a rewrite only if it fits better (the worker's own rule). Keys s
 
 from __future__ import annotations
 
+import json
 import sys
 
-from .core.usage import record_llm
+from pydantic import BaseModel
+
 from .paths import COLAB_DIR
-from .providers.remote import env_value
+
+
+class _Rewrite(BaseModel):
+    id: int
+    dub_text: str
+
+
+class _Rewrites(BaseModel):
+    lines: list[_Rewrite]
 
 
 def answer(report: dict, log=print) -> list[dict]:
@@ -23,9 +33,16 @@ def answer(report: dict, log=print) -> list[dict]:
         sys.path.insert(0, str(COLAB_DIR))
     import gemini_rest as gr  # noqa: PLC0415
 
-    gr.GROQ_KEY = env_value("GROQ_API_KEY")
-    new, model = gr.rewrite(reqs, env_value("GEMINI_API_KEY"), lambda m: log(f"  rewrite: {m}"))
-    record_llm(model or "gemini", 1, ok=bool(model), step="rewrite (Mac, for a GPU without keys)")
+    from . import llm  # noqa: PLC0415  (the user's providers, in the user's order; metered there)
+
+    try:
+        got, model = llm.ask("rewrite (Mac, for a GPU without keys)", reqs,
+                             lambda part: json.dumps(part, ensure_ascii=False), _Rewrites, system=gr.PROMPT,
+                             temperature=0.2, out_per_item=60)
+        new = {int(r.id): r.dub_text.strip() for r in got.lines}
+    except RuntimeError as e:
+        log(f"  rewrite: {str(e)[:120]}")
+        new, model = {}, None
     out = []
     for r in reqs:
         t = new.get(r["id"], "")

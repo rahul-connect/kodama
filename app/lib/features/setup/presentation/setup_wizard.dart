@@ -12,7 +12,8 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/hardware.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/brand.dart';
-import '../../settings/application/key_handover.dart';
+import '../../settings/data/keys_store.dart';
+import '../../settings/presentation/llm_section.dart';
 import '../../settings/presentation/provider_widgets.dart';
 import '../../shell/engine_banner.dart';
 import 'runtime_install.dart' show hardwareProvider;
@@ -54,7 +55,8 @@ class SetupWizard extends ConsumerStatefulWidget {
 
 class _SetupWizardState extends ConsumerState<SetupWizard> {
   int _step = 0;
-  final _keys = {'gemini': TextEditingController(), 'groq': TextEditingController(), 'kaggle': TextEditingController()};
+  final _keys = {for (final n in KeysStore.names) n: TextEditingController()};
+  String _llmPlan = 'free';
   bool _checking = false;
 
   static final titles = [Platform.isWindows ? 'Your PC' : 'Your Mac', 'How to dub', 'Keys and sign-in', 'Check'];
@@ -70,16 +72,38 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
   String get _gpu => ref.read(prefsProvider).gpu;
 
   Future<void> _next() async {
-    if (_step == 2) await saveKeys(ref, _keys);
+    if (_step == 2 && !await saveKeys(ref, _keys, context: context)) return;
     setState(() => _step = (_step + 1).clamp(0, titles.length - 1));
     if (_step == 3) await _check();
+  }
+
+  /// M7d: the kind of language model the user wants → the providers in use, in a sensible order.
+  Future<void> _chooseLlm(String plan) async {
+    setState(() => _llmPlan = plan);
+    final order = switch (plan) {
+      'keys' => const ['openai', 'anthropic', 'openrouter', 'gemini', 'groq'],
+      'local' => const ['custom', 'gemini', 'groq'],
+      _ => const ['gemini', 'groq', 'openrouter'],
+    };
+    try {
+      await ref.read(engineApiProvider)?.setLlm(order: order);
+    } on ApiError {
+      // shown unchanged; Settings can change it later
+    }
+    ref.invalidate(llmInfoProvider);
+  }
+
+  /// The first language model in use (what the check step tests).
+  String get _firstLlm {
+    final info = ref.read(llmInfoProvider).value;
+    return info?.ready.firstOrNull ?? info?.order.firstOrNull ?? 'gemini';
   }
 
   Future<void> _check() async {
     final api = ref.read(engineApiProvider);
     if (api == null) return;
     setState(() => _checking = true);
-    final ids = {'gemini', _gpu, if (ref.read(keyHandoverProvider).value?['groq'] != null) 'groq'};
+    final ids = {_firstLlm, if (!ref.read(prefsProvider).noGpu) _gpu};
     for (final id in ids) {
       try {
         ref.read(testResultsProvider.notifier).put(await api.testProvider(id));
@@ -276,11 +300,36 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
       const SizedBox(height: 14),
       Text('Script writing (needed)', style: t.headline),
       const SizedBox(height: 6),
-      Text('A free Gemini key from aistudio.google.com writes the English script. '
-          'A free Groq key from console.groq.com is the backup when Gemini is busy.', style: t.caption1),
+      Text('A language model writes the English script. What would you like to use? You can change it later.',
+          style: t.caption1),
       const SizedBox(height: 8),
-      KeyRow(name: 'gemini', controller: _keys['gemini']!),
-      KeyRow(name: 'groq', controller: _keys['groq']!, optional: true),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        for (final (id, label) in const [
+          ('free', 'Free cloud models'),
+          ('keys', 'My own API keys'),
+          ('local', 'Models on this computer'),
+        ])
+          _Choice(
+            key: Key('llm-plan-$id'),
+            label: label,
+            selected: _llmPlan == id,
+            onTap: () => _chooseLlm(id),
+          ),
+      ]),
+      const SizedBox(height: 6),
+      Text(
+        switch (_llmPlan) {
+          'keys' => 'OpenAI, Anthropic or OpenRouter, paid per use through your own account.',
+          'local' => 'Ollama or LM Studio on this computer: private and free, but small models translate worse. '
+              'Needs a model running before you dub.',
+          _ => 'Free keys from Google (Gemini) and Groq: the best quality for nothing. A Groq key is the backup when '
+              'Gemini is busy.',
+        },
+        key: const Key('llm-plan-note'),
+        style: t.caption1,
+      ),
+      const SizedBox(height: 10),
+      LlmSection(keys: _keys, compact: true),
       if (gpu == 'colab' || gpu == 'kaggle' || order.contains('kaggle')) ...[
         const SizedBox(height: 10),
         Text('GPU account', style: t.headline),
@@ -298,8 +347,10 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
 
   Widget _checkStep(MacosTypography t) {
     final results = ref.watch(testResultsProvider);
-    final ids = ['gemini', ref.watch(prefsProvider).gpu, if (results.containsKey('groq')) 'groq'];
-    final names = {'gemini': 'Gemini (script)', 'groq': 'Groq (backup)'};
+    final llm = ref.watch(llmInfoProvider).value;
+    final first = llm?.ready.firstOrNull ?? llm?.order.firstOrNull ?? 'gemini';
+    final ids = [first, if (!ref.watch(prefsProvider).noGpu) ref.watch(prefsProvider).gpu];
+    final names = {for (final p in llm?.providers ?? const <LlmProvider>[]) p.id: '${p.label} (script)'};
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(_checking ? 'Checking…' : 'Final check', style: t.headline),
       const SizedBox(height: 10),
@@ -381,6 +432,32 @@ class _PlanCard extends StatelessWidget {
             ),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+/// One choice of a small segmented group (a rounded box; the chosen one outlined).
+class _Choice extends StatelessWidget {
+  const _Choice({super.key, required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Brand.strong(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: selected ? accent : CupertinoColors.systemGrey4, width: selected ? 2 : 1),
+          color: selected ? accent.withValues(alpha: 0.06) : null,
+        ),
+        child: Text(label, style: MacosTheme.of(context).typography.body),
       ),
     );
   }

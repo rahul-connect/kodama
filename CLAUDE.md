@@ -12,6 +12,7 @@ the relevant spec section first.
 | `app/` | Flutter macOS app (M4): starts the engine, keys in the Keychain, library/queue with live progress. No dubbing logic. See `app/CLAUDE.md`. |
 | `docs/PRODUCT_SPEC.md` | What we build, principles, milestones. |
 | `docs/API.md` | The engine ↔ app contract (v1, implemented in M3). |
+| `docs/PERMISSIONS.md` | M7d: every system / Google prompt, when and how often, the Kodama screen before it, what happens on a refusal; the Keychain signing trade-off. |
 | `docs/POC_SPEC.md` | The original proof-of-concept spec (history). |
 | `input/ work/ output/ glossary/ settings/ .env` | User data at the repo root (gitignored, except `glossary/`). **Never delete or rewrite these** as part of code changes. |
 
@@ -36,6 +37,7 @@ uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <
 cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
 app/tool/install_dev_app.sh  # build the app into ~/Applications (dev: uses this repo's engine)
 app/tool/build_release_mac.sh  # M7b: universal Kodama-mac.dmg that works without this repo (app/build/dist/)
+app/tool/make_signing_cert.sh  # M7d, once per Mac: the stable self-signed signature (Keychain access survives updates)
 uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
 ```
 
@@ -44,7 +46,8 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
   root `pyproject.toml`. mlx-whisper, faster-whisper (CTranslate2) and ONNX are fine.
 - `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows) and the release on tags `v*`
   (Kodama-mac.dmg + Kodama-Setup-windows.exe on the GitHub Release). Not pushed anywhere yet.
-- Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) live in `.env` locally and in Colab Secrets. They
+- Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`; M7d also `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`,
+  `CUSTOM_LLM_API_KEY`) live in `.env` locally (dev), the app's Keychain items and Colab Secrets. They
   never go into a job zip, a log or a commit.
 - Keep summaries short; put long outputs in files.
 - **Real GPU tests use only the 60–120 s test clips below, never full episodes.**

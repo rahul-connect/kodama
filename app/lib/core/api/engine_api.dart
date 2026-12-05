@@ -124,6 +124,21 @@ abstract class EngineApi {
   Future<Uint8List> clipAudio(String id, String clip);
   Future<List<SeriesName>> seriesNames(String id);
   Future<List<SeriesName>> setSeriesNames(String id, Map<String, String?> say);
+
+  /// M7d: the language-model providers (`GET /v1/llm`).
+  Future<LlmInfo> llm();
+
+  /// `PUT /v1/llm`: any of order, models, custom.
+  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel});
+
+  /// Ollama / LM Studio running on this computer (`GET /v1/llm/local`).
+  Future<List<LocalServer>> localLlms();
+
+  /// `GET /v1/health`: the engine's self-check.
+  Future<HealthInfo> health();
+
+  /// `POST /v1/repair`: what the engine can fix itself (e.g. a model).
+  Future<HealthInfo> repair(List<String> items);
 }
 
 class HttpEngineApi implements EngineApi {
@@ -381,4 +396,28 @@ class HttpEngineApi implements EngineApi {
   @override
   Future<String> warmup() =>
       _call(() => _dio.post('/gpu/warmup', data: {'gpu': 'colab'}), (d) => _map(d)['status'] as String? ?? '');
+
+  @override
+  Future<LlmInfo> llm() => _call(() => _dio.get('/llm'), (d) => LlmInfo.fromJson(_map(d)));
+
+  @override
+  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel}) =>
+      _call(
+          () => _dio.put('/llm', data: {
+                'order': ?order,
+                'models': ?models,
+                if (customUrl != null || customModel != null) 'custom': {'url': customUrl, 'model': customModel},
+              }),
+          (d) => LlmInfo.fromJson(_map(d)));
+
+  @override
+  Future<List<LocalServer>> localLlms() => _call(() => _dio.get('/llm/local'),
+      (d) => [for (final s in (_map(d)['servers'] as List?) ?? const []) LocalServer.fromJson(_map(s))]);
+
+  @override
+  Future<HealthInfo> health() => _call(() => _dio.get('/health'), (d) => HealthInfo.fromJson(_map(d)));
+
+  @override
+  Future<HealthInfo> repair(List<String> items) => _call(() => _dio.post('/repair', data: {'items': items},
+      options: Options(receiveTimeout: const Duration(minutes: 5))), (d) => HealthInfo.fromJson(_map(d)));
 }

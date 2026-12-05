@@ -286,7 +286,53 @@ async def put_keys(request: web.Request) -> web.Response:
     try:
         return web.json_response({"keys": appkeys.put(b)})
     except appkeys.BadKey as e:
-        raise service.BadRequest("bad_key", str(e), "Send {\"gemini\": \"...\", \"groq\": \"...\", \"kaggle\": \"...\"}.") from None
+        raise service.BadRequest("bad_key", str(e), "Send keys by name, e.g. {\"gemini\": \"...\"}.") from None
+
+
+@routes.get(f"/{API}/llm")
+async def get_llm(request: web.Request) -> web.Response:
+    """M7d: the language-model providers, their order, limits and set-up state."""
+    from . import llm_providers as lp  # noqa: PLC0415
+
+    return web.json_response(await in_thread(lambda: lp.describe(Meter())))
+
+
+@routes.put(f"/{API}/llm")
+async def put_llm(request: web.Request) -> web.Response:
+    from . import llm_providers as lp  # noqa: PLC0415
+
+    b = await body(request)
+    try:
+        lp.put_settings(b)
+    except lp.BadSettings as e:
+        raise service.BadRequest("bad_option", str(e), "Check the providers and the server address.") from None
+    return web.json_response(await in_thread(lambda: lp.describe(Meter())))
+
+
+@routes.get(f"/{API}/llm/local")
+async def llm_local(request: web.Request) -> web.Response:
+    """M7d: Ollama / LM Studio running on this computer."""
+    from . import llm_providers as lp  # noqa: PLC0415
+
+    return web.json_response({"servers": await in_thread(lp.detect_local)})
+
+
+@routes.get(f"/{API}/health")
+async def get_health(request: web.Request) -> web.Response:
+    from .core import health  # noqa: PLC0415
+
+    return web.json_response(await in_thread(health.check))
+
+
+@routes.post(f"/{API}/repair")
+async def post_repair(request: web.Request) -> web.Response:
+    from .core import health  # noqa: PLC0415
+
+    b = await body(request)
+    items = b.get("items")
+    if items is not None and (not isinstance(items, list) or not all(isinstance(i, str) for i in items)):
+        raise service.BadRequest("bad_option", "items must be a list of problem ids.", "Use the ids from GET /v1/health.")
+    return web.json_response(await in_thread(health.repair, items))
 
 
 @routes.post(f"/{API}/jobs")

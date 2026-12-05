@@ -1,6 +1,9 @@
-"""One way to ask an LLM for structured JSON, with the same fallback order everywhere:
+"""One way to ask an LLM for structured JSON, with the same fallback order everywhere.
 
-  Gemini best (GEMINI_MODEL) -> Gemini second -> Groq (GROQ_API_KEY) -> Gemini flash-lite
+M7d: the order is the user's (llm_providers.settings(): Settings → Language models); each provider that is set
+up joins the chain in that order. Gemini expands to best -> second, and its flash-lite model goes last. Default
+(nothing chosen): Gemini best -> Gemini second -> Groq -> OpenRouter -> OpenAI -> Anthropic -> own server ->
+Gemini flash-lite, each only when it has a key (own server: an address + model).
 
 Gemini gets the whole request. Groq's free plan allows ~8,000 tokens a minute, so for Groq
 the items are split into requests that fit (each answer is a list, the parts are joined),
@@ -11,6 +14,7 @@ A flash-lite answer counts as weak (provisional); Groq and the larger Gemini mod
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from typing import Any, Callable
@@ -23,9 +27,11 @@ from .adapt import EXHAUSTED, FALLBACK_MODELS, _client, model_name
 
 sys.path.insert(0, str(COLAB_DIR))
 import groq_rest  # noqa: E402  (shared with the Colab worker)
+from . import llm_providers as lp  # noqa: E402
 
 LITE = "gemini-3.5-flash-lite"
 LOG: list[dict] = []  # {"step", "provider", "requests"}
+OUT: set[str] = set()  # M7d providers out of quota in this run
 GROQ_OUT: set[str] = set()  # "quota" once the daily quota is gone: not asked again this run
 _GEMINI: list = []  # one client for the whole run (a temporary one is closed before its request is sent)
 GEMINI_FAIL: dict[str, str] = {}  # Gemini model -> why its last request failed, in plain words (shown in warnings)
@@ -74,19 +80,39 @@ def groq_key() -> str | None:
     return os.environ.get("GROQ_API_KEY") or None
 
 
+def gemini_key() -> str | None:
+    if not os.environ.get("GEMINI_API_KEY"):
+        from dotenv import load_dotenv  # noqa: PLC0415
+
+        load_dotenv(DATA_ROOT / ".env")
+    return os.environ.get("GEMINI_API_KEY") or None
+
+
 def chain() -> list[tuple[str, str]]:
-    """[(kind, model)] in fallback order."""
-    best = model_name()
-    second = next(m for m in FALLBACK_MODELS if m != best and "lite" not in m)
-    out = [("gemini", best), ("gemini", second)]
-    if groq_key() and "quota" not in GROQ_OUT:
-        out.append(("groq", groq_rest.MODEL))
-    out.append(("gemini", LITE))
+    """[(kind, model)] in fallback order: the user's order, only providers that are set up and not out of quota."""
+    s = lp.settings()
+    out: list[tuple[str, str]] = []
+    gem = False
+    for kind in s["order"]:
+        if kind == "gemini":
+            if not gemini_key():
+                continue
+            best = model_name()
+            second = next(m for m in FALLBACK_MODELS if m != best and "lite" not in m)
+            out += [("gemini", best), ("gemini", second)]
+            gem = True
+        elif kind == "groq":
+            if groq_key() and "quota" not in GROQ_OUT and not lp.out_until("groq"):
+                out.append(("groq", groq_rest.MODEL))
+        elif lp.configured(kind, s) and kind not in OUT and not lp.out_until(kind):
+            out.append((kind, lp.model_for(kind, s) or ""))
+    if gem:
+        out.append(("gemini", LITE))
     return out
 
 
 def label(kind: str, model: str) -> str:
-    return f"groq/{model}" if kind == "groq" else model
+    return model if kind == "gemini" else f"{kind}/{model}"
 
 
 def is_weak(provider: str) -> bool:
@@ -118,6 +144,8 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
     `skip(provider)` can rule a provider out (e.g. a weak one when a strong answer is cached).
     Raises RuntimeError when every provider failed in every round."""
     last: Exception | None = None
+    if not chain():
+        raise RuntimeError(f"{step}: no language model is set up (LLM_NONE)")
     for rnd in range(rounds):
         for kind, model in chain():
             name = label(kind, model)
@@ -134,6 +162,16 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                                                           config=types.GenerateContentConfig(**cfg))
                     out = r.parsed if isinstance(r.parsed, schema) else schema.model_validate_json(r.text or "")
                     n = 1
+                elif kind != "groq":
+                    js = schema.model_json_schema()
+                    mt = _max_tokens(len(items), out_per_item) + (2000 if kind == "openai" else 0)
+                    if kind == "anthropic":
+                        d = lp.anthropic_json(system, render(items), js, schema.__name__, temperature, mt,
+                                              log=lambda m: print("  " + m))
+                    else:
+                        d = lp.openai_json(kind, system, render(items), js, schema.__name__, temperature, mt,
+                                           log=lambda m: print("  " + m))
+                    out, n = schema.model_validate(d), 1
                 else:
                     parts = _groq_parts(items, render, system, out_per_item)
                     got: list[Any] = []
@@ -160,6 +198,10 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                         EXHAUSTED.add(model)
                 if kind == "groq" and "quota exhausted" in str(e):
                     GROQ_OUT.add("quota")
+                    m = re.search(r"for (\d+) min", str(e))
+                    lp.mark_out("groq", 60 * float(m[1]) if m else 3600, "quota")
+                if isinstance(e, lp.QuotaOut):
+                    OUT.add(kind)
                 print(f"  {step}: {name}: {type(e).__name__}: {str(e)[:110]}")
                 _meter(name, 1, False, step)  # a failed request still uses quota
         if rnd + 1 < rounds:

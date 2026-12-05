@@ -46,6 +46,9 @@ class AppPrefs {
   final String? uvPath;
 
   String get gpu => gpuOrder.isEmpty ? 'manual' : gpuOrder.first;
+
+  /// M7d: no GPU provider is chosen: dubbing explains what to set up; "Only English subtitles" still works.
+  bool get noGpu => gpuOrder.isEmpty;
   List<String> get fallback => gpuOrder.length > 1 ? gpuOrder.sublist(1) : const [];
 }
 
@@ -61,11 +64,9 @@ class Prefs extends _$Prefs {
     final legacy = sp.getString('gpu_provider'); // M4a stored only the default
     return AppPrefs(
       outputDir: sp.getString(_out) ?? defaultOutputDir(),
-      gpuOrder: order != null && order.isNotEmpty
-          ? order
-          : legacy != null
-              ? [legacy, ...allGpuProviders.where((p) => p != legacy)]
-              : const ['colab', 'kaggle', 'manual'],
+      // M7d: may be empty (no GPU provider chosen)
+      gpuOrder: order ??
+          (legacy != null ? [legacy, ...allGpuProviders.where((p) => p != legacy)] : const ['colab', 'kaggle', 'manual']),
       quality: sp.getString(_q) ?? 'fast',
       setupDone: sp.getBool(_done) ?? false,
       engineDir: sp.getString(_dir),

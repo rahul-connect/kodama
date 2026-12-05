@@ -68,6 +68,10 @@ def test(pid: str) -> dict:
                         f"Check the key (copy it again from {site}).", source=src.get(pid))
         return _bad(pid, "unreachable", f"Could not reach {name} ({msg or code}).",
                     "Check the internet connection and try again.", source=src.get(pid))
+    from .. import llm_providers as lp  # noqa: PLC0415
+
+    if pid in lp.KINDS:
+        return {**lp.test(pid), "source": src.get(pid)}
     if pid not in gpus.PROVIDERS:
         return _bad(pid, "unknown_provider", f"There is no provider called {pid!r}.", "Use gemini, groq or a GPU provider.")
     prov = gpus.get(pid)

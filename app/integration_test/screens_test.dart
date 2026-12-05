@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/engine/engine_supervisor.dart';
 import 'package:aidub_studio/core/engine/runtime.dart';
 import 'package:aidub_studio/core/ui/brand.dart';
@@ -273,6 +274,49 @@ void main() {
                   detail: 'Prepared 61 packages in 2m 12s')));
       router.go('/setup');
       await capture(tester, '${label}_setup_installing');
+    });
+  }
+
+  // M7d: works with the user's computer and choices.
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('screens: language models, no GPU, repair ($label)', (tester) async {
+      final api = demoApi()
+        ..llmConfigured = {}
+        ..local = const [LocalServer(id: 'ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', models: ['qwen3:8b'])]
+        ..healthInfo = const HealthInfo(ok: false, problems: [
+          HealthProblem(id: 'ffprobe', message: 'The video tool ffprobe is missing or does not start.',
+              action: 'Press Repair: Kodama downloads its tools again.', repair: 'runtime'),
+        ]);
+      final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), api: api, dark: dark);
+      router.go('/settings');
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_settings_llm');
+      router.go('/library');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add-videos')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_library_setup_needed');
+    });
+    testWidgets('screens: broken runtime ($label)', (tester) async {
+      final router = await pumpApp(tester, AppWindow.minSize,
+          dark: dark,
+          status: const EngineStatus(EnginePhase.needsRepair,
+              message: 'Some of Kodama\'s tools are missing or damaged.',
+              action: 'Press Repair. It downloads them again into Kodama\'s own folder; your videos, jobs and keys stay.',
+              detail: 'The video tool ffmpeg is missing.\nPython is missing.'));
+      router.go('/library');
+      await capture(tester, '${label}_library_repair');
+    });
+    testWidgets('screens: uninstall ($label)', (tester) async {
+      final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2600), dark: dark);
+      router.go('/settings');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('advanced')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('uninstall')));
+      await tester.tap(find.byKey(const Key('uninstall')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_uninstall');
     });
   }
 }

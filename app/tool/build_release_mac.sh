@@ -1,6 +1,7 @@
 #!/bin/bash
 # Kodama release build for macOS (M7b): one universal app (Apple silicon + Intel) that works without this repo,
-# ad-hoc signed, in build/dist/Kodama-mac.dmg (with an Applications shortcut).
+# signed with the stable Kodama certificate when there is one (M7d, tool/signing.sh; else ad hoc), in
+# build/dist/Kodama-mac.dmg (with an Applications shortcut).
 #   app/tool/build_release_mac.sh            # from anywhere; needs flutter, uv, curl, hdiutil
 # The app bundles the engine's source (+ uv.lock) and uv; on first run it installs Python, the engine's packages and
 # ffmpeg into ~/Library/Application Support/Kodama/runtime (lib/core/engine/runtime.dart).
@@ -45,10 +46,12 @@ done
 lipo -create "$CACHE/aarch64/uv" "$CACHE/x86_64/uv" -output "$RES/bin/uv"
 chmod +x "$RES/bin/uv"
 
-# 4. Ad-hoc signature (no Apple Developer ID yet): uv first, then the whole app.
-codesign --force --sign - "$RES/bin/uv"
-codesign --force --deep --sign - "$APP"
+# 4. Signature (no Apple Developer ID yet): the stable self-signed one when available (Keychain access survives
+#    updates), else ad hoc. uv first, then the whole app.
+source "$APP_DIR/tool/signing.sh"
+kodama_sign "$RES/bin/uv" "$APP"
 codesign --verify --deep --strict "$APP"
+codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /Designated requirement: /p'
 echo "Architectures: $(lipo -archs "$APP/Contents/MacOS/Kodama") (app), $(lipo -archs "$RES/bin/uv") (uv)"
 
 # 5. The disk image: Kodama.app + an Applications shortcut.

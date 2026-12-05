@@ -10,7 +10,9 @@ import 'runtime.dart';
 
 /// `needsInstall`: a release build whose runtime is not installed yet (the setup wizard asks first);
 /// `installing`: installing or updating it ([EngineStatus.progress]).
-enum EnginePhase { starting, running, restarting, failed, stopping, stopped, needsInstall, installing }
+/// `needsRepair` (M7d): the runtime of this version is installed but something is missing or damaged; the
+/// library shows what and a Repair button (nothing is downloaded before the user presses it).
+enum EnginePhase { starting, running, restarting, failed, stopping, stopped, needsInstall, installing, needsRepair }
 
 class EngineStatus {
   const EngineStatus(this.phase, {this.connection, this.message = '', this.action, this.detail, this.progress});
@@ -85,6 +87,12 @@ class EngineSupervisor {
     final rt = dir == null ? l.runtime : null;
     if (rt != null) {
       if (!rt.ready) {
+        if (rt.broken) {
+          return _set(EngineStatus(EnginePhase.needsRepair,
+              message: 'Some of Kodama\'s tools are missing or damaged.',
+              action: 'Press Repair. It downloads them again into Kodama\'s own folder; your videos, jobs and keys stay.',
+              detail: rt.problems().join('\n')));
+        }
         // A new app version updates its runtime by itself; the first install waits for the user (setup wizard).
         if (!rt.outdated) {
           return _set(const EngineStatus(EnginePhase.needsInstall,

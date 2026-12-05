@@ -7,6 +7,7 @@ import 'package:aidub_studio/core/platform/words.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/permissions/permissions.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
@@ -157,7 +158,7 @@ class KeyRow extends ConsumerWidget {
         ),
         const SizedBox(width: 4),
       ],
-      TestButton(name, beforeTest: () => saveKeys(ref, {name: controller})),
+      TestButton(name, beforeTest: () => saveKeys(ref, {name: controller}, context: context)),
     ]);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -186,20 +187,31 @@ class KeyRow extends ConsumerWidget {
 }
 
 /// Write the typed keys (non-empty fields only) to the Keychain and hand them to the engine again.
-Future<void> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields) async {
+/// M7d: the first time, a short Kodama screen says where keys are kept before macOS is involved (pass [context]).
+/// Returns false when nothing was saved ("Not now", or the Keychain refused).
+Future<bool> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields, {BuildContext? context}) async {
+  if (fields.values.every((c) => c.text.trim().isEmpty)) return true;
+  if (context != null && !await explainOnce(context, ref, Perm.keychain)) return false;
   final store = ref.read(keysStoreProvider);
   var changed = false;
-  for (final e in fields.entries) {
-    final v = e.value.text.trim();
-    if (v.isEmpty) continue;
-    await store.write(e.key, v);
-    e.value.clear();
-    changed = true;
+  try {
+    for (final e in fields.entries) {
+      final v = e.value.text.trim();
+      if (v.isEmpty) continue;
+      await store.write(e.key, v);
+      e.value.clear();
+      changed = true;
+    }
+  } on KeychainDenied catch (e) {
+    ref.read(keychainGateProvider.notifier).deny(cancelled: e.cancelled);
+    return false;
   }
+  if (changed) await ref.read(keychainGateProvider.notifier).saved();
   if (changed) {
     ref.invalidate(keyHandoverProvider);
     await ref.read(keyHandoverProvider.future);
   }
+  return true;
 }
 
 /// Sign in to Colab: the engine opens Google's page, the user pastes back the code.
@@ -244,6 +256,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
   Future<void> _go({String? code}) async {
     final api = ref.read(engineApiProvider);
     if (api == null) return;
+    if (code == null && !await explainOnce(context, ref, Perm.colabSignIn)) return;
     setState(() => _busy = true);
     try {
       final s = await api.colabSignIn(code: code);

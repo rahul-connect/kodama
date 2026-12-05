@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:aidub_studio/core/permissions/permissions.dart';
+
 import 'fakes.dart';
 
 const conn = EngineConnection(port: 1234, token: 't');
@@ -29,6 +31,7 @@ Future<List<Override>> fakeScope({
   EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
   Map<String, Object> prefs = const {},
   HardwareFacts hardware = fakeHardware,
+  BuildIdentity identity = const BuildIdentity(adHoc: false, build: 'test'),
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -42,6 +45,8 @@ Future<List<Override>> fakeScope({
     keysStoreProvider.overrideWithValue(keys ?? FakeKeysStore()),
     hardwareProvider.overrideWith((ref) async => hardware),
     runtimePathsProvider.overrideWithValue(null),
+    // M7d: how the app is signed (no codesign call in tests); a test may override it again
+    buildIdentityProvider.overrideWith((ref) async => identity),
   ];
 }
 

@@ -45,6 +45,7 @@ def plain(text: str) -> str:
 
 GPU_SETTINGS = "Settings → Where voices are made"
 KEYS = "Settings → Accounts and keys"
+LLMS = "Settings → Language models"
 DISK_WORDS = ("Your Mac is almost out of disk space.",
               "Free some space (Settings → Storage can delete old work files), then press Try again.")
 
@@ -57,14 +58,16 @@ def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
         return ("There is no internet connection.",
                 "Check your Wi-Fi, then press Try again. A dub already running on the GPU goes on by itself.")
     if code == "llm_quota":
-        return ("Today's free Gemini and Groq requests are used up.",
-                "Press Try again in an hour or tomorrow (Gemini starts again at midnight Pacific time). "
-                f"A Groq key ({KEYS}) adds more free requests.")
+        return ("Today's free language-model requests are used up.",
+                "The job goes on by itself when they come back (Gemini starts again at midnight Pacific time). "
+                f"Another provider in {LLMS} (Groq and OpenRouter have free keys) adds more requests.")
     if code == "llm_unavailable":
-        return ("The language models (Gemini, Groq) did not answer: they are busy right now.",
-                "Press Try again in a few minutes.")
+        return ("The language models did not answer: they are busy right now.",
+                f"Press Try again in a few minutes, or add another provider in {LLMS}.")
     if code == "llm_key_missing":
-        return ("There is no Gemini key.", f"Add one in {KEYS} (free at aistudio.google.com), then press Try again.")
+        return ("No language model is set up, and dubbing needs one to write the English script.",
+                f"Add one in {LLMS} (Gemini and Groq have free keys, or use Ollama on this computer), "
+                "then press Try again.")
     if code == "gpu_quota_exhausted" and who == "Kaggle":
         return ("Your weekly Kaggle GPU hours are used up.",
                 f"They come back with Kaggle's weekly reset. Colab can run it meanwhile: pick it in {GPU_SETTINGS}, "
@@ -78,6 +81,10 @@ def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
                 f"Make a new key at kaggle.com → Settings → API, paste it in {KEYS}, then press Try again.")
     if code in ("gpu_auth_expired", "gpu_auth_missing"):
         return ("You are signed out of Colab.", f"Sign in again in {KEYS}, then press Try again.")
+    if code == "folder_denied":
+        return ("macOS did not allow Kodama to open the folder this video is in.",
+                "Open System Settings → Privacy & Security → Files and Folders, switch on the folder under Kodama, "
+                "then press Try again. Or move the video to another folder (e.g. Movies) and add it again.")
     if code == "disk_full":
         return DISK_WORDS
     if code == "disk_low":

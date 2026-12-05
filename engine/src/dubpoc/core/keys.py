@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 import threading
 
-NAMES = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "kaggle": "KAGGLE_API_TOKEN"}
+NAMES = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY",
+         "anthropic": "ANTHROPIC_API_KEY", "openrouter": "OPENROUTER_API_KEY", "custom": "CUSTOM_LLM_API_KEY",
+         "kaggle": "KAGGLE_API_TOKEN"}
 _lock = threading.Lock()
 _from_app: set[str] = set()
 _before: dict[str, str | None] = {}  # the value (e.g. from .env) an app key replaced; back when cleared

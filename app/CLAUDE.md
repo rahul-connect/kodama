@@ -85,8 +85,9 @@ start; the engine keeps them in memory. They are never in shared_preferences, a 
 line or the process environment the app builds. The engine answers only where each key comes from.
 Keychain items live under the service "Kodama"; `KeysStore` moves old "AIDubStudio" items once and deletes each old
 item only after the new one reads back (macOS only). Windows: flutter_secure_storage keeps its AES key in Credential
-Manager and the encrypted values in the app's folder. Dev builds are signed ad hoc, so after a rebuild macOS may ask once to let the new build read the
-Keychain items ("Always Allow").
+Manager and the encrypted values in the app's folder. Builds signed with the stable certificate (`tool/make_signing_cert.sh`) keep Keychain access across
+updates; ad-hoc builds make macOS ask once after each rebuild, and the app says so first (Keychain gate).
+M7d adds OpenAI / Anthropic / OpenRouter / custom-server keys, stored the same way.
 
 ## Window size and layout
 

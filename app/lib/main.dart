@@ -1,5 +1,6 @@
 import 'core/ui/brand.dart';
 import 'dart:async';
+import 'dart:io' show exit;
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
@@ -13,10 +14,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/router.dart';
 import 'core/engine/engine_providers.dart';
 import 'core/prefs/app_prefs.dart';
+import 'core/uninstall.dart';
+import 'features/settings/data/keys_store.dart';
 import 'features/settings/application/key_handover.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (args.contains('--uninstall')) {
+    // Windows uninstaller (tool/windows/kodama.iss): the same removal as Settings → Uninstall, without a window.
+    final prefs = await SharedPreferences.getInstance();
+    await Uninstaller(keys: KeysStore(), prefs: prefs).run({'app_data', 'keys', 'models'});
+    exit(0);
+  }
   await const MacosWindowUtilsConfig().apply();
   MediaKit.ensureInitialized(); // the review player (mpv)
   final prefs = await SharedPreferences.getInstance();

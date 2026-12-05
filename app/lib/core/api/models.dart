@@ -2,6 +2,7 @@
 /// the app reads only the fields documented there and ignores the rest.
 library;
 
+export 'llm_models.dart';
 export 'review_models.dart';
 export 'series_models.dart';
 export 'source_models.dart';

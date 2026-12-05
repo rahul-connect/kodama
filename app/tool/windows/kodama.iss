@@ -46,6 +46,11 @@ Name: "{autodesktop}\Kodama"; Filename: "{app}\Kodama.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\Kodama.exe"; Description: "{cm:LaunchProgram,Kodama}"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; M7d: the app removes what it added itself (its folder with the tools, jobs, voices and settings, its Credential
+; Manager items, the helper models) — the same code as Settings → Uninstall Kodama. Dubbed videos stay.
+Filename: "{app}\Kodama.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "KodamaCleanup"
+
 [UninstallDelete]
-; Kodama's own tools (Python, packages, ffmpeg: about 2.5 GB). The user's jobs, voices and dubbed videos stay.
-Type: filesandordirs; Name: "{userappdata}\Kodama\runtime"
+; In case the app could not run: its tools and data folder (the user's dubbed videos are elsewhere and stay).
+Type: filesandordirs; Name: "{userappdata}\Kodama"

@@ -26,7 +26,8 @@ class RuntimeInstallPanel extends ConsumerWidget {
   final EngineStatus status;
 
   static bool shows(EngineStatus? s) =>
-      s != null && (s.phase == EnginePhase.needsInstall || s.phase == EnginePhase.installing);
+      s != null &&
+      (s.phase == EnginePhase.needsInstall || s.phase == EnginePhase.installing || s.phase == EnginePhase.needsRepair);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -45,7 +46,21 @@ class RuntimeInstallPanel extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (status.phase == EnginePhase.needsInstall) ...[
+          if (status.phase == EnginePhase.needsRepair) ...[
+            Text(status.message, key: const Key('runtime-repair-title'), style: t.headline),
+            const SizedBox(height: 4),
+            for (final line in (status.detail ?? '').split('\n').where((l) => l.trim().isNotEmpty))
+              WarningLine(line, style: t.body),
+            const SizedBox(height: 4),
+            Text(status.action ?? '', style: t.body),
+            const SizedBox(height: 8),
+            AppButton(
+              key: const Key('runtime-repair-go'),
+              controlSize: ControlSize.large,
+              onPressed: () => ref.read(engineSupervisorProvider).install(),
+              child: const Text('Repair'),
+            ),
+          ] else if (status.phase == EnginePhase.needsInstall) ...[
             Text('Install Kodama\'s tools', style: t.headline),
             const SizedBox(height: 4),
             Text(

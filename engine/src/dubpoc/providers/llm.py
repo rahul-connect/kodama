@@ -7,7 +7,6 @@ core.usage.record_llm; this class reads that meter back for status and pre-fligh
 
 from __future__ import annotations
 
-import os
 from abc import ABC, abstractmethod
 from typing import Any, Callable
 
@@ -51,10 +50,8 @@ class ChainLLM(LLMProvider):
         from .. import llm  # noqa: PLC0415
 
         out = super().status(meter)
-        gemini = bool(os.environ.get("GEMINI_API_KEY"))
-        for p in out:
-            p["status"] = ("ready" if llm.groq_key() else "no_key") if p["id"].startswith("groq/") else \
-                ("ready" if gemini else "no_key")
+        for p in out:  # M7d: the chain holds only providers that are set up
+            p["status"] = "ready"
         return out
 
 

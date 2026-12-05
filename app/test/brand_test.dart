@@ -240,7 +240,10 @@ void main() {
   test('keys saved before the rename move to the Kodama Keychain items once', () async {
     final now = MemStorage(), old = MemStorage({'key.gemini': 'g-old', 'key.kaggle': 'k-old'});
     final store = KeysStore(now, old);
-    expect(await store.readAll(), {'gemini': 'g-old', 'groq': null, 'kaggle': 'k-old'});
+    expect(await store.readAll(), {
+      'gemini': 'g-old', 'groq': null, 'openai': null, 'anthropic': null, 'openrouter': null, 'custom': null,
+      'kaggle': 'k-old',
+    });
     expect(old.values, isEmpty);
     await store.write('gemini', 'g-new');
     final stale = MemStorage({'key.gemini': 'stale'});

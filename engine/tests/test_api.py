@@ -261,7 +261,7 @@ def test_keys_in_memory_only(api, tmp_path):
             r = await c.put("/v1/keys", headers=H, json={"gemini": None})
             assert (await r.json())["keys"]["gemini"] in (None, "env")
             assert (await (await c.get("/v1/keys", headers=H)).json())["keys"]["groq"] == "app"
-            r = await c.put("/v1/keys", headers=H, json={"openai": "x"})
+            r = await c.put("/v1/keys", headers=H, json={"nope": "x"})
             assert r.status == 400 and (await r.json())["error"]["code"] == "bad_key"
             r = await c.put("/v1/keys", headers=H, json={"groq": "a\nb"})
             assert r.status == 400

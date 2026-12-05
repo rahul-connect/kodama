@@ -64,7 +64,7 @@ file paths, job ids or commands (the CLI prints the full text; the job's log has
 
 Job errors (in `job.error` and in `error` events) also use these codes:
 - `cancelled`, `llm_key_missing`, `llm_unavailable`, `llm_quota`, `no_internet`, `disk_low`, `disk_full`,
-  `ffmpeg_missing`, `no_subtitles`, `<step>_failed`
+  `ffmpeg_missing`, `no_subtitles`, `folder_denied` (M7d: macOS did not allow opening the video's folder), `<step>_failed`
 - GPU: `gpu_auth_expired`, `gpu_auth_missing`, `gpu_quota_exhausted`, `gpu_unavailable` (no GPU of that
   type, or another Colab runtime is still running), `gpu_terms`, `gpu_account`
 - Remote run: `gpu_run_lost` (starting again resumes from the saved cache), `gpu_run_failed`,
@@ -104,7 +104,9 @@ GPU provider `status`: `ready`, `unavailable` (tool or token missing: see `messa
 The app hands its API keys (from the OS keychain) to the engine after every start. The engine keeps
 them **in memory only**: never on disk, in a log, a job zip, a command line or a response. Steps it
 runs get them through their environment; an app key wins over the same key in `.env` (dev only).
-Names: `gemini` (`GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `kaggle` (`KAGGLE_API_TOKEN`).
+Names: `gemini` (`GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `kaggle` (`KAGGLE_API_TOKEN`); M7d also `openai`
+(`OPENAI_API_KEY`), `anthropic` (`ANTHROPIC_API_KEY`), `openrouter` (`OPENROUTER_API_KEY`), `custom`
+(`CUSTOM_LLM_API_KEY`, optional key of the user's own OpenAI-compatible server).
 A string sets a key; `null` or `""` removes the app's value. Keys not in the body stay as they are.
 ```json
 {"gemini": "AIza…", "groq": "gsk_…", "kaggle": null}
@@ -115,6 +117,45 @@ environment) or `null` (missing). Never the values.
 {"keys": {"gemini": "app", "groq": "app", "kaggle": null}}
 ```
 Errors: `400 bad_key` (unknown name, not a string, not key-like).
+
+### Language models (M7d): `GET|PUT /v1/llm` · `GET /v1/llm/local`
+Which LLM providers write the dub script (and translate, name, judge speakers), in the user's order. The user
+needs only one. A provider is asked only when it is `on` and `configured` (a key; `custom`: a URL and a model), in
+`order`; Gemini expands to its best → second model and its flash-lite model goes last. Default (no choice made):
+`gemini, groq, openrouter, openai, anthropic, custom`. A long 429 (the daily quota) takes a provider out until it
+resets (`out_until`, Unix time); short ones are waited out.
+```json
+{"order": ["gemini", "groq"], "ready": ["gemini"],
+ "custom": {"url": "http://127.0.0.1:11434/v1", "model": "qwen3:8b", "name": null},
+ "providers": [
+  {"id": "gemini", "label": "Google Gemini", "description": "Google's models. A free key …", "site": "aistudio.google.com",
+   "key_name": "gemini", "needs_key": true, "has_key": true, "on": true, "configured": true,
+   "model": null, "default_model": null, "free": true,
+   "limits": {"rpm": 10, "rpd": 250, "tpm": 250000, "tpd": null}, "limits_text": "Free tier: 10 requests a minute, 250 a day, 250,000 tokens a minute.",
+   "quality_note": null, "local": false, "requests_today": 12, "out_until": null}, …]}
+```
+- `id`: `gemini`, `groq`, `openai`, `anthropic`, `openrouter`, `custom` (any OpenAI-compatible server: Ollama,
+  LM Studio, …). `key_name`: the name for `PUT /v1/keys`. `needs_key: false` for `custom`.
+- `limits`: published free-tier limits (null fields: not published; `limits: null`: paid per use).
+- `quality_note`: set for a model on this computer (small local models translate worse).
+`PUT /v1/llm` takes any of `{"order": [ids in use, first tried first], "models": {"openai": "gpt-5-mini", "anthropic": null},
+"custom": {"url": "http://127.0.0.1:11434/v1", "model": "qwen3:8b"}}` (`null` model = the default) and answers like
+`GET`. Errors: `400 bad_option`.
+`GET /v1/llm/local` → `{"servers": [{"id": "ollama", "name": "Ollama", "url": "http://127.0.0.1:11434/v1", "models": ["qwen3:8b"]}]}`:
+Ollama / LM Studio running on this computer right now (empty list when none).
+Dubbing without any ready provider fails with `llm_key_missing` ("No language model is set up").
+
+### Self-check (M7d): `GET /v1/health` · `POST /v1/repair`
+What the engine needs on this computer, checked by the app on every start.
+```json
+{"ok": false, "problems": [
+  {"id": "ffprobe", "message": "The video tool ffprobe is missing or does not start.", "action": "Press Repair: …", "repair": "runtime"},
+  {"id": "vad_model", "message": "The small speech-detection model (2 MB) is not downloaded.", "action": "…", "repair": "engine", "minor": true}]}
+```
+- `repair`: `runtime` (the app reinstalls its tools: Python, packages, ffmpeg), `engine` (`POST /v1/repair` fixes
+  it), `null` (the user must act, e.g. a read-only disk). `minor`: not a blocker (`ok` stays true); missing models
+  are also downloaded by themselves when used.
+`POST /v1/repair` `{"items": ["vad_model"]}` → `{"fixed": [...], "failed": [{"id", "message", "action"}], "ok", "problems"}`.
 
 ### `POST /v1/jobs`
 Create one job per file. `options` are all optional:
@@ -446,7 +487,8 @@ Cleanup body: `{"items": ["gpu_downloads", "job_packages", "logs", "thumbnails"]
 → `{"freed_bytes": 76546048, "storage": <the usage as above>}`.
 
 ### `POST /v1/providers/{id}/test`
-Does a provider work right now? `id`: `gemini`, `groq` (a free call with the key), `colab` (is the Colab
+Does a provider work right now? `id`: `gemini`, `groq`, `openai`, `anthropic`, `openrouter` (a free call with the
+key), `custom` (does the server answer and have the chosen model; codes `not_set_up`, `model_missing`), `colab` (is the Colab
 login valid), `kaggle` (is the token accepted), `manual`, `local_nvidia`. Always `200`:
 ```json
 {"id": "gemini", "ok": true, "message": "Gemini accepted the key.", "action": null, "source": "app"}

@@ -23,6 +23,9 @@ import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
 import 'gpu_cache_section.dart';
+import 'keychain_notice.dart';
+import 'llm_section.dart';
+import 'uninstall_sheet.dart';
 import 'provider_widgets.dart';
 
 /// `GET /v1/storage`; refreshed after a cleanup.
@@ -256,17 +259,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           'The badge says where the key in use comes from.',
           style: t.caption1,
         ),
-        const SizedBox(height: 12),
-        for (final n in KeysStore.names)
-          KeyRow(name: n, controller: _keys[n]!, optional: n != 'gemini', onRemove: () => _removeKey(n)),
+        const SizedBox(height: 8),
+        const KeychainNotice(),
+        const SizedBox(height: 4),
+        _title(t, 'Language models'),
+        LlmSection(keys: _keys),
+        const SizedBox(height: 14),
+        Text('GPU accounts', style: t.headline),
+        const SizedBox(height: 8),
+        KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: true, onRemove: () => _removeKey('kaggle')),
         Row(
           children: [
             AppButton(
               key: const Key('save-keys'),
               controlSize: ControlSize.regular,
               onPressed: () async {
-                await saveKeys(ref, _keys);
-                if (mounted) setState(() => _saved = 'Saved in the ${PlatformWords.keyStore}.');
+                final ok = await saveKeys(ref, _keys, context: context);
+                if (mounted && ok) setState(() => _saved = 'Saved in the ${PlatformWords.keyStore}.');
               },
               child: const Text('Save keys'),
             ),
@@ -459,6 +468,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               child: const Text('Save and restart engine'),
             ),
           ),
+          const SizedBox(height: 16),
+          Text('Remove Kodama from this ${Platform.isWindows ? 'PC' : 'Mac'}: its tools, data, keys and the copies '
+              'it stored in your GPU accounts. Dubbed videos stay.', style: t.caption1),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AppButton(
+              key: const Key('uninstall'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () => showUninstall(context, ref),
+              child: const Text('Uninstall Kodama…'),
+            ),
+          ),
         ],
       ],
     );
@@ -637,7 +660,14 @@ class _GpuOrder extends ConsumerWidget {
       for (final s in ref.watch(systemInfoProvider).value?.gpuProviders ?? const <ProviderStatus>[]) s.id: s,
     };
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (order.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: WarningLine('None is chosen: videos cannot be dubbed until you tick one (Manual always works). '
+                '"Only English subtitles" still works.', key: Key('gpu-none')),
+          ),
         for (final (i, p) in [...order, ...off].indexed)
           Container(
             key: Key('gpu-row-$p'),
@@ -656,10 +686,8 @@ class _GpuOrder extends ConsumerWidget {
                     key: Key('gpu-on-$p'),
                     semanticLabel: 'Use ${names[p]}',
                     value: order.contains(p),
-                    // the last one in use cannot be switched off
-                    onChanged: order.contains(p) && order.length == 1
-                        ? null
-                        : (v) => n.setGpuOrder(v ? [...order, p] : order.where((x) => x != p).toList()),
+                    // M7d: every one can be switched off (then dubbing explains what to set up)
+                    onChanged: (v) => n.setGpuOrder(v ? [...order, p] : order.where((x) => x != p).toList()),
                   ),
                 ),
                 const SizedBox(width: 10),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:aidub_studio/core/ui/app_button.dart';
 import 'package:path/path.dart' as p;
@@ -13,7 +14,11 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
+import '../../../core/permissions/permissions.dart';
+import '../../settings/presentation/keychain_notice.dart';
+import '../../settings/presentation/llm_section.dart' show llmInfoProvider;
 import '../../shell/engine_banner.dart';
+import '../../shell/repair_notice.dart';
 import '../application/queue_controller.dart';
 import 'job_tile.dart';
 
@@ -117,9 +122,15 @@ class _QueueViewState extends ConsumerState<QueueView> {
         _editing = null;
       });
 
-  void _stage(Iterable<String> paths) {
+  Future<void> _stage(Iterable<String> paths) async {
     final videos = paths.where((f) => videoExtensions.contains(p.extension(f).toLowerCase())).toList();
     final skipped = paths.length - videos.length;
+    // M7d: a video in a folder macOS protects makes macOS ask once: say so first
+    if (videos.any((v) => isProtectedPath(v)) && !await explainOnce(context, ref, Perm.folders)) {
+      if (mounted) setState(() => _note = 'Not added. Add it again when you are ready, or move it to another folder.');
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       for (final v in videos) {
         if (!_staged.contains(v)) {
@@ -138,6 +149,21 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final prefs = ref.read(prefsProvider);
     final dir = await ref.read(desktopProvider).pickFolder(initial: prefs.outputDir);
     if (dir != null) await ref.read(prefsProvider.notifier).setOutputDir(dir);
+  }
+
+  /// M7d: what must be set up before dubbing (no GPU provider, no language model), or null.
+  String? _setupBlocker(AppPrefs prefs) {
+    if (_subsOnly) return null;
+    if (prefs.noGpu) {
+      return 'Choose where voices are made first (Settings → Where voices are made; Manual always works). '
+          '"Only English subtitles" works without it.';
+    }
+    final llm = ref.watch(llmInfoProvider).value;
+    if (llm != null && !llm.anyReady) {
+      return 'Set up a language model first (Settings → Language models): it writes the English script. '
+          'Gemini and Groq give free keys.';
+    }
+    return null;
   }
 
   Future<void> _dub() async {
@@ -207,6 +233,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
         padding: const EdgeInsets.all(20),
         children: [
           const EngineBanner(),
+          const KeychainNotice(inLibrary: true),
+          const RepairNotice(),
           _dropZone(t),
           if (_note != null)
             Padding(
@@ -407,6 +435,19 @@ class _QueueViewState extends ConsumerState<QueueView> {
           _seriesLine(t, i, f),
           if (_editing == f) _seriesEditor(t, f),
         ],
+        if (_setupBlocker(prefs) case final why?) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            WarningLine(why, key: const Key('setup-blocker')),
+            AppButton(
+              key: const Key('open-settings'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => context.go('/settings'),
+              child: const Text('Open Settings'),
+            ),
+          ]),
+        ],
         const SizedBox(height: 8),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -476,7 +517,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
             AppButton(
               key: const Key('dub'),
               controlSize: ControlSize.large,
-              onPressed: connected && !_busy && _staged.any(_usable) ? _dub : null,
+              onPressed: connected && !_busy && _staged.any(_usable) && _setupBlocker(ref.watch(prefsProvider)) == null
+                  ? _dub
+                  : null,
               child: Text(_actionLabel()),
             ),
           ],

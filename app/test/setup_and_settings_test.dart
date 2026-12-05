@@ -62,6 +62,11 @@ void main() {
     await tester.enterText(find.byKey(const Key('key-gemini')), 'AIza-secret');
     await tester.tap(find.byKey(const Key('colab-signin')));
     await settle(tester);
+    // M7d: a Kodama screen says what the sign-in is before the browser opens (once)
+    expect(find.byKey(const Key('explain-colabSignIn')), findsOneWidget);
+    expect(desktop.calls, isEmpty);
+    await tester.tap(find.byKey(const Key('explain-colabSignIn-ok')));
+    await settle(tester);
     expect(desktop.calls, ['url https://accounts.google.com/o/x']);
     await tester.enterText(find.byKey(const Key('colab-code')), 'good');
     await tester.tap(find.byKey(const Key('colab-code-ok')));
@@ -69,6 +74,10 @@ void main() {
     expect(api.signins, ['begin', 'good']);
     expect(find.byKey(const Key('colab-signed-in')), findsOneWidget);
     await next(tester);
+    // M7d: before the first key goes into the Keychain, Kodama says where and why (once)
+    expect(find.byKey(const Key('explain-keychain')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('explain-keychain-ok')));
+    await settle(tester);
 
     // the key went to the Keychain and to the engine, never into prefs
     expect(keys.values['gemini'], 'AIza-secret');

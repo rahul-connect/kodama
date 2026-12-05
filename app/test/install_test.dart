@@ -114,8 +114,9 @@ void main() {
         if (args.contains('ffmpeg')) {
           line(jsonEncode({'step': 'ffmpeg', 'done': 50, 'total': 100}));
           line(jsonEncode({'ok': true}));
+          fakeFfmpeg(paths);
         }
-        if (args.first == 'sync') File(paths.engineExe).createSync(recursive: true);
+        if (args.first == 'sync') fakeVenv(paths);
         return 0;
       });
       final steps = await inst.install().toList();
@@ -123,8 +124,8 @@ void main() {
         'uv python install 3.12',
         'uv sync --frozen --no-dev --python 3.12',
         'python -m dubpoc.runtime_setup ffmpeg ${paths.bin}',
-        'uv tool install --force google-colab-cli',
-        'uv tool install --force kaggle>=1.8 --with six',
+        'uv tool install google-colab-cli',
+        'uv tool install kaggle>=1.8 --with six',
       ]);
       expect(steps.map((s) => s.step).toSet(), {1, 2, 3, 4, 5});
       expect(steps.firstWhere((s) => s.fraction == 0.5).step, 4); // the ffmpeg download reports a fraction
@@ -158,11 +159,23 @@ void main() {
       expect(paths.logFile.readAsStringSync(), contains('runtime_setup ffmpeg'));
 
       final tools = RuntimeInstaller(paths, run: (exe, args, cwd, env, line) async {
-        if (args.first == 'sync') File(paths.engineExe).createSync(recursive: true);
+        if (args.first == 'sync') fakeVenv(paths);
+        if (args.contains('ffmpeg')) fakeFfmpeg(paths);
         return args.first == 'tool' ? 1 : 0;
       });
       await tools.install().drain<void>();
       expect(paths.ready, isTrue);
     });
   });
+}
+
+void fakeVenv(RuntimePaths paths) {
+  File(paths.engineExe).createSync(recursive: true);
+  File(paths.python).createSync(recursive: true);
+}
+
+void fakeFfmpeg(RuntimePaths paths) {
+  for (final t in ['ffmpeg', 'ffprobe']) {
+    File(p.join(paths.bin, Platform.isWindows ? '$t.exe' : t)).createSync(recursive: true);
+  }
 }

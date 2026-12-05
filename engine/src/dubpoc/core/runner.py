@@ -76,10 +76,15 @@ def prepare_args(job: Job) -> list[str]:
 
 
 KNOWN = [  # (pattern in the step's output, code, message, action)
+    (r"LLM_NONE", "llm_key_missing", "No language model is set up.",
+     "Add one in Settings → Language models (Gemini and Groq have free keys), then start the job again."),
     (r"GEMINI_API_KEY missing", "llm_key_missing", "No Gemini API key.",
      "Put GEMINI_API_KEY=... in .env (free at aistudio.google.com), then start the job again."),
     (r"'ffmpeg' not found|'ffprobe' not found", "ffmpeg_missing", "ffmpeg is not installed.",
      "Install it (macOS: `brew install ffmpeg`), then start the job again."),
+    (r"Operation not permitted|PermissionError: \[Errno 1\]", "folder_denied",
+     "macOS did not allow Kodama to open this video's folder.",
+     "Allow it in System Settings → Privacy & Security → Files and Folders → Kodama, then start the job again."),
     (r"Video not found", "video_missing", "The video file is gone.", "Put it back, or create a new job for it."),
     (r"No dialogue lines|No subtitle", "no_subtitles", "No usable subtitles were found in this video.",
      "Add an external subtitle file next to the video (same name, .srt/.ass), then start again."),
@@ -95,6 +100,13 @@ KNOWN = [  # (pattern in the step's output, code, message, action)
     (r"no provider answered", "llm_unavailable", "No LLM provider answered (overloaded or out of quota).",
      "Start the job again later, or add a Groq key in .env as a fallback."),
 ]
+
+
+def gpu_llm_keys() -> bool:
+    """The GPU worker itself can only ask Gemini or Groq; with other providers the Mac answers its rewrites."""
+    from ..providers.remote import env_value  # noqa: PLC0415
+
+    return bool(env_value("GEMINI_API_KEY") or env_value("GROQ_API_KEY"))
 
 
 MIN_FREE_GB = 3.0  # a dub's work files + the GPU results + the new video, with room to spare
@@ -521,7 +533,7 @@ class Runner:
             except gpus.GPUProviderError:
                 zp = None
         wanted = bool(report and not report.get("partial") and report.get("rewrite_requests")
-                      and not prov.keys_on_gpu and not h.get("second_pass"))
+                      and not (prov.keys_on_gpu and gpu_llm_keys()) and not h.get("second_pass"))
         # keep the cache: for a resume, the second pass, or (Colab) a later re-dub of a few lines
         if rs != "lost" and (rs != "done" or wanted or prov.id == "colab"):
             self.store.bus.progress(j.id, j.state.value, message=f"{prov.label}: keeping the GPU work for later fixes")

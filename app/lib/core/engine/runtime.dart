@@ -66,14 +66,36 @@ class RuntimePaths {
     }
   }
 
-  /// Installed and matching this app.
-  bool get ready {
+  /// The installed version is this app's.
+  bool get _current {
     final v = installedVersion;
-    return v != null && v['app'] == wanted['app'] && v['build'] == wanted['build'] && File(engineExe).existsSync();
+    return v != null && v['app'] == wanted['app'] && v['build'] == wanted['build'];
   }
 
+  /// M7d self-check: what is missing or broken in an installed runtime, in plain words (empty: fine, or nothing
+  /// installed yet).
+  List<String> problems() {
+    final out = <String>[];
+    if (installedVersion == null) {
+      if (Directory(venv).existsSync()) out.add('The record of what is installed is damaged.');
+      return out;
+    }
+    if (!File(python).existsSync()) out.add('Python is missing.');
+    if (!File(engineExe).existsSync()) out.add('Kodama\'s engine is missing.');
+    for (final tool in ['ffmpeg', 'ffprobe']) {
+      if (!File(p.join(bin, '$tool$_exe')).existsSync()) out.add('The video tool $tool is missing.');
+    }
+    return out;
+  }
+
+  /// Installed and matching this app, and nothing missing.
+  bool get ready => _current && problems().isEmpty;
+
+  /// Installed for this version but something is missing or damaged: Repair (asks first).
+  bool get broken => !ready && (_current || (installedVersion == null && problems().isNotEmpty));
+
   /// Installed by an earlier version of the app (an update installs over it without asking again).
-  bool get outdated => !ready && installedVersion != null;
+  bool get outdated => !ready && !broken && installedVersion != null;
 
   /// The engine's environment: its own tools first on PATH, the user's data folder, the uv tools folder.
   Map<String, String> environment() {
@@ -205,10 +227,11 @@ class RuntimeInstaller {
       // 4. ffmpeg + ffprobe for this platform (pinned, checksum-checked: dubpoc.runtime_setup).
       await step(4, 'Downloading ffmpeg (video tools)', ['-m', 'dubpoc.runtime_setup', 'ffmpeg', paths.bin],
           exe: paths.python);
-      // 5. The Colab and Kaggle command-line tools (optional: Manual always works without them).
-      await step(5, 'Installing the Colab and Kaggle tools', ['tool', 'install', '--force', 'google-colab-cli'],
-          optional: true);
-      await step(5, 'Installing the Colab and Kaggle tools', ['tool', 'install', '--force', 'kaggle>=1.8', '--with', 'six'],
+      // 5. The Colab and Kaggle command-line tools (optional: Manual always works without them). M7d: an installed
+      //    tool is kept as it is (no --force): the Colab sign-in lives in a Keychain item that macOS ties to the
+      //    tool's own Python, and a reinstalled Python would make macOS ask about it again after every update.
+      await step(5, 'Installing the Colab and Kaggle tools', ['tool', 'install', 'google-colab-cli'], optional: true);
+      await step(5, 'Installing the Colab and Kaggle tools', ['tool', 'install', 'kaggle>=1.8', '--with', 'six'],
           optional: true);
 
       paths.versionFile.writeAsStringSync(jsonEncode({...paths.wanted, 'installed': DateTime.now().toIso8601String()}));

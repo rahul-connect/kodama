@@ -17,6 +17,9 @@ cd "$APP_DIR"
 flutter build macos --release --dart-define=AIDUB_ENGINE_DIR="$REPO"
 SRC="$APP_DIR/build/macos/Build/Products/Release/$NAME"
 [ -d "$SRC" ] || { echo "build output not found: $SRC" >&2; exit 1; }
+# M7d: the stable signature (tool/signing.sh), so a rebuild does not make macOS ask for Keychain access again
+source "$APP_DIR/tool/signing.sh"
+kodama_sign "$SRC"
 
 # A running copy is quit first (it stops its engine cleanly); then the old copy is replaced.
 quit() {  # $1 = app folder name, $2 = bundle id

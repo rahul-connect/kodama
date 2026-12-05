@@ -21,7 +21,8 @@ DEFAULT_LIMITS = {
              "over its family: gemini / gemini-lite / groq). gpu_quota: per GPU provider, in its own unit "
              "(null = no limit). Colab Pro: 100 compute units a month; units used per GPU hour depend on the "
              "GPU type. 'manual' runs the notebook on your own Colab account, so it uses Colab's units.",
-    "llm_requests_per_day": {"gemini": 250, "gemini-lite": 1000, "groq": 1000},
+    "llm_requests_per_day": {"gemini": 250, "gemini-lite": 1000, "groq": 1000, "openrouter": 50,
+                             "openai": None, "anthropic": None, "custom": None},
     "gpu_quota": {
         "colab": {"unit": "compute units", "per": "month", "limit": 100,
                   "units_per_hour": {"Tesla T4": 1.8, "NVIDIA L4": 1.7, "default": 2.0}},
@@ -45,8 +46,10 @@ def limits() -> dict:
 
 
 def llm_family(provider: str) -> str:
-    if provider.startswith("groq/"):
-        return "groq"
+    """gemini / gemini-lite / groq / openai / anthropic / openrouter / custom (M7d)."""
+    head = provider.split("/", 1)[0]
+    if head in ("groq", "openai", "anthropic", "openrouter", "custom"):
+        return head
     return "gemini-lite" if "lite" in provider else "gemini"
 
 
@@ -102,6 +105,11 @@ class Meter:
     # ---- LLM
     def llm_today(self, provider: str, now: float | None = None) -> int:
         return int(self.total("llm", provider, "day", now))
+
+    def llm_family_today(self, family: str, now: float | None = None) -> int:
+        """Requests today of every model of one provider (gemini counts its lite model too)."""
+        fams = {family, "gemini-lite"} if family == "gemini" else {family}
+        return int(sum(a for p, a in self.by_provider("llm", "day", now).items() if llm_family(p) in fams))
 
     def llm_limit(self, provider: str) -> int | None:
         lim = limits()["llm_requests_per_day"]

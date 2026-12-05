@@ -200,6 +200,73 @@ class FakeEngineApi implements EngineApi {
   });
   int warmups = 0;
 
+  // ---- M7d: language models + self-check
+  static const llmKinds = ['gemini', 'groq', 'openai', 'anthropic', 'openrouter', 'custom'];
+  List<String> llmOrder = ['gemini', 'groq', 'openrouter', 'openai', 'anthropic', 'custom'];
+  Set<String> llmConfigured = {'gemini'};
+  String? customUrl;
+  String? customModel;
+  List<LocalServer> local = const [];
+  HealthInfo healthInfo = const HealthInfo();
+  final List<List<String>> repaired = [];
+
+  Map<String, dynamic> _llmJson(String id) => {
+        'id': id,
+        'label': const {
+          'gemini': 'Google Gemini',
+          'groq': 'Groq',
+          'openai': 'OpenAI',
+          'anthropic': 'Anthropic Claude',
+          'openrouter': 'OpenRouter',
+          'custom': 'Your own model server',
+        }[id],
+        'description': 'About $id.',
+        'site': id == 'custom' ? null : '$id.example',
+        'key_name': id,
+        'needs_key': id != 'custom',
+        'has_key': llmConfigured.contains(id) && id != 'custom',
+        'on': llmOrder.contains(id),
+        'configured': llmConfigured.contains(id),
+        'model': id == 'custom' ? customModel : null,
+        'free': const {'gemini', 'groq', 'openrouter', 'custom'}.contains(id),
+        'limits_text': id == 'gemini' ? 'Free tier: 10 requests a minute, 250 a day.' : null,
+        'quality_note': id == 'custom' && (customUrl ?? '').contains('127.0.0.1') ? 'Small local models translate worse.' : null,
+        'local': id == 'custom' && (customUrl ?? '').contains('127.0.0.1'),
+        'requests_today': 0,
+      };
+
+  LlmInfo get _llm => LlmInfo.fromJson({
+        'providers': [for (final id in [...llmOrder, ...llmKinds.where((k) => !llmOrder.contains(k))]) _llmJson(id)],
+        'order': llmOrder,
+        'ready': [for (final id in llmOrder) if (llmConfigured.contains(id)) id],
+        'custom': {'url': customUrl, 'model': customModel},
+      });
+
+  @override
+  Future<LlmInfo> llm() async => _llm;
+
+  @override
+  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel}) async {
+    calls.add('set llm ${order?.join(',') ?? '-'}');
+    if (order != null) llmOrder = order;
+    if (customUrl != null) this.customUrl = customUrl;
+    if (customModel != null) this.customModel = customModel;
+    if ((this.customUrl ?? '').isNotEmpty && (this.customModel ?? '').isNotEmpty) llmConfigured.add('custom');
+    return _llm;
+  }
+
+  @override
+  Future<List<LocalServer>> localLlms() async => local;
+
+  @override
+  Future<HealthInfo> health() async => healthInfo;
+
+  @override
+  Future<HealthInfo> repair(List<String> items) async {
+    repaired.add(items);
+    return healthInfo = const HealthInfo();
+  }
+
   @override
   Future<GpuSettings> gpuSettings() async => gpu;
 
@@ -626,6 +693,14 @@ class FakeKeysStore extends KeysStore {
   @override
   Future<void> write(String name, String? value) async =>
       (value ?? '').trim().isEmpty ? values.remove(name) : values[name] = value!.trim();
+
+  bool deleted = false;
+
+  @override
+  Future<void> deleteAll() async {
+    deleted = true;
+    values.clear();
+  }
 }
 
 /// A library with one job in each interesting state (screenshots, review tests).

@@ -1,0 +1,33 @@
+# Permissions — what Kodama asks, when, and how often (M7d audit)
+
+Rule: before any macOS, Windows or Google prompt, Kodama shows a short screen of its own (what will be asked, why,
+what is stored and where; `app/lib/core/permissions/permissions.dart`). Each permission is asked at most once per
+install, no flow needs a browser or system click on every run, and a refusal is detected, explained calmly, and
+never turns into a loop of prompts.
+
+| What | When it is asked | How often | Kodama's own screen first | If the user refuses |
+|---|---|---|---|---|
+| **Keychain** (macOS) — the API keys | Creating items: no prompt. Reading them: no prompt while the app's signature stays the same. | Once per install with the stable signature (`app/tool/signing.sh`). Ad-hoc builds: once after each update (macOS sees a new app). | First save of a key ("Your keys stay in the Keychain"); after an update of an ad-hoc build, "Kodama was updated" before the first read. | `KeychainNotice`: what does not work now, **Try again**, and the Keychain Access steps if macOS does not ask again. Nothing reads the Keychain again until Try again. |
+| **Credential Manager** (Windows) | Never prompts. | – | Same screen, says Windows does not ask. | – |
+| **Files and Folders** (macOS TCC): Desktop, Documents, Downloads, external drives | The first time the engine reads a video there. | Once per folder (TCC remembers it for the app's signature, so the stable signature also keeps it across updates). | Before adding the first video from such a folder. | Job error `folder_denied`: where in System Settings to switch it on, or move the video. |
+| **Colab sign-in** (Google, in the browser) | Settings / setup → Sign in to Colab. | Once: the Colab tool keeps the sign-in (its Keychain item). The runtime keeps an installed Colab tool as it is (no reinstall on updates), so macOS is not asked about the item again. | "Sign in to Google Colab" (what happens, that Kodama never sees the password). | Nothing breaks; Colab shows "Sign in" again, Kaggle / Manual still work. |
+| **Kaggle** | Never prompts: a token pasted once into Settings (Keychain). | – | Keychain screen above. | – |
+| **Google Drive** | Not used by the automatic providers (M7c: `colab drivemount` would ask on every new runtime, so Colab's GPU cache waits for Kodama's own Google sign-in, PRODUCT_SPEC §8). The **Manual** notebook mounts Drive in the user's own browser session (optional; upload works too). | Manual mode only, by design (the user runs the notebook by hand). | – | Upload the job zip instead. |
+| **Network / firewall** | The engine listens on 127.0.0.1 only, which does not trigger the macOS or Windows firewall prompt. | Never. | – | – |
+| **Gatekeeper** (first open of a self-signed / ad-hoc app) | Right-click → Open, once per download. | Once. A Developer ID + notarization (M7) removes it. | README. | – |
+| **Notifications** | Not used yet (M7 polish). When added: the Kodama screen first, asked once, a refusal only turns notifications off. | – | – | – |
+
+## Keychain and updates: the trade-off
+
+An ad-hoc signature has no certificate: its designated requirement is the build's own hash, so every new build is
+a "different app" to the Keychain and macOS asks again. Kodama is therefore signed with one self-signed
+code-signing certificate (`app/tool/make_signing_cert.sh`, used by `build_release_mac.sh` and `install_dev_app.sh`;
+CI imports it from the repo secrets `MACOS_SIGN_P12` / `MACOS_SIGN_P12_PASSWORD`). The requirement becomes "bundle id
+`io.github.rahul-connect.kodama`, signed by this certificate", which stays the same across builds and updates.
+- Gains: no Keychain (or Files and Folders) prompt after updates; no Apple account needed; works locally and in CI.
+- Costs: Gatekeeper does not trust a self-signed certificate (first open: right-click → Open, as with ad hoc); the
+  p12 must be kept safe and reused (a new certificate means one more prompt for every user); anyone with the p12
+  could sign an app that reads Kodama's Keychain items, so it is a secret like any signing key.
+- Later: a Developer ID certificate (M7) uses the same mechanism (one more prompt when switching) and adds
+  notarization. Without the certificate the build scripts fall back to ad hoc and say so; the app then shows
+  "Kodama was updated" before macOS asks.

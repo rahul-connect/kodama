@@ -670,6 +670,12 @@ def run(versions: list[Version], args, out: Path, use_judge: bool) -> str:
         evaluate_version(v, names, args.whisper_model, not args.no_whisper)
         v.judge_model = "skipped"
     if use_judge:
+        from .llm import gemini_key  # noqa: PLC0415
+
+        if not gemini_key():  # the AI judge watches video: only Gemini can (M7d: other providers skip it)
+            print("AI judge skipped: it needs a Gemini key (the other checks still run)")
+            use_judge = False
+    if use_judge:
         from .evaljudge import judge, small_clip  # noqa: PLC0415
 
         cache = OUT / "cache"
