@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import re
+import os
 import shutil
 import subprocess
 import sys
@@ -533,7 +534,9 @@ def main() -> None:
         d.mkdir(parents=True, exist_ok=True)
         shutil.copy2(zip_path, d / zip_path.name)
         print(f"Copied to Google Drive: {d / zip_path.name}  (the notebook picks the newest *_job.zip)")
-    else:
+    if os.environ.get("DUBPOC_JOB_ID"):
+        return  # run by Kodama (the app / `job`): the job goes on by itself; the manual notebook steps below don't apply
+    if d is None:
         print(f"No Google Drive for desktop found: upload {zip_path.name} to 'My Drive/anime-dub/' for USE_DRIVE,")
         print("or upload it in the notebook when asked.")
     print(f"""

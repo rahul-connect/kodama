@@ -78,6 +78,11 @@ def run(argv: list[str], *, env: dict | None = None, stdin: str | None = None, t
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def _no_secrets(text: str) -> str:
+    """Tokens in web addresses (the Colab runtime proxy token) never go into a stored error or the log."""
+    return re.sub(r"([?&](?:[\w-]*token|key|auth\w*|sig\w*)=)[^&\s'\"]+", r"\1…", text or "", flags=re.I)
+
+
 def tail(text: str, n: int = 3) -> str:
     return " | ".join(l.strip() for l in text.strip().splitlines()[-n:])[-400:]
 
@@ -166,6 +171,7 @@ class ColabGPU(RemoteGPU):
             scrub_colab_log()  # after every call: the CLI rewrites it each time (also `colab usage` after release)
 
     def err(self, out: str, during: str) -> ErrorInfo:
+        out = _no_secrets(out)
         o, d = out.lower(), f"Colab, {during}: {tail(out)}"
         if "authorize colab-cli" in o or "authorization code" in o or "invalid_grant" in o or "reauth" in o \
                 or "credentials" in o and ("expired" in o or "invalid" in o):
@@ -178,6 +184,9 @@ class ColabGPU(RemoteGPU):
             return ErrorInfo("gpu_unavailable", "Colab refused a new GPU: another Colab runtime of yours is still running.",
                              "Close your other Colab runtimes (in Colab: Runtime → Disconnect and delete runtime), "
                              "then press Try again.", d)
+        if during.startswith(("uploading", "downloading")) and ("http" in o or "chunk" in o or "error" in o):
+            return ErrorInfo("gpu_upload_failed", f"The {'upload to' if during.startswith('up') else 'download from'} "
+                             "Colab did not finish.", "Press Try again: what already arrived is kept.", d)
         if any(x in o for x in ("502", "503", "504", "readtimeout", "no backend", "not available", "unavailable",
                                 "capacity", "could not allocate", "failed to allocate")):
             return ErrorInfo("gpu_unavailable", "Colab has no GPU of this type free right now.",
@@ -191,110 +200,99 @@ class ColabGPU(RemoteGPU):
         return ErrorInfo("gpu_remote_failed", f"Colab stopped while {during}.",
                          "Press Try again: finished work is kept.", d)
 
-    PIECE = 8 * 1024 * 1024  # one Colab upload / download request (the CLI sends a file as one base64 request)
+    PIECE = 8 * 1024 * 1024  # one chunk of the Jupyter contents API (upload) / one HTTP range (download)
     TRIES = 3
     WAIT_S = (5, 20, 60)
 
-    def _send(self, session: str, local: str, remote: str, during: str, timeout: float = 600) -> None:
-        """One small file, retried."""
-        out = ""
-        for i in range(self.TRIES):
-            code, out = self.colab("upload", "-s", session, local, remote, timeout=timeout)
-            if code == 0:
-                return
-            if self.err(out, during).code == "gpu_auth_expired":
-                break
-            time.sleep(self.WAIT_S[i] if self.retry_waits else 0)
-        raise GPUProviderError(self.err(out, during))
-
     retry_waits = True  # tests switch the waits off
 
+    def transfer(self, op: str, session: str, a: str, b: str, timeout: float = 7200,
+                 resume: bool = True) -> tuple[bool, dict, str]:
+        """Run `colab_transfer.py` (Jupyter chunk protocol) with the Colab CLI's own Python: the runtime token stays
+        in that process. Returns (ok, last JSON line, all output). Tests replace this method."""
+        from ..core import colab_account  # noqa: PLC0415
+
+        py = colab_account._python()
+        if not py:
+            return False, {"error": "the Colab tools are not installed"}, ""
+        env = {**os.environ, "RESUME": "1" if resume else "0"}
+        try:
+            r = subprocess.run([py, str(Path(__file__).with_name("colab_transfer.py")), op, session, a, b,
+                                str(self.PIECE)], capture_output=True, text=True, timeout=timeout, env=env)
+            out = r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            return False, {"error": "timed out"}, "timed out"
+        finally:
+            scrub_colab_log()
+        last = {}
+        for line in reversed(r.stdout.strip().splitlines()):
+            try:
+                last = json.loads(line)
+                break
+            except ValueError:
+                continue
+        return bool(last.get("ok")), last, out
+
+    def _exec(self, session: str, code: str, timeout: float = 600) -> tuple[int, str]:
+        return self.colab("exec", "-s", session, "--timeout", str(int(timeout)), stdin=code, timeout=timeout + 300)
+
     def upload(self, session: str, local: Path, remote: str, during: str) -> None:
-        """A file of any size: 8 MB pieces (each retried; pieces already there are not sent again), joined and checked
-        (size + SHA-256) on the GPU. Short clips stay a single request."""
-        size = local.stat().st_size
-        if size <= self.PIECE:
-            return self._send(session, str(local), remote, during)
-        n = -(-size // self.PIECE)
-        up = f"/content/up_{Path(remote).name}"
-        code, out = self.colab("exec", "-s", session, "--timeout", "120", stdin=(
-            "import os, json\n"
-            f"d = {up!r}\n"
-            "have = {f: os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)} if os.path.isdir(d) else {}\n"
-            f"print({MARK!r} + json.dumps(have))\n"), timeout=300)
-        i = out.rfind(MARK)
-        have = json.loads(out[i + len(MARK):].strip().splitlines()[0]) if code == 0 and i >= 0 else {}
-        sha = hashlib.sha256()
-        with local.open("rb") as f, tempfile.TemporaryDirectory(prefix="aidub_up_") as tmp:
-            for k in range(n):
-                block = f.read(self.PIECE)
-                sha.update(block)
-                name = f"{k:04d}"
-                if have.get(name) == len(block):
-                    continue
-                piece = Path(tmp) / name
-                piece.write_bytes(block)
-                self._send(session, str(piece), f"{up}/{name}", f"{during} (part {k + 1} of {n})")
-                piece.unlink()
-        code, out = self.colab("exec", "-s", session, "--timeout", "600", stdin=(
-            "import os, hashlib, shutil\n"
-            f"d, dst, n = {up!r}, {remote!r}, {n}\n"
+        """A file of any size, in 8 MB chunks of the Jupyter contents API (chunk 1, 2, …, -1), each retried, resumed
+        after a failure (also on Try again), checked (size + SHA-256) on the GPU, then moved into place."""
+        size, sha = local.stat().st_size, hashlib.sha256()
+        with local.open("rb") as f:
+            while b := f.read(1 << 20):
+                sha.update(b)
+        part = remote + ".part"
+        check = (
+            "import os, hashlib\n"
+            f"p, dst = {part!r}, {remote!r}\n"
             "h = hashlib.sha256()\n"
-            "with open(dst + '.tmp', 'wb') as o:\n"
-            "    for k in range(n):\n"
-            "        with open(os.path.join(d, '%04d' % k), 'rb') as f:\n"
-            "            b = f.read(); h.update(b); o.write(b)\n"
-            f"ok = h.hexdigest() == {sha.hexdigest()!r} and os.path.getsize(dst + '.tmp') == {size}\n"
-            "if ok:\n"
-            "    os.replace(dst + '.tmp', dst); shutil.rmtree(d, ignore_errors=True)\n"
-            "else:\n"
-            "    os.remove(dst + '.tmp'); shutil.rmtree(d, ignore_errors=True)\n"
-            f"print({MARK!r} + ('joined' if ok else 'mismatch'))\n"), timeout=900)
-        if code or f"{MARK}joined" not in out:
-            raise GPUProviderError(self.err(out + "\nthe uploaded pieces did not match (they are sent again next time)"
-                                            if f"{MARK}mismatch" in out else out, during))
+            "with open(p, 'rb') as f:\n"
+            "    for b in iter(lambda: f.read(1 << 20), b''):\n"
+            "        h.update(b)\n"
+            f"ok = h.hexdigest() == {sha.hexdigest()!r} and os.path.getsize(p) == {size}\n"
+            "os.replace(p, dst) if ok else os.remove(p)\n"
+            f"print({MARK!r} + ('joined' if ok else 'mismatch'))\n")
+        out = ""
+        for fresh in (False, True):  # a mismatch (an old .part of another file): send it all again once
+            ok, info, out = self.transfer("put", session, str(local), part, resume=not fresh)
+            if not ok:
+                raise GPUProviderError(self.err(f"{info.get('error') or ''}\n{tail(out)}", during))
+            code, o = self._exec(session, check, 900)
+            if code == 0 and f"{MARK}joined" in o:
+                return
+            out = o
+        raise GPUProviderError(self.err(out + "\nthe uploaded file did not match (it is sent again next time)", during))
 
     def download(self, session: str, remote: str, local: Path, timeout: float = 3600) -> bool:
-        """A file of any size: split into 8 MB pieces on the GPU, each downloaded (retried), joined and checked."""
-        code, out = self.colab("exec", "-s", session, "--timeout", "300", stdin=(
+        """A file of any size, in 8 MB HTTP ranges (each retried; a broken download resumes), checked (SHA-256)."""
+        code, out = self._exec(session, (
             "import os, hashlib, json\n"
-            f"src, d, P = {remote!r}, {remote + '.pieces'!r}, {self.PIECE}\n"
+            f"src = {remote!r}\n"
             "if not os.path.exists(src):\n"
             f"    print({MARK!r} + 'null')\n"
             "else:\n"
-            "    os.makedirs(d, exist_ok=True); h = hashlib.sha256(); n = 0\n"
+            "    h = hashlib.sha256()\n"
             "    with open(src, 'rb') as f:\n"
-            "        while b := f.read(P):\n"
-            "            h.update(b); open(os.path.join(d, '%04d' % n), 'wb').write(b); n += 1\n"
-            f"    print({MARK!r} + json.dumps({{'n': n, 'sha': h.hexdigest(), 'size': os.path.getsize(src)}}))\n"),
-            timeout=600)
+            "        for b in iter(lambda: f.read(1 << 20), b''):\n"
+            "            h.update(b)\n"
+            f"    print({MARK!r} + json.dumps({{'sha': h.hexdigest(), 'size': os.path.getsize(src)}}))\n"), 600)
         i = out.rfind(MARK)
         info = json.loads(out[i + len(MARK):].strip().splitlines()[0]) if code == 0 and i >= 0 else None
         if not info:
             return False
         local.parent.mkdir(parents=True, exist_ok=True)
-        tmp = local.with_suffix(local.suffix + ".part")
-        sha = hashlib.sha256()
-        with tmp.open("wb") as o, tempfile.TemporaryDirectory(prefix="aidub_dl_") as td:
-            for k in range(info["n"]):
-                piece = Path(td) / f"{k:04d}"
-                for t in range(self.TRIES):
-                    c, _ = self.colab("download", "-s", session, f"{remote}.pieces/{k:04d}", str(piece), timeout=600)
-                    if c == 0 and piece.exists():
-                        break
-                    time.sleep(self.WAIT_S[t] if self.retry_waits else 0)
-                else:
-                    return False
-                b = piece.read_bytes()
-                sha.update(b)
-                o.write(b)
-                piece.unlink()
-        self.colab("exec", "-s", session, "--timeout", "60",
-                   stdin=f"import shutil; shutil.rmtree({remote + '.pieces'!r}, ignore_errors=True)\n", timeout=120)
-        if sha.hexdigest() != info["sha"] or tmp.stat().st_size != info["size"]:
-            tmp.unlink(missing_ok=True)
+        ok, _, _ = self.transfer("get", session, remote, str(local), timeout=timeout)
+        if not ok or not local.exists():
             return False
-        tmp.replace(local)
+        sha = hashlib.sha256()
+        with local.open("rb") as f:
+            while b := f.read(1 << 20):
+                sha.update(b)
+        if sha.hexdigest() != info["sha"] or local.stat().st_size != info["size"]:
+            local.unlink(missing_ok=True)
+            return False
         return True
 
     CLEAN = ("import shutil, os, glob\n"
@@ -555,6 +553,7 @@ class KaggleGPU(RemoteGPU):
         return {"id": self.id, "status": "ready", "message": "Kaggle CLI and token found."}
 
     def err(self, out: str, during: str) -> ErrorInfo:
+        out = _no_secrets(out)
         o, d = out.lower(), f"Kaggle, {during}: {tail(out)}"
         if "401" in o or "403" in o or "unauthorized" in o or "unauthenticated" in o or "invalid token" in o:
             return ErrorInfo("gpu_auth_expired", "Kaggle refused your API token (expired or revoked).",

@@ -257,70 +257,181 @@ def test_preflight_names_parts_and_colab_units(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ Colab: chunked upload / download with retry + resume
-class FakeColabCLI:
-    """The Colab CLI's upload / download / exec against a dict 'file system'; uploads can fail on purpose."""
+class FakeJupyter:
+    """A Colab runtime as the real Jupyter server behaves (M8b fix: the old fake let pieces land in a folder that did
+    not exist, which hid the real failure): contents API with the chunk protocol (chunk 1 creates / truncates, other
+    chunks append, -1 is the last; a missing parent folder is an HTTP 500), GET size, folders, /files with Range."""
 
-    def __init__(self, fail_uploads: set[int] = frozenset()):
-        self.fs: dict[str, bytes] = {}
-        self.calls, self.fail, self.n_up = [], set(fail_uploads), 0
+    def __init__(self, fail: set[int] = frozenset(), no_range: bool = False):
+        self.fs: dict[str, bytearray] = {}
+        self.dirs = {"", "content"}
+        self.fail, self.no_range, self.n, self.chunks = set(fail), no_range, 0, []
+
+    class R:
+        def __init__(self, status, body=None, content=b""):
+            self.status_code, self._body, self.content = status, body, content
+            self.reason = {200: "OK", 201: "Created", 206: "Partial Content", 404: "Not Found",
+                           500: "Internal Server Error"}.get(status, "")
+
+        def json(self):
+            return self._body
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import requests
+
+                raise requests.HTTPError(f"{self.status_code} Error for url: https://x/?colab-runtime-proxy-token=SECRET",
+                                         response=self)
+
+    def __call__(self, method, kind, path, timeout, **kw):
+        import base64
+
+        path = path.strip("/")
+        if kind == "files":
+            data = bytes(self.fs[path])
+            rng = (kw.get("headers") or {}).get("Range")
+            if rng and not self.no_range:
+                a, b = (int(x) for x in rng.split("=")[1].split("-"))
+                return self.R(206, content=data[a:b + 1])
+            return self.R(200, content=data)
+        if method == "GET":
+            if path in self.fs:
+                return self.R(200, {"type": "file", "size": len(self.fs[path])})
+            return self.R(200, {"type": "directory", "size": None}) if path in self.dirs else self.R(404)
+        body = kw["json"]
+        if body["type"] == "directory":
+            self.dirs.add(path)
+            return self.R(201, {})
+        self.n += 1
+        if self.n in self.fail:
+            return self.R(502)
+        if path.rsplit("/", 1)[0] not in self.dirs:
+            return self.R(500)  # the real server: the folder must exist
+        k, data = body["chunk"], base64.b64decode(body["content"])
+        self.chunks.append(k)
+        if k == 1 or path not in self.fs:
+            self.fs[path] = bytearray(data)
+        else:
+            self.fs[path] += data
+        return self.R(200, {})
+
+
+def fake_transfer(server: FakeJupyter):
+    """`ColabGPU.transfer` running colab_transfer.py in this process against [server] (no real Colab)."""
+    sys.path.insert(0, str(Path(remote.__file__).parent))
+    import colab_transfer as ct
+
+    ct.WAITS = (0, 0, 0, 0)
+
+    class Rt(ct.Runtime):
+        def __init__(self):
+            import requests
+
+            self.requests = requests
+
+        def _req(self, method, kind, path, timeout, **kw):
+            return server(method, kind, path, timeout, **kw)
+
+    def transfer(op, session, a, b, timeout=7200, resume=True):
+        import os
+
+        os.environ["RESUME"] = "1" if resume else "0"
+        try:
+            res = ct.put(Rt(), a, b, ct_chunk[0]) if op == "put" else ct.get(Rt(), a, b, ct_chunk[0])
+        except Exception as e:  # noqa: BLE001
+            res = {"ok": False, "error": str(e)}
+        return bool(res.get("ok")), res, json.dumps(res)
+
+    ct_chunk = [1_000_000]
+    transfer.chunk = ct_chunk
+    return transfer
+
+
+class ExecOnly:
+    """`colab exec` against the fake runtime's files (the size + SHA-256 check and the move into place)."""
+
+    def __init__(self, server: FakeJupyter):
+        self.server = server
 
     def __call__(self, *args, stdin=None, timeout=900):
-        self.calls.append(args[0])
-        if args[0] == "upload":
-            local, dst = args[3], args[4]
-            self.n_up += 1
-            if self.n_up in self.fail:
-                return 1, "requests.exceptions.ConnectionError: Connection aborted."
-            self.fs[dst] = Path(local).read_bytes()
+        import os
+        import tempfile
+
+        if args[0] != "exec":
             return 0, ""
-        if args[0] == "download":
-            src, local = args[3], args[4]
-            if src not in self.fs:
-                return 1, "File or directory not found"
-            Path(local).write_bytes(self.fs[src])
-            return 0, ""
-        if args[0] == "exec":  # run the snippet against a temp folder mirroring the dict
-            import os
-            import tempfile
-
-            with tempfile.TemporaryDirectory() as root:
-                def real(p: str) -> str:
-                    return root + p
-                for k, v in self.fs.items():
-                    os.makedirs(os.path.dirname(real(k)), exist_ok=True)
-                    Path(real(k)).write_bytes(v)
-                code = stdin.replace("'/content", f"'{root}/content")
-                out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-                self.fs = {}
-                for dp, _, fs in os.walk(root):
-                    for f in fs:
-                        self.fs[os.path.join(dp, f)[len(root):]] = Path(dp, f).read_bytes()
-                return out.returncode, out.stdout + out.stderr
-        return 0, ""
+        with tempfile.TemporaryDirectory() as root:
+            for k, v in self.server.fs.items():
+                os.makedirs(os.path.dirname(f"{root}/{k}"), exist_ok=True)
+                Path(f"{root}/{k}").write_bytes(bytes(v))
+            code = stdin.replace("'/content", f"'{root}/content")
+            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+            self.server.fs = {}
+            for dp, _, fs in os.walk(root):
+                for f in fs:
+                    self.server.fs[os.path.join(dp, f)[len(root) + 1:]] = bytearray(Path(dp, f).read_bytes())
+            return out.returncode, out.stdout + out.stderr
 
 
-def test_colab_upload_in_pieces_with_retry_and_resume(tmp_path, monkeypatch):
-    big = tmp_path / "j_ab12cd_p01_job.zip"
+def test_colab_upload_uses_the_jupyter_chunk_protocol_with_retry_and_resume(tmp_path, monkeypatch):
+    big = tmp_path / "j_2ff6af_job.zip"  # 3.5 MB in 1 MB chunks (the real one: 17.1 MB in 8 MB chunks)
     big.write_bytes(np.random.default_rng(1).integers(0, 255, 3_500_000, dtype=np.uint8).tobytes())
+    srv = FakeJupyter(fail={2})  # the 2nd chunk request fails once (HTTP 502): retried, never appended twice
     g = remote.ColabGPU()
-    cli = FakeColabCLI(fail_uploads={2})  # the 2nd request fails once: retried
-    monkeypatch.setattr(g, "colab", cli)
-    monkeypatch.setattr(g, "PIECE", 1_000_000)
-    monkeypatch.setattr(g, "retry_waits", False)
-    g.upload("s", big, "/content/j_ab12cd_p01_job.zip", "uploading the video")
-    assert cli.fs["/content/j_ab12cd_p01_job.zip"] == big.read_bytes()
-    assert not any(k.startswith("/content/up_") for k in cli.fs)  # the pieces are removed after the check
-    assert cli.calls.count("upload") == 5  # 4 pieces + 1 retry
-    # resume: pieces already on the GPU are not sent again
-    cli2 = FakeColabCLI()
-    cli2.fs = {"/content/up_x.zip/0000": big.read_bytes()[:1_000_000], "/content/up_x.zip/0001": big.read_bytes()[1_000_000:2_000_000]}
-    monkeypatch.setattr(g, "colab", cli2)
+    monkeypatch.setattr(g, "transfer", fake_transfer(srv))
+    monkeypatch.setattr(g, "colab", ExecOnly(srv))
+    g.upload("s", big, "/content/j_2ff6af_job.zip", "uploading the video")
+    assert bytes(srv.fs["content/j_2ff6af_job.zip"]) == big.read_bytes()
+    assert "content/j_2ff6af_job.zip.part" not in srv.fs  # moved into place after the check
+    assert srv.chunks == [1, 2, 3, -1]  # numbered from 1, the last one -1
+
+    # resume (Try again): the runtime still has the first two chunks; only the rest is sent
+    srv2 = FakeJupyter()
+    srv2.fs["content/x.zip.part"] = bytearray(big.read_bytes()[:2_000_000])
+    monkeypatch.setattr(g, "transfer", fake_transfer(srv2))
+    monkeypatch.setattr(g, "colab", ExecOnly(srv2))
     g.upload("s", big, "/content/x.zip", "uploading the video")
-    assert cli2.fs["/content/x.zip"] == big.read_bytes() and cli2.calls.count("upload") == 2
-    # download in pieces, checked
-    out = tmp_path / "back.zip"
-    assert g.download("s", "/content/x.zip", out) and out.read_bytes() == big.read_bytes()
-    assert not g.download("s", "/content/missing.zip", tmp_path / "none.zip")
+    assert bytes(srv2.fs["content/x.zip"]) == big.read_bytes() and srv2.chunks == [3, -1]
+
+    # an old .part of ANOTHER file: the hash check fails, everything is sent again from chunk 1
+    srv3 = FakeJupyter()
+    srv3.fs["content/y.zip.part"] = bytearray(b"\0" * 2_000_000)
+    monkeypatch.setattr(g, "transfer", fake_transfer(srv3))
+    monkeypatch.setattr(g, "colab", ExecOnly(srv3))
+    g.upload("s", big, "/content/y.zip", "uploading the video")
+    assert bytes(srv3.fs["content/y.zip"]) == big.read_bytes() and srv3.chunks == [3, -1, 1, 2, 3, -1]
+
+    # a small file is one chunk (1), into a folder that is made first
+    srv4 = FakeJupyter()
+    small = tmp_path / "small.tgz"
+    small.write_bytes(b"abc")
+    monkeypatch.setattr(g, "transfer", fake_transfer(srv4))
+    monkeypatch.setattr(g, "colab", ExecOnly(srv4))
+    g.upload("s", small, "/content/sub/dir/small.tgz", "uploading the saved progress")
+    assert bytes(srv4.fs["content/sub/dir/small.tgz"]) == b"abc" and srv4.chunks == [1]
+
+    # download in HTTP ranges, checked; also from a server without Range support; a missing file: False
+    for no_range in (False, True):
+        srv5 = FakeJupyter(no_range=no_range)
+        srv5.fs["content/out/r.zip"] = bytearray(big.read_bytes())
+        monkeypatch.setattr(g, "transfer", fake_transfer(srv5))
+        monkeypatch.setattr(g, "colab", ExecOnly(srv5))
+        back = tmp_path / f"back{no_range}.zip"
+        assert g.download("s", "/content/out/r.zip", back) and back.read_bytes() == big.read_bytes()
+        assert not g.download("s", "/content/out/missing.zip", tmp_path / "none.zip")
+
+
+def test_a_chunk_that_keeps_failing_is_a_plain_error_without_token(tmp_path, monkeypatch):
+    big = tmp_path / "j_2ff6af_job.zip"
+    big.write_bytes(b"x" * 2_500_000)
+    srv = FakeJupyter(fail=set(range(1, 99)))
+    g = remote.ColabGPU()
+    monkeypatch.setattr(g, "transfer", fake_transfer(srv))
+    monkeypatch.setattr(g, "colab", ExecOnly(srv))
+    with pytest.raises(remote.GPUProviderError) as e:
+        g.upload("s", big, "/content/j_2ff6af_job.zip", "uploading the video")
+    shown = public_error(e.value.err.to_dict())
+    assert "SECRET" not in json.dumps(shown) and "SECRET" not in json.dumps(e.value.err.to_dict())
+    assert shown["code"] == "gpu_upload_failed" and "502" in shown["details"]
 
 
 def test_upload_failure_is_plain_words_without_url_or_token():
@@ -670,3 +781,18 @@ def test_no_unfinished_sentence_when_a_command_is_removed():
     assert e["message"] == "The GPU results of this job are no longer on this computer."
     assert e["action"].startswith("Press Try again") and ":." not in e["action"]
     assert events.plain("Import them again: `uv run job import-results j_ab12cd <zip>`.") == "Import them again."
+
+
+def test_old_notebook_hints_are_not_in_the_apps_log():
+    from dubpoc.server import OLD_ENDING
+
+    old = ("Wrote output/x_job.zip (17.1 MB): 45 lines to dub, 0 kept original.\n"
+           "No Google Drive for desktop found: upload x_job.zip to 'My Drive/anime-dub/' for USE_DRIVE,\n"
+           "or upload it in the notebook when asked.\n\nNext steps:\n"
+           "  1. Colab: Runtime -> Run all (T4 GPU). It works through every *_job.zip …\n"
+           "  2. Put x_results.zip in output/ (or leave it on Drive) and run:  uv run assemble\n\n"
+           "== remote colab\nuploading\n")
+    t = OLD_ENDING.sub("", old)
+    assert t.startswith("Wrote output/x_job.zip") and "== remote colab\nuploading\n" in t
+    for gone in ("Next steps", "Google Drive", "uv run assemble", "notebook"):
+        assert gone not in t

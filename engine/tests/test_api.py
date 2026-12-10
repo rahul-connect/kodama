@@ -74,6 +74,10 @@ def test_full_job_over_the_api(api):
             assert r.status == 202
             j = await wait_state(c, jid, {"done", "failed"})
             assert j["state"] == "done", j["error"]
+            log = (await (await c.get(f"/v1/jobs/{jid}/log", headers=H)).json())["text"]
+            assert "Wrote output/" in log or "Wrote " in log
+            for old in ("Next steps", "No Google Drive", "uv run assemble"):  # the manual notebook ending: CLI only
+                assert old not in log
             assert j["output"] and j["progress"]["remote"]["closed"]
 
             seen = []

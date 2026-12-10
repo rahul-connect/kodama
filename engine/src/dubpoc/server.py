@@ -523,7 +523,14 @@ async def job_log(request: web.Request) -> web.Response:
     if not f.exists():
         return web.json_response({"text": "", "truncated": False})
     b = f.read_bytes()
-    return web.json_response({"text": b[-LOG_MAX:].decode(errors="replace"), "truncated": len(b) > LOG_MAX})
+    text = OLD_ENDING.sub("", b[-LOG_MAX:].decode(errors="replace"))
+    return web.json_response({"text": text, "truncated": len(b) > LOG_MAX})
+
+
+# The manual-notebook hints `prepare` printed in logs of jobs made before M8b ("No Google Drive for desktop found …
+# Next steps: … uv run assemble"): not the app's words, and wrong for a job Kodama runs by itself.
+OLD_ENDING = re.compile(r"(?:No Google Drive for desktop found:[^\n]*\n(?:or upload it in the notebook[^\n]*\n)?)?"
+                        r"\s*Next steps:\n(?:[ \t]+\d\.[^\n]*\n)+", re.M)
 
 
 @routes.delete(f"/{API}/jobs/{{id}}")
