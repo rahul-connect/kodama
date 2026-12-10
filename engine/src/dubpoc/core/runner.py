@@ -117,6 +117,19 @@ def gpu_llm_keys() -> bool:
 MIN_FREE_GB = 3.0  # a dub's work files + the GPU results + the new video, with room to spare
 
 
+VIDEO_MISSING = ("video_missing", "The video of this job is no longer where it was added from.",
+                 "Put the video back where it was (or add it again), then press Start.")
+
+
+def video_missing(j: Job) -> ErrorInfo | None:
+    """Never start work (and never a GPU run) for a video that is not there (M8b safety)."""
+    try:
+        ok = Path(j.file).is_file()
+    except (OSError, ValueError):
+        ok = False
+    return None if ok else ErrorInfo(*VIDEO_MISSING)
+
+
 def low_disk(j: Job) -> ErrorInfo | None:
     """Fail before any work when the Mac is almost full (the work folder or the output folder)."""
     for d in (DATA_ROOT, Path(j.output_dir) if j.output_dir else None):
@@ -243,6 +256,8 @@ class Runner:
         try:
             while True:
                 j = self.store.get(job_id)
+                if j.state in (S.QUEUED, S.WAITING_GPU) and (gone := video_missing(j)):
+                    return self.fail(j.id, gone)  # before any work, and before any GPU run
                 if j.state == S.QUEUED:
                     prov = gpus.get(j.gpu_provider)
                     if isinstance(prov, gpus.NotImplementedGPU):  # say so before any work is done

@@ -45,7 +45,7 @@ class JobTile extends ConsumerWidget {
 
     final buttons = <Widget>[
       if (_canStart(j))
-        _btn(cancelled ? 'Start again' : j.state == JobState.failed ? 'Try again' : 'Start', () => q.act(j.id, 'start'),
+        _btn(_startLabel(j), () => q.act(j.id, 'start'),
             key: Key('start-${j.id}')),
       if (j.moveTo == 'colab')
         _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
@@ -198,10 +198,21 @@ class JobTile extends ConsumerWidget {
     await ref.read(queueProvider.notifier).locate(j.id, f);
   }
 
+  /// M8b: "Start" only for a job that has not started (queued, nothing running it); a paused job has Resume, a
+  /// failed one Try again / Start again, a partly dubbed one "Dub the rest". A job that runs or waits (for the GPU,
+  /// a re-attach, a quota reset) never shows Start: only Pause / Cancel.
   static bool _canStart(Job j) => switch (j.state) {
-        JobState.queued || JobState.waitingGpu || JobState.dubbing => !j.running,
-        JobState.failed || JobState.partial => true,
+        JobState.queued => !j.running && !j.isWaiting && j.resumeAt == null,
+        JobState.failed => !j.running,
+        JobState.partial => !j.running && j.resumeAt == null,
         _ => false,
+      };
+
+  static String _startLabel(Job j) => switch (j.state) {
+        JobState.failed when j.isCancelled => 'Start again',
+        JobState.failed => 'Try again',
+        JobState.partial => 'Dub the rest',
+        _ => 'Start',
       };
 
   static Widget _btn(String label, VoidCallback onPressed, {Key? key, bool secondary = false}) => AppButton(

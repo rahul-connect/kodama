@@ -30,8 +30,7 @@ PC_12GB = {"system": "Windows", "machine": "amd64", "memory_gb": 32, "nvidia": [
 
 
 @pytest.fixture(autouse=True)
-def clean(tmp_path, monkeypatch):
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "home"))
+def clean(home, monkeypatch):  # the app-data folder is conftest's `home` (a temporary one)
     for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(k, raising=False)
 

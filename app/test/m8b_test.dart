@@ -16,6 +16,7 @@ import 'review_screen_test.dart' show pumpReview;
 /// the add-video card (spoken language, audio track, Dub anyway, a Kodama dub dropped again), lines the GPU
 /// could not dub, tooltips next to their button.
 void main() {
+  buttonStates();
   const out = '/Users/me/Movies/Kodama/Ep 1 [EN dub].mkv';
 
   group('Library: moved and deleted dubs', () {
@@ -217,5 +218,43 @@ void main() {
     expect((tip.center.dx - b.center.dx).abs(), lessThan(tip.width / 2 + 1)); // over the button, not off to a side
     expect((tip.bottom - b.top).abs(), lessThan(10)); // just above it
     await mouse.removePointer();
+  });
+}
+
+/// M8b follow-up: buttons by state (a running or waiting job never shows Start).
+void buttonStates() {
+  testWidgets('Start only for a queued job not started; running / waiting: Pause + Cancel; failed: Try again',
+      (tester) async {
+    final api = FakeEngineApi([
+      jobJson('j_q', 'queued', file: '/v/a.mkv'),
+      jobJson('j_run', 'dubbing', running: true, file: '/v/b.mkv'),
+      jobJson('j_wait', 'waiting_gpu', file: '/v/c.mkv'),
+      jobJson('j_attach', 'dubbing', file: '/v/d.mkv', progress: {'remote': {'provider': 'kaggle'}}),
+      jobJson('j_p', 'paused', file: '/v/e.mkv'),
+      jobJson('j_f', 'failed', file: '/v/f.mkv',
+          error: {'code': 'results_missing', 'message': 'The GPU results of this job are no longer on this computer.',
+                  'action': 'Press Try again: the dub is made again (parts already finished on the GPU are kept).'}),
+      jobJson('j_part', 'partial', file: '/v/g.mkv', output: '/o/g.mkv')..['output_exists'] = true,
+    ]);
+    await pumpAt(tester, const QueueView(), await fakeScope(api: api), size: const Size(1000, 2600)); // all tiles
+    String? start(String id) {
+      final f = find.byKey(Key('start-$id'));
+      if (f.evaluate().isEmpty) return null;
+      return tester.widget<Text>(find.descendant(of: f, matching: find.byType(Text))).data;
+    }
+
+    expect(start('j_q'), 'Start');
+    for (final id in ['j_run', 'j_wait', 'j_attach']) {
+      expect(start(id), isNull, reason: id);
+      expect(find.byKey(Key('pause-$id')), findsOneWidget, reason: id);
+      expect(find.byKey(Key('cancel-$id')), findsOneWidget, reason: id);
+    }
+    expect(start('j_p'), isNull);
+    expect(find.byKey(const Key('resume-j_p')), findsOneWidget);
+    expect(start('j_f'), 'Try again');
+    expect(start('j_part'), 'Dub the rest');
+    // no unfinished sentence ("Import them again:.")
+    expect(find.textContaining(':.'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

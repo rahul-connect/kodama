@@ -61,6 +61,7 @@ def test_a_big_length_difference_still_fails_clearly(tmp_path):
 
 def test_a_job_that_failed_in_assemble_starts_again_from_its_gpu_results(home, tmp_path):
     st = Store()
+    (tmp_path / "v.mkv").write_bytes(b"")  # the video is still there (a missing one never starts)
     j = st.create(str(tmp_path / "v.mkv"), {"full": True}, None, "colab", "v_full")
     for to in (S.PREPARING, S.WAITING_GPU, S.DUBBING, S.ASSEMBLING):
         st.transition(j.id, to)
@@ -70,6 +71,7 @@ def test_a_job_that_failed_in_assemble_starts_again_from_its_gpu_results(home, t
     st.transition(j.id, S.FAILED, "assemble_failed")
     assert service.ready_to_start(st, st.get(j.id)).state == S.ASSEMBLING  # no new GPU run
 
+    (tmp_path / "w.mkv").write_bytes(b"")
     k = st.create(str(tmp_path / "w.mkv"), {"full": True}, None, "colab", "w_full")
     st.transition(k.id, S.PREPARING)
     st.transition(k.id, S.FAILED, "prepare_failed")

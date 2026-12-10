@@ -117,6 +117,11 @@ def ready_to_start(store: Store, j: Job, gpu: str | None = None) -> Job:
     """Move a job into a state the runner can continue from (or raise InvalidTransition)."""
     from ..providers import remote  # noqa: PLC0415
 
+    remote_run = j.state == S.DUBBING and j.progress.get("remote") and not j.progress.get("results_zip")
+    if not remote_run and not Path(j.file).is_file():
+        from .runner import VIDEO_MISSING  # noqa: PLC0415
+
+        raise BadRequest(*VIDEO_MISSING)  # nothing starts, no GPU run
     if gpu and gpu != j.gpu_provider:
         if gpu not in gpus.PROVIDERS:
             raise BadRequest("unknown_provider", f"There is no GPU provider called {gpu!r}.",

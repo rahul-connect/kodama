@@ -59,6 +59,7 @@ def plain(text: str) -> str:
     t = re.sub(r"\(\s*(?:or|and|e\.g\.)?\s*\)", "", t)
     t = re.sub(r"\b(?:or|use|with|start the job with|try)\s*([.;,)]|$)", r"\1", t)
     t = re.sub(r"\s+([.,;:])", r"\1", t)
+    t = re.sub(r":\s*(?=[.;,]|$)", "", t)  # "Import them again:." (what followed was a command): no dangling colon
     t = re.sub(r"([.;,])\1+", r"\1", t)
     return re.sub(r"\s{2,}", " ", t).strip()
 
@@ -74,6 +75,9 @@ def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
     """The common failures in the app's words (M7a): what happened and what to do, no CLI or .env advice."""
     m, a = message.lower(), action.lower()
     who = next((w for t in (m, a) for w in ("Kaggle", "Colab") if w.lower() in t), None)
+    if code == "results_missing":
+        return ("The GPU results of this job are no longer on this computer.",
+                "Press Try again: the dub is made again (parts already finished on the GPU are kept).")
     if code == "no_internet":
         return ("There is no internet connection.",
                 "Check your Wi-Fi, then press Try again. A dub already running on the GPU goes on by itself.")

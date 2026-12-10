@@ -42,9 +42,17 @@ def migrate(base: Path) -> None:
             return
 
 
+class RealDataInTest(RuntimeError):
+    """A test reached the user's real app-data folder (jobs.db, voices, quotas): never allowed."""
+
+
 def app_dir() -> Path:
     if os.environ.get("AIDUB_HOME"):
         d = Path(os.environ["AIDUB_HOME"])
+    elif os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("DUBPOC_TESTING"):
+        # Guard (M8b leak): tests always run in a temporary app-data folder (tests/conftest.py sets AIDUB_HOME for
+        # every test, and step subprocesses inherit it). Without it a test would write into the user's Library.
+        raise RealDataInTest("a test tried to use the real app-data folder; set AIDUB_HOME to a temporary folder")
     else:
         base = _base()
         migrate(base)

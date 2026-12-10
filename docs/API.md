@@ -662,6 +662,11 @@ as that character and not another one; at most 40 s per character (the best are 
 - **Pre-flight** adds `parts` (a long video runs as parts of 10–25 min / ~60 MB, in order, each finished part
   kept; remote names are `<job id>_pNN`) and `colab_units`; the summary says "in N parts" and "about X Colab units".
 - **States**: Try again on a job that failed while uploading or dubbing goes FAILED → WAITING_GPU (no prepare).
+- **Start / Try again** of a job whose video is no longer there → 400 `video_missing` ("The video of this job is no
+  longer where it was added from." / "Put the video back where it was (or add it again), then press Start."); the
+  runner fails such a job before any work and before any GPU run (a queued or prepared job found by the engine
+  itself, too). `results_missing` reads "The GPU results of this job are no longer on this computer." / "Press Try
+  again: …".
 - `DELETE /v1/jobs/{id}` never deletes the dubbed video (the app's tooltip: "Remove from Library (the file stays)").
 
 ### `POST /v1/shutdown`

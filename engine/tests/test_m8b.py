@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from dubpoc.core import follow, parts
+from dubpoc.core import events, follow, parts
 from dubpoc.core import runner as runner_mod
 from dubpoc.core.events import ErrorInfo, public_error
 from dubpoc.core.states import State
@@ -174,6 +174,7 @@ def long_job(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_mod, "DATA_ROOT", data)
     monkeypatch.setattr(service, "DATA_ROOT", data)
     store = Store()
+    (tmp_path / "My Movie (2024) [1080p].mkv").write_bytes(b"")  # the video is there (a missing one never starts)
     j = store.create(str(tmp_path / "My Movie (2024) [1080p].mkv"), {"full": True, "duration": TWO_HOURS}, None,
                      "kaggle", "My Movie (2024) [1080p]_full")
     for a, b in ((State.QUEUED, State.PREPARING), (State.PREPARING, State.WAITING_GPU)):
@@ -636,3 +637,36 @@ def test_try_again_after_a_failed_upload_does_not_prepare_again(long_job, monkey
     monkeypatch.setattr(r, "do_prepare", lambda j: pytest.fail("prepared again"))
     r.run(j.id)
     assert len(prov.starts) == 5 and imported
+
+
+# ------------------------------------------------------------------ follow-up: safety and wording
+def test_a_job_whose_video_is_gone_never_starts(tmp_path, monkeypatch):
+    """No prepare and no GPU run for a video that is not there: plain words, nothing started."""
+    from dubpoc.core import service
+    from dubpoc.core.runner import Runner
+
+    store = Store()
+    gone = store.create(str(tmp_path / "deleted.mkv"), {"full": True}, None, "kaggle", "deleted_full")
+    with pytest.raises(service.BadRequest) as e:
+        service.ready_to_start(store, gone)
+    assert e.value.code == "video_missing" and "tmp" not in e.value.message
+    assert store.get(gone.id).state == State.QUEUED
+    # a job already prepared and waiting for its GPU: refused too, before the GPU is asked
+    waiting = store.create(str(tmp_path / "gone too.mkv"), {"full": True}, None, "kaggle", "gone_full")
+    for a, b in ((State.QUEUED, State.PREPARING), (State.PREPARING, State.WAITING_GPU)):
+        store.transition(waiting.id, b, "test")
+    asked = []
+    monkeypatch.setattr(gpus, "get", lambda name: asked.append(name))
+    r = Runner(store)
+    j = r.run(waiting.id)
+    assert j.state == State.FAILED and j.error["code"] == "video_missing" and asked == []
+    j = r.run(gone.id)
+    assert j.state == State.FAILED and j.error["code"] == "video_missing" and asked == []
+
+
+def test_no_unfinished_sentence_when_a_command_is_removed():
+    e = events.public_error(ErrorInfo("results_missing", "The imported results are not known.",
+                                      "Import them again: `uv run job import-results j_ab12cd <zip>`.").to_dict())
+    assert e["message"] == "The GPU results of this job are no longer on this computer."
+    assert e["action"].startswith("Press Try again") and ":." not in e["action"]
+    assert events.plain("Import them again: `uv run job import-results j_ab12cd <zip>`.") == "Import them again."
