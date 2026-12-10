@@ -7,6 +7,7 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/words.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
+import '../../../core/ui/near_tooltip.dart';
 import '../../../core/ui/tick_box.dart';
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
@@ -67,11 +68,11 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
     super.dispose();
   }
 
-  Future<void> _set({List<String>? order, String? url, String? model}) async {
+  Future<void> _set({List<String>? order, String? url, String? model, String? fallback}) async {
     final api = ref.read(engineApiProvider);
     if (api == null) return;
     try {
-      await api.setLlm(order: order, customUrl: url, customModel: model);
+      await api.setLlm(order: order, customUrl: url, customModel: model, fallback: fallback);
       setState(() => _error = null);
     } on ApiError catch (e) {
       setState(() => _error = '${e.message} ${e.action}');
@@ -165,11 +166,43 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
           for (final p in rest)
             if (p.configured || _adding.contains(p.id)) _row(t, info, p, null),
           _addAnother(t, [for (final p in rest) if (!p.configured && !_adding.contains(p.id)) p]),
+          _fallback(t, info),
         ],
         if (_error != null) ErrorLine(_error!),
       ],
     );
   }
+
+  /// M7e: "When the best model isn't available" (writing the dub script; other steps use any model).
+  Widget _fallback(MacosTypography t, LlmInfo info) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text("When the best model isn't available:", style: t.body),
+                MenuPick<String>(
+                  key: const Key('llm-fallback'),
+                  icon: CupertinoIcons.arrow_branch,
+                  tooltip: 'What a dub does when your best language model is busy or out of free requests',
+                  value: info.fallback,
+                  items: fallbackChoices,
+                  onChanged: (v) => _set(fallback: v),
+                ),
+              ],
+            ),
+            Text(
+              'Only for writing the script and translating; naming speakers and checks use any model. '
+              'Lines written by a lower-grade model can be improved later.',
+              style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+            ),
+          ],
+        ),
+      );
 
   /// "Add another provider": the providers that are not set up, one button each; picking one opens its row.
   Widget _addAnother(MacosTypography t, List<LlmProvider> more) {
@@ -240,6 +273,17 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                       children: [
                         Text(p.label, style: t.headline),
                         Badge(p.free ? 'Free' : 'Paid', CupertinoColors.systemGrey),
+                        if (p.grade != null)
+                          NearTooltip(
+                            message: p.gradeTested
+                                ? 'Script quality in our tests'
+                                : 'Script quality expected for this kind of model (not tested by us yet)',
+                            child: Badge(
+                              '${gradeLabel(p.grade)} quality${p.gradeTested ? '' : '?'}',
+                              CupertinoColors.systemGrey,
+                              key: Key('llm-grade-${p.id}'),
+                            ),
+                          ),
                         if (isOn && p.configured)
                           Badge(ordinal(position + 1), CupertinoColors.systemGrey, key: Key('llm-role-${p.id}')),
                         if (inOrder && !p.configured)
@@ -390,3 +434,10 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
     return l.day == now.day ? hm : 'tomorrow $hm';
   }
 }
+
+/// M7e: the choices of "When the best model isn't available".
+const fallbackChoices = {
+  'ask': 'Ask me',
+  'wait': 'Wait for it',
+  'continue': 'Continue with the next in my list',
+};

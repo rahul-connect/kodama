@@ -1,3 +1,4 @@
+import '../../voices/style_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -738,6 +739,14 @@ class _QueueViewState extends ConsumerState<QueueView> {
               secondary: true,
               onPressed: () => _startEdit(f),
               child: const Text('Change'),
+            ),
+          if (name != null)
+            AppButton(
+              key: Key('series-style-$i'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              onPressed: () => showStyleSheet(context, ref, name),
+              child: const Text('Translation style'),
             ),
         ],
       ),

@@ -22,7 +22,13 @@ class LlmProvider {
     this.local = false,
     this.requestsToday = 0,
     this.outUntil,
+    this.grade,
+    this.gradeTested = false,
   });
+
+  /// M7e: quality for writing the dub script: `best` · `good` · `basic` (null: unknown).
+  final String? grade;
+  final bool gradeTested;
 
   final String id;
   final String label;
@@ -66,8 +72,13 @@ class LlmProvider {
     outUntil: j['out_until'] is num
         ? DateTime.fromMillisecondsSinceEpoch(((j['out_until'] as num) * 1000).round())
         : null,
+    grade: j['grade'] as String?,
+    gradeTested: j['grade_tested'] as bool? ?? false,
   );
 }
+
+/// M7e: a grade in the app's words.
+String gradeLabel(String? g) => switch (g) { 'best' => 'Best', 'good' => 'Good', 'basic' => 'Basic', _ => '' };
 
 class LlmInfo {
   const LlmInfo({
@@ -76,7 +87,11 @@ class LlmInfo {
     this.ready = const [],
     this.customUrl,
     this.customModel,
+    this.fallback = 'ask',
   });
+
+  /// M7e "When the best model isn't available": `ask` · `wait` · `continue`.
+  final String fallback;
 
   final List<LlmProvider> providers;
   final List<String> order;
@@ -94,6 +109,7 @@ class LlmInfo {
     ready: [for (final o in (j['ready'] as List?) ?? const []) '$o'],
     customUrl: _m(j['custom'])['url'] as String?,
     customModel: _m(j['custom'])['model'] as String?,
+    fallback: j['fallback'] as String? ?? 'ask',
   );
 }
 

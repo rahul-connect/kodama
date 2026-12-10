@@ -18,6 +18,16 @@ never turns into a loop of prompts.
 | **Notifications** (macOS) | Right after the first Dub (M7d): "Kodama can tell you when a dub is ready" — a finished dub, a partial one, a job that continues after a quota reset. | Once per install (`Perm.notifications`); macOS remembers the answer. | Yes (`askNotificationsOnce`, `app/lib/core/platform/notify.dart`). | "Not now" or macOS "Don't Allow": notifications stay off, nothing else changes, never asked again by Kodama (System Settings → Notifications can turn them on). Windows: not used yet. |
 | **Download of the voice tools** ("This computer" as GPU, M7d) | When the user presses Download for This computer (Settings or the wizard), only on machines that pass the hardware check. | Every download is asked (it is ~11–14 GB). | Yes: what is downloaded, item by item with sizes, where it goes, that Settings can remove it (`LocalGpuPanel`). | Nothing is downloaded; Colab / Kaggle / Manual work as before. |
 
+## What leaves this computer for the language model (M7e)
+
+Not a prompt, but a privacy rule. The language model gets subtitle lines for the script (as before) and, **only when
+the user presses "What happened?"** on a failed job, the last step's relevant log lines (≤ 40) and the job's plain
+error. Before sending, the engine removes every key set in it and known key / token shapes (Bearer, `AIza…`, `gsk_…`,
+`sk-…`, `ya29.…`, `token=…`), emails, file paths, web addresses, long ids and the video's and user's names
+(`engine/src/dubpoc/core/explain.py`, tests in `engine/tests/test_m7e.py`). The sheet says it was explained by the
+user's language model and "What was sent" shows exactly those lines. Without a language model nothing is sent and the
+plain message is shown.
+
 ## Keychain and updates: the trade-off
 
 An ad-hoc signature has no certificate: its designated requirement is the build's own hash, so every new build is

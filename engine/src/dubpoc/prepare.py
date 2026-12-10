@@ -419,14 +419,15 @@ def main() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             ctx.append([l["sub_text"] for l in subtitles.load_clean_lines(sub_path, a, b)[0]] if b > 0 else [])
     known = glossary.load(video.stem)
-    n_script = pending_batches(lines, WORK / "cache", args.redo_weak)
+    style = known.get("style")  # M7e: the series' translation style
+    n_script = pending_batches(lines, WORK / "cache", args.redo_weak, style)
     n_names = int(glossary.needs_extraction(video.stem, sub_path))
     n_char = characters.pending(lines, (ctx[0], ctx[1]), known["series"], known["names"], WORK / "cache", args.redo_weak) or n_names
     lo = n_script + n_names + n_char
     print(f"\nGemini requests this run: {lo} to {lo + n_script}  = {n_script} dub-script batch(es) + up to {n_script} "
           f"word-range fix(es) + {n_char} speaker attribution + {n_names} name list  (everything else is cached)")
     print("  A model that is overloaded or out of quota costs one extra failed request before the next one is tried.")
-    lines = adapt_lines(lines, WORK / "cache", args.redo_weak)
+    lines = adapt_lines(lines, WORK / "cache", args.redo_weak, style)
     restore_lost_voices(lines)
     lines = apply_rewrites(lines, cdir / "rewrites.json")
     if args.use_clip_overrides:

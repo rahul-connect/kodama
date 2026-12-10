@@ -155,7 +155,7 @@ class Engine:
             if not at or at > now or self.running(j.id):
                 continue
             reason = j.progress.get("resume_reason") or "gpu"
-            p = {k: v for k, v in j.progress.items() if k not in ("resume_at", "resume_reason", "notice")}
+            p = {k: v for k, v in j.progress.items() if k not in ("resume_at", "resume_reason", "notice", "llm_choice")}
             st.update(j.id, progress=p)
             try:
                 if j.state == S.PAUSED:
@@ -165,8 +165,11 @@ class Engine:
             except Exception:  # noqa: BLE001 - e.g. the user cancelled meanwhile
                 log.exception("auto resume %s", j.id)
                 continue
-            what = "the language model's daily limit" if reason == "llm" else "the GPU quota"
-            st.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now ({what} has reset).")
+            if reason in ("llm_choice", "llm_best"):
+                st.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now (the best language model is back).")
+            else:
+                what = "the language model's daily limit" if reason == "llm" else "the GPU quota"
+                st.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now ({what} has reset).")
             self.run_job(j.id)
             done.append(j.id)
 
@@ -566,7 +569,8 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "queue": queue_out(eng, j), "run_order": orders.get(j.id),
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
             "output_exists": ostate == "ok" if ostate else None, "output_state": ostate,
-            "activity": j.progress.get("activity")}
+            "activity": j.progress.get("activity"),
+            "llm_choice": j.progress.get("llm_choice") if j.progress.get("resume_reason") == "llm_choice" else None}
 
 
 async def in_thread(fn, *args):
@@ -769,7 +773,7 @@ async def job_action(request: web.Request) -> web.Response:
     b = await body(request)
     if action in ("start", "resume", "cancel") and "resume_at" in j.progress:  # the user decides now
         eng.store.update(j.id, progress={k: v for k, v in j.progress.items()
-                                         if k not in ("resume_at", "resume_reason", "notice")})
+                                         if k not in ("resume_at", "resume_reason", "notice", "llm_choice")})
         j = eng.store.get(j.id)
     if action == "start":
         if eng.running(j.id) and j.state not in (S.PAUSED, S.FAILED):
@@ -1017,6 +1021,13 @@ async def redub(request: web.Request) -> web.Response:
     ids = _line_ids(b.get("line_ids"))
     if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
         return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
+    await start_redub(eng, j, ids)
+    return web.json_response(job_out(eng, j.id), status=202)
+
+
+async def start_redub(eng: Engine, j, ids: list[int], extra: dict | None = None) -> None:
+    """The re-dub of `ids` (docs/API.md): estimate for the progress bar, line versions, then QUEUED + run.
+    `extra`: more progress fields (M7e `improve`: prepare writes the lower-grade lines again)."""
     try:  # job.eta counts with the re-dub's own estimate, not a whole new dub
         est = await in_thread(_with_store, _estimate, j, ids, eng.store.history(j.id))
         eng._est[j.id] = (True, est["setup_s"] + est["gpu_s"], est["setup_s"])
@@ -1028,10 +1039,199 @@ async def redub(request: web.Request) -> web.Response:
         await in_thread(lineversions.snapshot, j, ids)
     except Exception:  # noqa: BLE001 - the re-dub itself does not depend on it
         log.exception("versions %s", j.id)
+    p = {"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}
     eng.store.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
-                         progress={"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}, output=None)
+                         progress={**p, **(extra or {})}, output=None)
     eng.run_job(j.id)
+
+
+# ---------------------------------------------------------------------- M7e: model quality, style, What happened?
+def _redub_ok(eng: Engine, j) -> bool:
+    return not eng.running(j.id) and j.state in (S.DONE, S.PARTIAL, S.FAILED)
+
+
+@routes.post(f"/{API}/jobs/{{id}}/llm-choice")
+async def llm_choice(request: web.Request) -> web.Response:
+    """Answer "the best language model isn't available" for this job: continue with the next model, wait for the
+    best one (the job continues by itself after `reset_at`), or use another set-up provider first."""
+    from . import llm_providers as lp  # noqa: PLC0415
+
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    choice, prov = b.get("choice"), b.get("provider")
+    if choice not in ("continue", "wait", "provider"):
+        raise service.BadRequest("bad_request", "\"choice\" must be continue, wait or provider.", "See docs/API.md.")
+    if choice == "provider" and (prov not in lp.KINDS or not lp.configured(prov)):
+        raise service.BadRequest("bad_option", "That language model is not set up.",
+                                 "Pick one of the providers the question lists.")
+    if j.state != S.PAUSED or j.progress.get("resume_reason") != "llm_choice":
+        return err(409, "no_choice", "This job is not waiting for a choice.", "Nothing to do.")
+    if choice == "wait":
+        p = {k: v for k, v in j.progress.items() if k != "llm_choice"}
+        best = (j.progress.get("llm_choice") or {}).get("best") or "the best model"
+        p["resume_reason"] = "llm_best"
+        p["notice"] = {"message": f"Waiting for the best language model ({best}); this continues by itself.",
+                       "details": None}
+        eng.store.update(j.id, progress=p)
+        return web.json_response(job_out(eng, j.id))
+    opts = {**j.options, "llm_policy": "continue"}
+    if choice == "provider":
+        opts["llm_first"] = prov
+    eng.store.update(j.id, options=opts, progress={k: v for k, v in j.progress.items()
+                                                   if k not in ("resume_at", "resume_reason", "notice", "llm_choice")})
+    eng.store.resume(j.id)
+    eng.run_job(j.id)
+    return web.json_response(job_out(eng, j.id))
+
+
+def _improve_offer(st: Store, j, history: list[dict]) -> dict:
+    from .core import improve  # noqa: PLC0415
+
+    try:
+        rows = service.lines(j)["lines"]
+    except service.BadRequest:
+        rows = []
+    o = improve.offer(j, rows)
+    if not o:
+        return {"count": 0, "line_ids": [], "model": None, "grade": None, "estimate": None}
+    return {**o, "estimate": review.redub_estimate(j, o["line_ids"], history, st)}
+
+
+@routes.get(f"/{API}/jobs/{{id}}/improve")
+async def get_improve(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    return web.json_response(await in_thread(_with_store, _improve_offer, j, eng.store.history(j.id)))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/improve")
+async def post_improve(request: web.Request) -> web.Response:
+    """Re-dub only the lines a lower-grade model wrote, with the best model that answers now. 202 + the job."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    if not _redub_ok(eng, j):
+        return err(409, "job_busy", f"The job is {j.state.value}.", "Improve a job that is done, partial or failed.")
+    o = await in_thread(_with_store, _improve_offer, j, eng.store.history(j.id))
+    if not o["count"]:
+        return err(409, "nothing_to_improve", "No lines to improve right now.",
+                   "Lines are improved once a better language model than the one that wrote them answers again.")
+    await start_redub(eng, j, o["line_ids"], {"improve": True})
     return web.json_response(job_out(eng, j.id), status=202)
+
+
+@routes.post(f"/{API}/jobs/{{id}}/explain")
+async def explain_job(request: web.Request) -> web.Response:
+    """"What happened?" for a failed job: plain explanation + next steps (scrubbed log lines to the LLM, or the
+    job's own plain message without one)."""
+    from .core import explain  # noqa: PLC0415
+
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    f = logs_dir() / f"{j.id}.log"
+    text = OLD_ENDING.sub("", f.read_bytes()[-LOG_MAX:].decode(errors="replace")) if f.exists() else ""
+    return web.json_response(await in_thread(explain.explain, j, text))
+
+
+def _style_series(request: web.Request, b: dict | None = None) -> str:
+    try:
+        return seriesmod.by_id(request.match_info["id"])
+    except seriesmod.SeriesNotFound:
+        name = (b or {}).get("name")
+        if isinstance(name, str) and name.strip() and seriesmod.sid(name.strip()) == request.match_info["id"]:
+            return " ".join(name.split())[:80]  # a new series (named when adding a video): created now
+        raise service.NotFound("series_not_found", f"There is no series {request.match_info['id']}.",
+                               "List the series with GET /v1/series.") from None
+
+
+def _style_out(st: Store, name: str, old: dict, new: dict, eng: Engine | None = None) -> dict:
+    """The style and, per finished job of this series, the lines the change can alter + the re-dub estimate."""
+    from . import glossary  # noqa: PLC0415
+    from .core import style  # noqa: PLC0415
+
+    jobs = []
+    if old != new:
+        for j in st.list({S.DONE, S.PARTIAL}):
+            if glossary.series_for(Path(j.file).stem) != name:
+                continue
+            try:
+                rows = service.lines(j)["lines"]
+            except service.BadRequest:
+                continue
+            ids = style.affected(rows, old, new)
+            if ids:
+                jobs.append({"job": j.id, "title": Path(j.file).stem, "line_ids": ids, "count": len(ids),
+                             "estimate": review.redub_estimate(j, ids, st.history(j.id), st)})
+    return {"series": {"id": seriesmod.sid(name), "name": name}, "style": new, "choices": style.CHOICES,
+            "default": style.DEFAULT, "redub": jobs}
+
+
+@routes.get(f"/{API}/series/{{id}}/style")
+async def get_style(request: web.Request) -> web.Response:
+    from .core import style  # noqa: PLC0415
+
+    name = _style_series(request, dict(request.query))
+    s = await in_thread(style.get, name)
+    return web.json_response({"series": {"id": seriesmod.sid(name), "name": name}, "style": s,
+                              "choices": style.CHOICES, "default": style.DEFAULT, "redub": []})
+
+
+@routes.put(f"/{API}/series/{{id}}/style")
+async def put_style(request: web.Request) -> web.Response:
+    """Change the series' translation style (also an Ask Kodama action). Never re-dubs: the answer lists the finished
+    episodes whose lines it can change, with estimates; POST …/style/redub starts those re-dubs."""
+    from .core import style  # noqa: PLC0415
+
+    eng: Engine = request.app[ENGINE]
+    b = await body(request)
+    name = _style_series(request, b)
+    changes = {k: v for k, v in b.items() if k != "name"}
+    try:
+        old, new = await in_thread(style.put, name, changes)
+    except style.BadStyle as e:
+        raise service.BadRequest("bad_option", str(e), "honorifics: drop|keep, register: casual|formal, "
+                                                         "language: mild|strong.") from None
+    return web.json_response(await in_thread(_with_store, _style_out, name, old, new, eng))
+
+
+@routes.post(f"/{API}/series/{{id}}/style/redub")
+async def style_redub(request: web.Request) -> web.Response:
+    """Re-dub the lines a style change can alter, for the jobs the user ticked ({"jobs": [{"job", "line_ids"}]})."""
+    eng: Engine = request.app[ENGINE]
+    _style_series(request)
+    b = await body(request)
+    started = []
+    for item in b.get("jobs") or []:
+        if not isinstance(item, dict):
+            continue
+        j = eng.store.get(str(item.get("job")))
+        if _redub_ok(eng, j):
+            await start_redub(eng, j, _line_ids(item.get("line_ids")))
+            started.append(job_out(eng, j.id))
+    return web.json_response({"jobs": started}, status=202)
+
+
+# Actions Ask Kodama (M8, next milestone) can call: each is one documented API request (docs/API.md "Actions").
+ACTIONS = [
+    {"id": "set_translation_style", "method": "PUT", "path": "/v1/series/{series}/style",
+     "description": "Change a series' translation style (honorifics drop|keep, register casual|formal, "
+                    "language mild|strong). Re-dubs nothing; the answer lists what a re-dub would change.",
+     "params": {"series": "series id", "honorifics": ["drop", "keep"], "register": ["casual", "formal"],
+                "language": ["mild", "strong"]}},
+    {"id": "redub_for_style", "method": "POST", "path": "/v1/series/{series}/style/redub",
+     "description": "Re-dub the lines a style change affects (only after the user agreed to the estimate).",
+     "params": {"series": "series id", "jobs": "[{job, line_ids}] from the style answer"}},
+    {"id": "improve_lines", "method": "POST", "path": "/v1/jobs/{job}/improve",
+     "description": "Re-dub the lines a lower-grade language model wrote, with the best one (after the user agreed).",
+     "params": {"job": "job id"}},
+    {"id": "explain_failure", "method": "POST", "path": "/v1/jobs/{job}/explain",
+     "description": "Explain why a job failed, in plain words, with next steps.", "params": {"job": "job id"}},
+]
+
+
+@routes.get(f"/{API}/actions")
+async def actions(request: web.Request) -> web.Response:
+    return web.json_response({"actions": ACTIONS})
 
 
 # ---------------------------------------------------------------------- GPU settings + warm-up (M6c)

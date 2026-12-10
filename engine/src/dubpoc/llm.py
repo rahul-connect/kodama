@@ -13,6 +13,7 @@ A flash-lite answer counts as weak (provisional); Groq and the larger Gemini mod
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -137,7 +138,82 @@ def chain(light: bool = False) -> list[tuple[str, str]]:
             out.insert(0, ("gemini", LITE))
         else:
             out.append(("gemini", LITE))
+    if (first := os.environ.get("DUBPOC_LLM_FIRST")) and any(k == first for k, _ in out):
+        out = [x for x in out if x[0] == first] + [x for x in out if x[0] != first]  # M7e: the user's pick
     return out
+
+
+# ---------------------------------------------------------------------- M7e: quality steps and the fallback rule
+# Steps whose result the viewer hears (the dub script, translated subtitles): they use a lower-grade model only
+# when the user allows it ("When the best model isn't available": ask / wait / continue, or a provider they picked
+# for this job). Every other step (speaker naming, the name list, checks) takes any model in the user's order.
+QUALITY_STEPS = {"dub script", "word-range fixes", "translate subtitles", "rewrite (Mac, for a GPU without keys)",
+                 "improve lines"}
+
+
+class BestUnavailable(RuntimeError):
+    """The best configured model cannot answer a quality step and the user has not allowed a lower one: `info` says
+    what is out, the next model and its grade, the other configured providers and when the best one is back."""
+
+    def __init__(self, info: dict):
+        super().__init__(f"{info['step']}: the best language model is not available (LLM_CHOICE)")
+        self.info = info
+
+
+def configured_models() -> list[tuple[str, str]]:
+    """Every set-up provider's models in the user's order, out of quota or not."""
+    s = lp.settings()
+    out: list[tuple[str, str]] = []
+    for kind in s["order"]:
+        if kind == "gemini" and gemini_key():
+            best = model_name()
+            second = next(m for m in FALLBACK_MODELS if m != best and "lite" not in m)
+            out += [("gemini", best), ("gemini", second), ("gemini", LITE)]
+        elif kind == "groq" and groq_key():
+            out.append(("groq", groq_rest.MODEL))
+        elif kind not in ("gemini", "groq") and lp.configured(kind, s):
+            out.append((kind, lp.model_for(kind, s) or ""))
+    return out
+
+
+def best_grade() -> str | None:
+    gs = [lp.grade(k, m)[0] for k, m in configured_models()]
+    return max(gs, key=lp.rank) if gs else None
+
+
+def policy() -> str:
+    """This job's choice (DUBPOC_LLM_POLICY, set by the runner from the job) or the setting."""
+    p = os.environ.get("DUBPOC_LLM_POLICY")
+    return p if p in lp.FALLBACKS else lp.settings()["fallback"]
+
+
+def _best_back_at(best: list[tuple[str, str]]) -> float:
+    """When the first best-grade provider can answer again: its quota reset, else in 15 minutes (overloaded)."""
+    from .core import quota  # noqa: PLC0415
+
+    now = time.time()
+    times = []
+    for kind, model in best:
+        if kind == "gemini" and gemini_out(model):
+            times.append(quota.next_reset("day", now, "gemini"))
+        elif kind != "gemini" and (u := lp.out_until(kind)):
+            times.append(u)
+    return min(times) if times else now + 15 * 60
+
+
+def choice_info(step: str, lower: list[tuple[str, str]], top: str) -> dict:
+    cfg = configured_models()
+    best = [(k, m) for k, m in cfg if lp.grade(k, m)[0] == top]
+    avail = chain()
+    nk, nm = lower[0]
+    others, seen = [], {nk}
+    for k, m in avail:
+        if k not in seen and (k, m) not in best:
+            seen.add(k)
+            others.append({"provider": k, "label": label(k, m), "grade": lp.grade(k, m)[0]})
+    return {"step": step, "best": label(*best[0]) if best else None, "best_grade": top,
+            "next": {"provider": nk, "label": label(nk, nm), "grade": lp.grade(nk, nm)[0]},
+            "others": others, "reset_at": round(_best_back_at(best)), "policy": policy()}
 
 
 def label(kind: str, model: str) -> str:
@@ -178,11 +254,19 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
     last: Exception | None = None
     if not chain():
         raise RuntimeError(f"{step}: no language model is set up (LLM_NONE)")
+    guard = step in QUALITY_STEPS and policy() != "continue"
+    top = best_grade() if guard else None
+    first = os.environ.get("DUBPOC_LLM_FIRST")
+    lower: list[tuple[str, str]] = []  # held back: a lower grade than the best set-up model (M7e)
     for rnd in range(rounds):
         quota_only = True
         for kind, model in chain(light):
             name = label(kind, model)
             if (kind == "gemini" and gemini_out(model)) or (skip and skip(name)):
+                continue
+            if guard and kind != first and lp.rank(lp.grade(kind, model)[0]) < lp.rank(top):
+                if (kind, model) not in lower:
+                    lower.append((kind, model))
                 continue
             try:
                 if kind == "gemini":
@@ -245,6 +329,10 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
             print(f"  {step}: every provider failed; retrying in {wait}s...")
             time.sleep(wait)
     LOG.append({"step": step, "provider": "failed", "requests": 0})
+    if lower:  # only a lower-grade model is left: the user decides (or the setting does)
+        info = choice_info(step, lower, top)
+        print("LLM_CHOICE_JSON " + json.dumps(info), flush=True)  # read by the runner (core/runner.py)
+        raise BestUnavailable(info)
     raise RuntimeError(f"{step}: no provider answered ({type(last).__name__ if last else '-'}: {str(last)[:120]})")
 
 

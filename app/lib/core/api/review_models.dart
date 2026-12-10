@@ -1,4 +1,5 @@
 // M5 player + review: the shapes of /media, /lines, /names and the re-dub estimate (docs/API.md).
+import 'm7e_models.dart' show ImproveOffer;
 
 /// `GET /v1/jobs/{id}/media`.
 class MediaInfo {
@@ -102,7 +103,13 @@ class ReviewLine {
     this.take,
     this.versions = 0,
     this.failed = false,
+    this.scriptGrade,
+    this.lowerGrade = false,
   });
+
+  /// M7e: the grade of the model that wrote this line's script; [lowerGrade] when below the best one set up.
+  final String? scriptGrade;
+  final bool lowerGrade;
 
   /// M8b: the GPU could not dub this line (after a retry); it keeps the original audio ("Couldn't dub this line").
   final bool failed;
@@ -148,6 +155,8 @@ class ReviewLine {
         take: j['take'] is Map ? LineTake.fromJson((j['take'] as Map).cast()) : null,
         versions: j['versions'] as int? ?? 0,
         failed: j['failed'] as bool? ?? false,
+        scriptGrade: j['script_grade'] as String?,
+        lowerGrade: j['lower_grade'] as bool? ?? false,
       );
 }
 
@@ -291,7 +300,11 @@ class LinesInfo {
     this.characters = const [],
     this.speakers,
     this.voices = const [],
+    this.improve,
   });
+
+  /// M7e: "Improve n lines with the best model?" (null: nothing to offer now).
+  final ImproveOffer? improve;
 
   final List<ReviewLine> lines;
   final bool dubbed, evaluated;
@@ -314,6 +327,7 @@ class LinesInfo {
         characters: [for (final c in (j['characters'] as List?) ?? const []) c as String],
         speakers: j['speakers'] is Map ? SpeakersInfo.fromJson((j['speakers'] as Map).cast()) : null,
         voices: [for (final v in (j['voices'] as List?) ?? const []) VoiceRef.fromJson((v as Map).cast())],
+        improve: j['improve'] is Map ? ImproveOffer.fromJson((j['improve'] as Map).cast()) : null,
       );
 }
 

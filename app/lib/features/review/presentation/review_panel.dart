@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
+import '../../../core/engine/engine_providers.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
@@ -225,7 +226,15 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
       ConstrainedBox(
         constraints: BoxConstraints(maxHeight: (h * 0.22).clamp(44.0, 160.0)),
         child: SingleChildScrollView(
-          child: SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
+            if (s.lines.improve != null)
+              ImproveNotice(
+                jobId: widget.jobId,
+                offer: s.lines.improve!,
+                onImprove: () => ref.read(reviewProvider(widget.jobId).notifier).improve(),
+              ),
+          ]),
         ),
       ),
       const SizedBox(height: 6),
@@ -506,6 +515,14 @@ class _LineRow extends StatelessWidget {
                   : Text(text, key: Key('dub-${l.id}'), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.body),
             ),
             if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
+            if (l.lowerGrade)
+              MacosTooltip(
+                message: 'Written by a ${gradeLabel(l.scriptGrade).toLowerCase()} language model; it can be improved',
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(CupertinoIcons.arrow_up_circle, key: Key('lower-${l.id}'), size: 12, color: dim),
+                ),
+              ),
             if (afterDubEnd)
               MacosTooltip(
                 message: 'Not dubbed yet',
@@ -1124,3 +1141,69 @@ class _EditorState extends State<_Editor> {
   }
 }
 
+/// M7e: the improve estimate (`GET /v1/jobs/{id}/improve`), read when the offer shows.
+final improveEstimateProvider = FutureProvider.autoDispose.family<ImproveOffer?, String>((ref, jobId) async {
+  final api = ref.watch(engineApiProvider);
+  try {
+    return await api?.improveOffer(jobId);
+  } on ApiError {
+    return null;
+  }
+});
+
+/// M7e: "Improve n lines with the best model?" — lines a lower-grade model wrote while the best one was busy, offered
+/// once a better model answers again; a re-dub of only those lines, never by itself.
+class ImproveNotice extends ConsumerStatefulWidget {
+  const ImproveNotice({super.key, required this.jobId, required this.offer, required this.onImprove});
+
+  final String jobId;
+  final ImproveOffer offer;
+  final Future<bool> Function() onImprove;
+
+  @override
+  ConsumerState<ImproveNotice> createState() => _ImproveNoticeState();
+}
+
+class _ImproveNoticeState extends ConsumerState<ImproveNotice> {
+  bool _hidden = false, _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hidden) return const SizedBox.shrink();
+    final t = MacosTheme.of(context).typography;
+    final o = widget.offer;
+    final est = ref.watch(improveEstimateProvider(widget.jobId)).value?.estimate;
+    final n = '${o.count} line${o.count == 1 ? '' : 's'}';
+    return Padding(
+      key: const Key('improve-offer'),
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '$n ${o.count == 1 ? 'was' : 'were'} written by a lower-grade model. Improve $n with ${o.model ?? 'the best model'}?'
+            '${est == null || est.summary.isEmpty ? '' : ' ${est.summary[0].toUpperCase()}${est.summary.substring(1)}.'}',
+            key: const Key('improve-text'),
+            style: t.caption1,
+          ),
+          AppButton(
+            key: const Key('improve-go'),
+            controlSize: ControlSize.small,
+            onPressed: _busy
+                ? null
+                : () async {
+                    setState(() => _busy = true);
+                    final ok = await widget.onImprove();
+                    if (mounted) setState(() => _busy = false);
+                    if (ok && mounted) setState(() => _hidden = true);
+                  },
+            child: Text('Improve $n'),
+          ),
+          TextBtn(key: const Key('improve-later'), label: 'Not now', onPressed: () => setState(() => _hidden = true)),
+        ],
+      ),
+    );
+  }
+}

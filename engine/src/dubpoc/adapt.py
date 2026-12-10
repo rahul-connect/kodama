@@ -145,23 +145,29 @@ def _build_payload(lines: list[dict[str, Any]], chunk: list[dict[str, Any]]) -> 
 
 
 def _call(client: genai.Client | None, model: str, payload: list[dict[str, Any]],
-          system: str = SYSTEM_PROMPT) -> tuple[DubScript, str]:
+          system: str = SYSTEM_PROMPT, style: dict | None = None) -> tuple[DubScript, str]:
     """Dub-script (or word-range fix) request through the shared provider chain
     (Gemini best -> Gemini second -> Groq -> flash-lite, see llm.py)."""
     from . import llm  # noqa: PLC0415  (llm imports this module)
 
+    from .core import style as st  # noqa: PLC0415
+
     step = "word-range fixes" if system is REPAIR_PROMPT else "dub script"
     try:
         script, m = llm.ask(step, payload, lambda p: "Lines:\n" + json.dumps(p, ensure_ascii=False, indent=1),
-                            DubScript, system=system, temperature=0.4, rounds=3, out_per_item=50)
+                            DubScript, system=st.system_prompt(system, style), temperature=0.4, rounds=3, out_per_item=50)
+    except llm.BestUnavailable:
+        raise
     except RuntimeError as e:
         raise RuntimeError(f"Gemini adaptation failed: {e}") from e
     return script, m
 
 
-def _digest(lines: list[dict[str, Any]]) -> str:
-    key_src = json.dumps(
-        {"model": model_name(), "prompt": SYSTEM_PROMPT + REPAIR_PROMPT,
+def _digest(lines: list[dict[str, Any]], style: dict | None = None) -> str:
+    from .core import style as st  # noqa: PLC0415
+
+    key_src = json.dumps(  # the default style keeps the old prompt, so earlier caches stay valid
+        {"model": model_name(), "prompt": st.system_prompt(SYSTEM_PROMPT, style) + REPAIR_PROMPT,
          "lines": [(l["id"], l["sub_text"], round(target_s(l), 2)) for l in lines]}, ensure_ascii=False)
     return hashlib.sha256(key_src.encode()).hexdigest()[:16]
 
@@ -172,14 +178,22 @@ def _batches(lines: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return [lines[k : k + size] for k in range(0, len(lines), size)]
 
 
-def _cached(batch: list[dict[str, Any]], cache_dir: Path, redo: bool) -> dict | None:
-    p = cache_dir / f"adapt_{_digest(batch)}.json"
+def lower_grade(models) -> bool:
+    """M7e: written (partly) by a model below the best one set up now (lite, or e.g. Groq when Gemini is set up)."""
+    from . import llm, llm_providers as lp  # noqa: PLC0415
+
+    top = lp.rank(llm.best_grade())
+    return any(lp.rank(lp.grade_of_label(m)) < top for m in models)
+
+
+def _cached(batch: list[dict[str, Any]], cache_dir: Path, redo: bool, style: dict | None = None) -> dict | None:
+    p = cache_dir / f"adapt_{_digest(batch, style)}.json"
     raw = json.loads(p.read_text()) if p.exists() else None
-    return None if raw and redo and any("lite" in m for m in raw.get("_models", [])) else raw
+    return None if raw and redo and lower_grade(raw.get("_models", [])) else raw
 
 
-def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False) -> int:
-    return sum(_cached(b, cache_dir, redo) is None for b in _batches(lines))
+def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False, style: dict | None = None) -> int:
+    return sum(_cached(b, cache_dir, redo, style) is None for b in _batches(lines))
 
 
 def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
@@ -212,26 +226,35 @@ def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
     return bad
 
 
-def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False) -> list[dict[str, Any]]:
+def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False,
+                style: dict | None = None) -> list[dict[str, Any]]:
     """Return lines with dub_text/skip/emotion_hint filled. Every batch is cached as soon
-    as it is answered, so an interrupted run never repeats a paid-for request."""
+    as it is answered, so an interrupted run never repeats a paid-for request.
+    M7e: `style` is the series' translation style; each line gets `script_by` (the model that wrote it)."""
+    from .core import style as st  # noqa: PLC0415
+
     cache_dir.mkdir(parents=True, exist_ok=True)
     results: dict[int, dict[str, Any]] = {}
+    by: dict[int, str] = {}
     used: set[str] = set()
     client = None
     batches = _batches(lines)
     for n, batch in enumerate(batches, 1):
-        cache_file = cache_dir / f"adapt_{_digest(batch)}.json"
-        raw = _cached(batch, cache_dir, redo)
+        cache_file = cache_dir / f"adapt_{_digest(batch, style)}.json"
+        raw = _cached(batch, cache_dir, redo, style)
         if raw is not None:
-            used |= set(raw.pop("_models", []))
+            ms = raw.pop("_models", [])
+            used |= set(ms)
+            first = raw.pop("_by", {})
             results |= {int(k): v for k, v in raw.items()}
+            by |= {int(k): first.get(k) or (ms[0] if ms else "") for k in raw}
             continue
         print(f"Gemini dub script, batch {n}/{len(batches)} ({len(batch)} lines)...")
-        script, m = _call(None, model_name(), _build_payload(lines, batch))
+        script, m = _call(None, model_name(), _build_payload(lines, batch), style=style)
         ids = {l["id"] for l in batch}
         got = {dl.id: dl.model_dump() for dl in script.lines if dl.id in ids}
         models = {m}
+        wrote = {i: m for i in got}
         off = [l for l in batch if l["id"] in got and not got[l["id"]]["skip"]
                and far_off(l, got[l["id"]]["dub_text"])]
         lost = [l for l in batch if l["id"] not in got]
@@ -243,23 +266,29 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
                         "subtitle": l["sub_text"], "current_dub": got.get(l["id"], {}).get("dub_text", ""),
                         "emotion_hint": got.get(l["id"], {}).get("emotion_hint", "")} for l in off + lost]
             try:
-                script, m = _call(client, model_name(), payload, REPAIR_PROMPT)
+                script, m = _call(client, model_name(), payload, REPAIR_PROMPT, style=style)
                 models.add(m)
                 for dl in script.lines:
                     if dl.id in ids and dl.dub_text.strip():
                         got[dl.id] = {**dl.model_dump(), "skip": False}
+                        wrote[dl.id] = m
             except RuntimeError as e:
                 print(f"  {e}; keeping the first version of these lines")
         if cache_file.exists() and "lite" in m:
             print("  only the weak model answered; keeping the earlier text")
             raw = json.loads(cache_file.read_text())
-            used |= set(raw.pop("_models", []))
+            ms = raw.pop("_models", [])
+            used |= set(ms)
+            first = raw.pop("_by", {})
             results |= {int(k): v for k, v in raw.items()}
+            by |= {int(k): first.get(k) or (ms[0] if ms else "") for k in raw}
             continue
         if len(got) >= 0.9 * len(batch):  # never cache a truncated answer
-            cache_file.write_text(json.dumps({"_models": sorted(models), **got}, ensure_ascii=False, indent=2))
+            cache_file.write_text(json.dumps({"_models": sorted(models), "_by": {str(k): v for k, v in wrote.items()},
+                                              **got}, ensure_ascii=False, indent=2))
         used |= models
         results |= got
+        by |= wrote
     missing = [l["id"] for l in lines if l["id"] not in results]
     if missing:
         print(f"  WARNING: no Gemini text for ids {missing}; using the subtitle text.")
@@ -269,11 +298,14 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
         if l["id"] in wrong:
             print(f"  #{l['id']}: Gemini answered with another line's text ({results[l['id']]['dub_text']!r}); "
                   f"using the subtitle {l['sub_text']!r}")
-            results[l["id"]] = {**results[l["id"]], "dub_text": re.sub(r"-(kun|san|chan|senpai|sama)\b", "", l["sub_text"])}
+            sub = l["sub_text"] if st.clean(style)["honorifics"] == "keep" else \
+                re.sub(r"-(kun|san|chan|senpai|sama)\b", "", l["sub_text"])
+            results[l["id"]] = {**results[l["id"]], "dub_text": sub}
     out = []
     for ln in lines:
         r = results.get(ln["id"], {"dub_text": ln["sub_text"], "skip": False, "emotion_hint": ""})
-        out.append({**ln, "dub_text": r["dub_text"].strip(), "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"]})
+        out.append({**ln, "dub_text": r["dub_text"].strip(), "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"],
+                    **({"script_by": by[ln["id"]]} if by.get(ln["id"]) else {})})
     return out
 
 

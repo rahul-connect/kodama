@@ -63,6 +63,45 @@ KINDS: dict[str, dict[str, Any]] = {
     },
 }
 DEFAULT_ORDER = ["gemini", "groq", "openrouter", "openai", "anthropic", "custom"]
+
+# M7e: quality grades for script writing (adaptation, translation). Tested: on our test clips (the four Ippo scenes,
+# New Challenger 24, Grand Blue, Digimon) Gemini flash wrote the best scripts, Groq's gpt-oss-120b good ones with
+# more lines off length, Gemini flash-lite noticeably weaker ones. The rest is graded by model class until tested.
+GRADES = ("basic", "good", "best")  # low -> high
+GRADE_LABEL = {"best": "Best", "good": "Good", "basic": "Basic"}
+FALLBACKS = ("ask", "wait", "continue")  # "When the best model isn't available" (script writing)
+
+
+def grade(kind: str, model: str | None) -> tuple[str, bool]:
+    """(grade, tested) of a provider's model for script writing."""
+    m = (model or "").lower()
+    if "lite" in m or "nano" in m or re.search(r"\b(1b|3b|7b|8b|mini-?3b)\b", m):
+        return "basic", kind == "gemini"
+    if kind == "gemini":
+        return ("best" if "flash" in m or "pro" in m or not m else "good"), True
+    if kind == "groq":
+        return ("good" if "120b" in m or not m else "basic"), "120b" in m or not m  # default: gpt-oss-120b
+    if kind == "custom" and is_local(settings()["custom"]["url"]):
+        return "basic", False  # small local models (LOCAL_NOTE)
+    if re.search(r"opus|sonnet|gpt-5(?!-mini)|gpt-4\.1(?!-mini)|gemini-[\d.]+-(pro|flash)", m):
+        return "best", False
+    if re.search(r"haiku|mini|gpt-oss-120b|70b|72b|large", m):
+        return "good", False
+    return "basic", False
+
+
+def grade_of_label(label: str | None) -> str | None:
+    """The grade of a provider label as `llm.ask` returns it ("gemini-3.8-flash", "groq/openai/gpt-oss-120b")."""
+    if not label:
+        return None
+    if label.startswith("gemini"):
+        return grade("gemini", label)[0]
+    kind, _, model = label.partition("/")
+    return grade(kind, model)[0] if kind in KINDS else None
+
+
+def rank(g: str | None) -> int:
+    return GRADES.index(g) if g in GRADES else -1
 LOCAL_NOTE = ("Models on your own computer are private and free, but small ones translate and shorten lines "
               "noticeably worse than Gemini or the large cloud models. For the best dub, keep a cloud model first.")
 LOCAL_SERVERS = (  # what "detect" looks for on this computer
@@ -90,6 +129,7 @@ def settings() -> dict:
     order += [k for k in DEFAULT_ORDER if k not in order and k not in (raw.get("off") or [])]
     custom = raw.get("custom") if isinstance(raw.get("custom"), dict) else {}
     return {"order": order, "off": [k for k in raw.get("off") or [] if k in KINDS],
+            "fallback": raw.get("fallback") if raw.get("fallback") in FALLBACKS else "ask",
             "models": {k: v for k, v in (raw.get("models") or {}).items() if k in KINDS and isinstance(v, str) and v},
             "custom": {"url": custom.get("url") or None, "model": custom.get("model") or None,
                        "name": custom.get("name") or None}}
@@ -117,6 +157,10 @@ def put_settings(body: dict) -> dict:
         for k, v in m.items():
             if not v:
                 cur["models"].pop(k, None)
+    if "fallback" in body:
+        if body["fallback"] not in FALLBACKS:
+            raise BadSettings("fallback must be ask, wait or continue.")
+        cur["fallback"] = body["fallback"]
     if "custom" in body:
         c = body["custom"]
         if not isinstance(c, dict):
@@ -462,6 +506,7 @@ def describe(meter=None) -> dict:
             "quality_note": LOCAL_NOTE if local else None, "local": local,
             "requests_today": m.llm_family_today(kind),
             "out_until": until,
+            **dict(zip(("grade", "grade_tested"), grade(kind, model_for(kind, s) or info.get("model")))),
         })
     ready = [p["id"] for p in out if p["on"] and p["configured"]]
-    return {"providers": out, "order": s["order"], "custom": s["custom"], "ready": ready}
+    return {"providers": out, "order": s["order"], "custom": s["custom"], "ready": ready, "fallback": s["fallback"]}

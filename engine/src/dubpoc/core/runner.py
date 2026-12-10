@@ -88,6 +88,12 @@ def clip_id_for(file: str, options: dict) -> str:
     return clip_id(stem, parse_time(options["start"])) + subs
 
 
+def llm_env(job: Job) -> dict:
+    """M7e: this job's answer to "the best model isn't available" (POST /v1/jobs/{id}/llm-choice) for its steps."""
+    o = job.options
+    return {k: v for k, v in (("DUBPOC_LLM_POLICY", o.get("llm_policy")), ("DUBPOC_LLM_FIRST", o.get("llm_first"))) if v}
+
+
 def prepare_args(job: Job) -> list[str]:
     o = job.options
     a = ["--video", job.file]
@@ -106,12 +112,16 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--source-language", o["source_language"]]
     if o.get("dub_anyway"):
         a += ["--dub-anyway"]
+    if (getattr(job, "progress", None) or {}).get("improve"):  # M7e "Improve n lines": lines written by a lower-grade model are written again
+        a += ["--redo-weak"]
     if o.get("mode") == "subtitles":
         a += ["--subtitles-only"]
     return a
 
 
 KNOWN = [  # (pattern in the step's output, code, message, action)
+    (r"LLM_CHOICE", "llm_choice", "The best language model isn't available right now.",
+     "Choose how to go on: continue with the next model, wait for the best one, or use another provider."),
     (r"LLM_NONE", "llm_key_missing", "No language model is set up.",
      "Add one in Settings → Language models (Gemini and Groq have free keys), then start the job again."),
     (r"GEMINI_API_KEY missing", "llm_key_missing", "No Gemini API key.",
@@ -226,6 +236,8 @@ class Runner:
                    "disk_low", "disk_full", "output_folder", "output_missing", "job_zip_missing"}
 
     def fail(self, job_id: str, err: ErrorInfo) -> Job:
+        if err.code == "llm_choice" and (waiting := self.wait_for_choice(job_id, err)):
+            return waiting
         if err.code in self.QUOTA_CODES and (waiting := self.wait_for_reset(job_id, err)):
             return waiting
         if (err.code == "no_internet" or err.code not in self.NOT_NETWORK and not lifecycle.online(0)) \
@@ -257,6 +269,32 @@ class Runner:
         self.store.bus.warning(job_id, "quota_wait", msg, details=err.message if err else None)
         self.say(f"WAITING: {msg}")
         return self.store.get(job_id)
+
+    def wait_for_choice(self, job_id: str, err: ErrorInfo) -> Job | None:
+        """M7e: a quality step (the dub script) found only lower-grade models. "wait": paused until the best model is
+        back (`resume_at`, continued by `auto_resume`). "ask": the same wait, plus the choice for the app
+        (`job.llm_choice`, answered with POST /v1/jobs/{id}/llm-choice); nobody answering = waiting."""
+        from . import quota  # noqa: PLC0415
+
+        j = self.store.get(job_id)
+        info = j.progress.get("llm_choice")
+        if not info or not can(j.state, S.PAUSED):
+            return None
+        at = float(info.get("reset_at") or time.time() + 900)
+        best = info.get("best") or "the best model"
+        ask = info.get("policy", "ask") == "ask"
+        msg = (f"The best language model ({best}) isn't available. Choose how to go on, or this continues by itself "
+               f"after {quota.when(at)}." if ask else
+               f"Waiting for the best language model ({best}); this continues by itself after {quota.when(at)}.")
+        p = {**{k: v for k, v in j.progress.items() if k != "activity"}, "resume_at": round(at),
+             "resume_reason": "llm_choice" if ask else "llm_best", "notice": {"message": msg, "details": None}}
+        if not ask:
+            p.pop("llm_choice", None)
+        self.store.update(job_id, progress=p)
+        j = self.store.transition(job_id, S.PAUSED, "waiting: the best language model", owner_pid=None)
+        self.store.bus.warning(job_id, "llm_choice" if ask else "llm_best", msg)
+        self.say(f"WAITING: {msg}")
+        return j
 
     def wait_for(self, job_id: str, reason: str, details: str | None = None) -> Job | None:
         """M8c: pause the job until the internet / disk space / battery is back; the engine continues it by itself
@@ -314,7 +352,8 @@ class Runner:
             f.flush()
             start = f.tell()
             p = subprocess.Popen(full, stdout=f, stderr=subprocess.STDOUT, cwd=DATA_ROOT,
-                                 env={**os.environ, "PYTHONUNBUFFERED": "1", "DUBPOC_JOB_ID": job.id})
+                                 env={**os.environ, "PYTHONUNBUFFERED": "1", "DUBPOC_JOB_ID": job.id,
+                                      **llm_env(job)})
             while p.poll() is None:
                 time.sleep(1)
                 if self.stop.is_set():  # the engine is shutting down: pause, so `resume` redoes this step
@@ -330,6 +369,12 @@ class Runner:
         return p.returncode, text
 
     def step_error(self, cmd: str, code: int, out: str, job: Job) -> ErrorInfo:
+        if m := re.search(r"^LLM_CHOICE_JSON (.+)$", out, re.M):  # M7e: what the user can choose between
+            try:
+                info = json.loads(m.group(1))
+                self.store.update(job.id, progress={**self.store.get(job.id).progress, "llm_choice": info})
+            except ValueError:
+                pass
         for pat, c, msg, action in KNOWN:
             if m := re.search(pat, out):
                 return ErrorInfo(c, msg.format(*(g.strip() for g in m.groups())), action)
@@ -930,7 +975,7 @@ class Runner:
         done, total = len(report["chunks"]), report.get("chunks_total") or len(report["chunks"])
         prog = {"stage": "dubbing", "chunk": done, "chunks": total, "results_zip": str(zip_path.resolve()),
                 "dub_end": report.get("dub_end"), "gpu_hours_added": round(hours, 2)}
-        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source"):
+        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source", "improve"):
             if j.progress.get(k):
                 prog[k] = j.progress[k]
         if j.state != S.DUBBING:

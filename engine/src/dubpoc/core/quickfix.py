@@ -139,7 +139,12 @@ def adapt(j, lid: int, mode: str) -> dict:
                f"{json.dumps(ctx, ensure_ascii=False)}"
 
     try:
-        out, prov = ASK("quick fix adapt", [item], render, _Texts, system=ADAPT_SYSTEM, temperature=0.5, out_per_item=60)
+        from .. import glossary  # noqa: PLC0415
+        from . import style as st  # noqa: PLC0415
+
+        rules = st.rules(glossary.load(Path(j.file).stem).get("style")) if j.file else ""  # the series' style
+        out, prov = ASK("quick fix adapt", [item], render, _Texts, system=ADAPT_SYSTEM + ("\n" + rules if rules else ""),
+                        temperature=0.5, out_per_item=60)
     except RuntimeError as e:
         raise _ask_unavailable(e) from None
     text = next((x.dub_text.strip() for x in out.lines if x.id == lid), None) or (out.lines[0].dub_text.strip() if out.lines else "")

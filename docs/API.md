@@ -235,6 +235,8 @@ Create one job per file. `options` are all optional:
   "Waiting for a quota reset").
   M8c adds `resume_reason` values without `resume_at`: `internet` | `disk` | `battery` (a paused job that continues
   by itself when that is back) and `restart` (stopped by a crash / power loss / forced restart; see "Lifecycle").
+  M7e adds `llm_best` and `llm_choice` (with `resume_at`: waiting for the best language model; see "M7e part 1").
+- `llm_choice` (M7e): `null`, or the choice the user is asked while `resume_reason` is `llm_choice`.
 - `activity` (M8c): `null`, or `{"kind": "uploading" | "downloading", "part": 2 | null, "of": 9 | null}` — what the
   job moves right now (also while its GPU works on another part); the app shows "Uploading part 2 of 9".
 
@@ -706,6 +708,63 @@ nothing continues until the user resumes. Used by the app's tray "Pause all" and
 (`/content/next/`) and taken there by part N+1's start without sending it again; a finished part's results (and
 cache) are moved aside on the runtime (`/content/done/`) and downloaded while the next part dubs, then kept. The
 session is stopped only after every download. `activity` shows each transfer.
+
+### M7e part 1: model quality, translation style, "What happened?"
+
+**Grades and the fallback setting.** `GET /v1/llm` gives each provider `grade` (`"best"` · `"good"` · `"basic"`, for
+writing the dub script, from our tests or the model's class) and `grade_tested` (bool), plus top-level `fallback`:
+`"ask"` (default) · `"wait"` · `"continue"` — "When the best model isn't available". `PUT /v1/llm {"fallback": …}`
+changes it (400 `bad_option` otherwise).
+
+Only **quality steps** (the dub script and its word-range fixes, translated subtitles) follow that setting; speaker
+naming, the name list, checks and explanations take any model in the user's order. When a quality step finds only
+models of a lower grade than the best one set up:
+- `continue`: the next model writes it (its lines are tagged, below);
+- `wait`: the job is paused with `resume_reason: "llm_best"` and `resume_at` (when the best model is back: its quota
+  reset, else 15 min); it continues by itself (`resumed` event, `reason: "llm_best"`);
+- `ask`: the same wait (so an unattended run just waits), plus `resume_reason: "llm_choice"`, a `warning` event
+  `llm_choice` and on the job:
+  ```json
+  "llm_choice": {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best",
+                 "next": {"provider": "groq", "label": "groq/openai/gpt-oss-120b", "grade": "good"},
+                 "others": [{"provider": "openrouter", "label": "openrouter/…", "grade": "good"}],
+                 "reset_at": 1765400000, "policy": "ask"}
+  ```
+  (`null` otherwise).
+
+`POST /v1/jobs/{id}/llm-choice {"choice": "continue" | "wait" | "provider", "provider": "<id>"}` answers it:
+`continue` goes on now with the next model, `provider` goes on with that set-up provider first, `wait` keeps waiting
+without the question (`resume_reason` becomes `llm_best`). The answer holds for this job (job options `llm_policy`,
+`llm_first`). 409 `no_choice` when the job is not waiting for one; 400 when the provider is not set up.
+
+**Lines written by a lower-grade model.** `GET /v1/jobs/{id}/lines`: each line has `script_grade` (grade of the model
+that wrote its script, absent when unknown) and `lower_grade` (bool: below the best model set up now, not skipped,
+not rewritten by the user). Top-level `improve`: `{"count", "line_ids", "model", "grade"}` when a better model than
+the one that wrote those lines answers right now, else `null`.
+`GET /v1/jobs/{id}/improve` → the same plus `estimate` (as `GET …/redub`; `count: 0` when there is nothing).
+`POST /v1/jobs/{id}/improve` → 202 + the job: a re-dub of only those lines (prepare writes them again with the best
+model; the user's own fixes still win). 409 `job_busy` / `nothing_to_improve`.
+
+**Translation style per series.** Stored in the series glossary; the default is what Kodama always did.
+`GET /v1/series/{id}/style` (for a series not saved yet add `?name=<series name>`) →
+`{"series": {"id", "name"}, "style": {"honorifics": "drop"|"keep", "register": "casual"|"formal",
+"language": "mild"|"strong"}, "choices": {…}, "default": {…}, "redub": []}`.
+`PUT /v1/series/{id}/style {"honorifics"?, "register"?, "language"?, "name"?}` saves it (`name` creates a series named
+on the add-video card) and answers the same shape with `redub`: per finished episode of the series whose lines the
+change can alter `{"job", "title", "line_ids", "count", "estimate"}` (honorifics: lines with an honorific in the
+subtitle; register / language: every spoken line). It **never** re-dubs. The dub script and re-adapted lines
+(`…/lines/{line}/adapt`) use the style; a changed style writes those lines anew on their next re-dub.
+`POST /v1/series/{id}/style/redub {"jobs": [{"job", "line_ids"}]}` → 202 `{"jobs": [job, …]}` starts those re-dubs
+(only after the user agreed to the estimate).
+
+**"What happened?"** `POST /v1/jobs/{id}/explain` → `{"source": "llm" | "plain", "explanation", "steps": [..],
+"provider", "sent": [lines]}`. The engine takes the last step's relevant log lines (≤ 40) and the job's plain error,
+removes keys (every key set in the engine and known key / token shapes), tokens, emails, file paths, web addresses,
+long ids and the video's and user's names, and asks the language model (any grade). `sent` is exactly what was sent.
+No language model, or it fails: `source: "plain"` with the job's own message and "What to do" (nothing sent).
+
+**Actions for Ask Kodama.** `GET /v1/actions` → `{"actions": [{"id", "method", "path", "description", "params"}]}`:
+`set_translation_style`, `redub_for_style`, `improve_lines`, `explain_failure` — each one documented request above.
 
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).

@@ -3,9 +3,11 @@
 library;
 
 export 'llm_models.dart';
+export 'm7e_models.dart';
 
 import '../platform/words.dart';
 import 'llm_models.dart' show LocalGpu, unixTime;
+import 'm7e_models.dart' show LlmChoice;
 
 export 'review_models.dart';
 export 'series_models.dart';
@@ -112,7 +114,11 @@ class Job {
     this.outputExists,
     this.outputState,
     this.activity,
+    this.llmChoice,
   });
+
+  /// M7e: the best language model isn't available; the user chooses how to go on (null otherwise).
+  final LlmChoice? llmChoice;
 
   /// M8c: what the job moves right now ("Uploading part 2 of 9"); null when nothing.
   final JobActivity? activity;
@@ -246,6 +252,7 @@ class Job {
       outputExists: j['output_exists'] as bool?,
       outputState: j['output_state'] as String?,
       activity: j['activity'] is Map ? JobActivity.fromJson((j['activity'] as Map).cast<String, dynamic>()) : null,
+      llmChoice: j['llm_choice'] is Map ? LlmChoice.fromJson((j['llm_choice'] as Map).cast<String, dynamic>()) : null,
     );
   }
 

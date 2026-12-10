@@ -397,6 +397,21 @@ class Review extends _$Review {
     }
   }
 
+  /// M7e "Improve n lines": re-dub only the lines a lower-grade model wrote, with the best model that answers now.
+  Future<bool> improve() async {
+    final s = _s, api = ref.read(engineApiProvider);
+    if (s == null || api == null) return false;
+    try {
+      final job = await api.improve(jobId);
+      ref.read(queueProvider.notifier).put(job);
+      state = AsyncData(s.copyWith(lines: await api.lines(jobId)));
+      return true;
+    } on ApiError catch (e) {
+      state = AsyncData((_s ?? s).copyWith(error: e));
+      return false;
+    }
+  }
+
   /// Send the fixes and start one re-dub of only the affected lines.
   Future<bool> apply() async {
     final s = _s, api = ref.read(engineApiProvider);

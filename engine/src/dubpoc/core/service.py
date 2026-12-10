@@ -167,6 +167,7 @@ def _read_overrides(j: Job) -> dict:
 def lines(j: Job) -> dict:
     """The job's script: after a GPU run the dubbed lines (with flags), before it the prepared ones.
     Fixes saved with patch_lines but not yet dubbed are shown with "pending": true."""
+    from .. import llm, llm_providers as lp  # noqa: PLC0415
     d = clip_dir(j)
     rep_p, job_p = d / "results" / "report.json", d / "job" / "lines.json"
     report = json.loads(rep_p.read_text()) if rep_p.exists() else {}
@@ -200,6 +201,8 @@ def lines(j: Job) -> dict:
             row["take"] = _take(r)
             row["pending"] = True
         row["versions"] = versions_count.get(ln["id"], 0)
+        if (p := prepared.get(ln["id"])) and p.get("script_by"):  # M7e: which grade of model wrote the script
+            row["script_grade"] = lp.grade_of_label(p["script_by"])
         if ln["id"] in renamed:
             row["pending"] = True
         # prepared again since the GPU run (e.g. speakers identified anew): the next re-dub uses the new speaker
@@ -213,7 +216,14 @@ def lines(j: Job) -> dict:
             chars.append(row["character"])
     used = {row["character"] for row in out if row["character"]}
     chars = [c for c in chars if c in used] + [c for c in chars if c not in used]
+    from . import improve  # noqa: PLC0415
+
+    top = lp.rank(llm.best_grade())
+    for row in out:
+        row["lower_grade"] = bool(row.get("script_grade")) and lp.rank(row["script_grade"]) < top \
+            and not row.get("pending") and not row["skip"]
     return {"job": j.id, "dubbed": bool(report), "evaluated": bool(metrics), "series": review.series(j),
+            "improve": improve.offer(j, out) if report else None,
             "characters": chars, "speakers": speakers_info(job, out, j), "voices": voices_info(report, out), "lines": out}
 
 

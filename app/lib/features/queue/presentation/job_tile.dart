@@ -12,6 +12,7 @@ import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/queue_controller.dart';
+import 'm7e_dialogs.dart';
 
 /// M7d: the pre-flight of a job that has not started dubbing yet, re-read when its state changes. Shown only when
 /// not everything fits today ("About 15 of 23 min can be dubbed today; the rest continues automatically after …").
@@ -52,7 +53,10 @@ class JobTile extends ConsumerWidget {
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
       if (j.state == JobState.paused && j.resumeReason == 'disk')
         _btn('Free up space', () => GoRouter.of(context).go('/settings/storage'), key: Key('free-space-${j.id}')),
-      if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
+      if (j.llmChoice != null && j.state == JobState.paused)
+        _btn('Choose…', () => showLlmChoice(context, ref, j), key: Key('choose-model-${j.id}'))
+      else if (j.state == JobState.paused)
+        _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
       if (deleted && !j.running) ...[
@@ -67,8 +71,10 @@ class JobTile extends ConsumerWidget {
         _btn('Open in another player', () => ref.read(desktopProvider).open(j.output!),
             key: Key('open-${j.id}'), secondary: true),
       ],
-      if (j.state == JobState.failed && !cancelled)
+      if (j.state == JobState.failed && !cancelled) ...[
+        _btn('What happened?', () => showWhatHappened(context, ref, j), key: Key('explain-${j.id}'), secondary: true),
         _btn('Show log', () => showJobLog(context, ref, j), key: Key('log-${j.id}'), secondary: true),
+      ],
       if (canRemove)
         NearTooltip(
           message: 'Remove from Library (the file stays)',
@@ -166,6 +172,14 @@ class JobTile extends ConsumerWidget {
     final p = providerName(j.gpuProvider);
     final manual = j.gpuProvider == 'manual';
     if (j.isCancelled) return 'You cancelled this dub';
+    if (j.resumeAt != null && j.state == JobState.paused && (j.resumeReason ?? '').startsWith('llm_')) {
+      // M7e: the best language model isn't available for the script
+      final best = j.llmChoice?.best;
+      return j.llmChoice != null
+          ? "The best language model${best == null ? '' : ' ($best)'} isn't available: choose how to go on, "
+              'or this continues by itself after ${whenText(j.resumeAt!)}'
+          : 'Waiting for the best language model: continues by itself after ${whenText(j.resumeAt!)}';
+    }
     if (j.resumeAt != null && (j.state == JobState.paused || j.state == JobState.partial)) {
       final when = whenText(j.resumeAt!);
       final what = j.resumeReason == 'llm' ? 'the language model\'s daily limit' : 'the $p quota';

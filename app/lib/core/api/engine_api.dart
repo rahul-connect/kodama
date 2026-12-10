@@ -146,7 +146,32 @@ abstract class EngineApi {
   Future<LlmInfo> llm();
 
   /// `PUT /v1/llm`: any of order, models, custom.
-  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel});
+  Future<LlmInfo> setLlm({
+    List<String>? order,
+    Map<String, String?>? models,
+    String? customUrl,
+    String? customModel,
+    String? fallback,
+  });
+
+  /// M7e: answer "the best model isn't available" (`continue` · `wait` · `provider` + [provider]).
+  Future<Job> llmChoice(String id, String choice, {String? provider});
+
+  /// M7e: the lines a lower-grade model wrote and the re-dub estimate (`GET …/improve`); `POST` starts it.
+  Future<ImproveOffer> improveOffer(String id);
+  Future<Job> improve(String id);
+
+  /// M7e: a series' translation style; [name] for a series named on the add-video card but not saved yet.
+  Future<StyleInfo> seriesStyle(String seriesId, {String? name});
+
+  /// `PUT …/style`: saves it and lists what a re-dub would change. Never re-dubs.
+  Future<StyleInfo> setSeriesStyle(String seriesId, TranslationStyle style, {String? name});
+
+  /// `POST …/style/redub`: re-dub those lines (after the user agreed).
+  Future<List<Job>> styleRedub(String seriesId, List<StyleRedub> jobs);
+
+  /// M7e "What happened?" for a failed job.
+  Future<Explained> explain(String id);
 
   /// Ollama / LM Studio running on this computer (`GET /v1/llm/local`).
   Future<List<LocalServer>> localLlms();
@@ -460,14 +485,54 @@ class HttpEngineApi implements EngineApi {
   Future<LlmInfo> llm() => _call(() => _dio.get('/llm'), (d) => LlmInfo.fromJson(_map(d)));
 
   @override
-  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel}) =>
+  Future<LlmInfo> setLlm({
+    List<String>? order,
+    Map<String, String?>? models,
+    String? customUrl,
+    String? customModel,
+    String? fallback,
+  }) =>
       _call(
           () => _dio.put('/llm', data: {
                 'order': ?order,
                 'models': ?models,
                 if (customUrl != null || customModel != null) 'custom': {'url': customUrl, 'model': customModel},
+                'fallback': ?fallback,
               }),
           (d) => LlmInfo.fromJson(_map(d)));
+
+  @override
+  Future<Job> llmChoice(String id, String choice, {String? provider}) => _call(
+      () => _dio.post('/jobs/$id/llm-choice', data: {'choice': choice, 'provider': ?provider}),
+      (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<ImproveOffer> improveOffer(String id) =>
+      _call(() => _dio.get('/jobs/$id/improve'), (d) => ImproveOffer.fromJson(_map(d)));
+
+  @override
+  Future<Job> improve(String id) => _call(() => _dio.post('/jobs/$id/improve'), (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<StyleInfo> seriesStyle(String seriesId, {String? name}) => _call(
+      () => _dio.get('/series/$seriesId/style', queryParameters: {'name': ?name}),
+      (d) => StyleInfo.fromJson(_map(d)));
+
+  @override
+  Future<StyleInfo> setSeriesStyle(String seriesId, TranslationStyle style, {String? name}) => _call(
+      () => _dio.put('/series/$seriesId/style', data: {...style.toJson(), 'name': ?name}),
+      (d) => StyleInfo.fromJson(_map(d)));
+
+  @override
+  Future<List<Job>> styleRedub(String seriesId, List<StyleRedub> jobs) => _call(
+      () => _dio.post('/series/$seriesId/style/redub', data: {
+            'jobs': [for (final j in jobs) {'job': j.job, 'line_ids': j.lineIds}],
+          }),
+      (d) => [for (final j in (_map(d)['jobs'] as List?) ?? const []) Job.fromJson(_map(j))]);
+
+  @override
+  Future<Explained> explain(String id) =>
+      _call(() => _dio.post('/jobs/$id/explain'), (d) => Explained.fromJson(_map(d)));
 
   @override
   Future<List<LocalServer>> localLlms() => _call(() => _dio.get('/llm/local'),

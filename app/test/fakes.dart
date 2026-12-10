@@ -324,6 +324,8 @@ class FakeEngineApi implements EngineApi {
         'quality_note': id == 'custom' && (customUrl ?? '').contains('127.0.0.1') ? 'Small local models translate worse.' : null,
         'local': id == 'custom' && (customUrl ?? '').contains('127.0.0.1'),
         'requests_today': 0,
+        'grade': const {'gemini': 'best', 'groq': 'good', 'custom': 'basic'}[id] ?? 'good',
+        'grade_tested': id == 'gemini' || id == 'groq',
       };
 
   LlmInfo get _llm => LlmInfo.fromJson({
@@ -331,14 +333,94 @@ class FakeEngineApi implements EngineApi {
         'order': llmOrder,
         'ready': [for (final id in llmOrder) if (llmConfigured.contains(id)) id],
         'custom': {'url': customUrl, 'model': customModel},
+        'fallback': llmFallback,
       });
+
+  // ---- M7e
+  String llmFallback = 'ask';
+  Map<String, dynamic>? improveJson; // `improve` of /lines (null: nothing to offer)
+  final List<String> improved = [];
+  final Map<String, Map<String, String>> styles = {}; // series id -> style
+  List<Map<String, dynamic>> styleRedubJson = []; // what PUT …/style answers in `redub`
+  final List<List<String>> styleRedubs = [];
+  Map<String, dynamic> explainJson = {'source': 'plain', 'explanation': 'The dub stopped.', 'steps': ['Press Try again.']};
+  final List<String> explained = [];
+
+  @override
+  Future<Job> llmChoice(String id, String choice, {String? provider}) async {
+    calls.add('llm-choice $id $choice${provider == null ? '' : ' $provider'}');
+    final j = jobs[id]!;
+    if (choice == 'wait') {
+      j
+        ..['resume_reason'] = 'llm_best'
+        ..['llm_choice'] = null;
+    } else {
+      j
+        ..['state'] = 'preparing'
+        ..['resume_reason'] = null
+        ..['resume_at'] = null
+        ..['notice'] = null
+        ..['llm_choice'] = null;
+    }
+    return Job.fromJson(j);
+  }
+
+  @override
+  Future<ImproveOffer> improveOffer(String id) async => ImproveOffer.fromJson({
+        ...?improveJson,
+        'estimate': {'lines': improveJson?['count'] ?? 0, 'total_s': 420, 'setup_s': 300, 'summary': 'about 7 min'},
+      });
+
+  @override
+  Future<Job> improve(String id) async {
+    improved.add(id);
+    improveJson = null;
+    return redub(id, const []);
+  }
+
+  Map<String, dynamic> _style(String sid, String? name) => {
+        'series': {'id': sid, 'name': name ?? 'Hajime no Ippo'},
+        'style': styles[sid] ?? {'honorifics': 'drop', 'register': 'casual', 'language': 'mild'},
+      };
+
+  @override
+  Future<StyleInfo> seriesStyle(String seriesId, {String? name}) async => StyleInfo.fromJson(_style(seriesId, name));
+
+  @override
+  Future<StyleInfo> setSeriesStyle(String seriesId, TranslationStyle style, {String? name}) async {
+    calls.add('style $seriesId ${style.honorifics} ${style.register} ${style.language}');
+    final changed = (styles[seriesId] ?? const {'honorifics': 'drop', 'register': 'casual', 'language': 'mild'})
+            .toString() !=
+        style.toJson().toString();
+    styles[seriesId] = style.toJson();
+    return StyleInfo.fromJson({..._style(seriesId, name), 'redub': changed ? styleRedubJson : const []});
+  }
+
+  @override
+  Future<List<Job>> styleRedub(String seriesId, List<StyleRedub> jobs) async {
+    styleRedubs.add([for (final j in jobs) j.job]);
+    return [for (final j in jobs) await redub(j.job, j.lineIds)];
+  }
+
+  @override
+  Future<Explained> explain(String id) async {
+    explained.add(id);
+    return Explained.fromJson(explainJson);
+  }
 
   @override
   Future<LlmInfo> llm() async => _llm;
 
   @override
-  Future<LlmInfo> setLlm({List<String>? order, Map<String, String?>? models, String? customUrl, String? customModel}) async {
-    calls.add('set llm ${order?.join(',') ?? '-'}');
+  Future<LlmInfo> setLlm({
+    List<String>? order,
+    Map<String, String?>? models,
+    String? customUrl,
+    String? customModel,
+    String? fallback,
+  }) async {
+    calls.add('set llm ${order?.join(',') ?? '-'}${fallback == null ? '' : ' fallback $fallback'}');
+    if (fallback != null) llmFallback = fallback;
     if (order != null) llmOrder = order;
     if (customUrl != null) this.customUrl = customUrl;
     if (customModel != null) this.customModel = customModel;
@@ -457,6 +539,7 @@ class FakeEngineApi implements EngineApi {
         'speakers': speakersJson,
         'voices': voicesJson,
         'lines': lineJson,
+        'improve': improveJson,
       });
 
   @override
