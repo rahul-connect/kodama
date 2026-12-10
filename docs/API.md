@@ -233,6 +233,10 @@ Create one job per file. `options` are all optional:
   the MKV of a `done` job that has none but whose assembled MKV is still in the engine's `output/`.
 - `resume_at` / `resume_reason` (M7d): `null`, or when a job waiting for a quota reset continues by itself (see
   "Waiting for a quota reset").
+  M8c adds `resume_reason` values without `resume_at`: `internet` | `disk` | `battery` (a paused job that continues
+  by itself when that is back) and `restart` (stopped by a crash / power loss / forced restart; see "Lifecycle").
+- `activity` (M8c): `null`, or `{"kind": "uploading" | "downloading", "part": 2 | null, "of": 9 | null}` — what the
+  job moves right now (also while its GPU works on another part); the app shows "Uploading part 2 of 9".
 
 ### `GET /v1/jobs/{id}/events?limit=50`
 Catch-up after a reconnect: the job's last events (the same objects as the WebSocket) and its state history.
@@ -668,6 +672,40 @@ as that character and not another one; at most 40 s per character (the best are 
   itself, too). `results_missing` reads "The GPU results of this job are no longer on this computer." / "Press Try
   again: …".
 - `DELETE /v1/jobs/{id}` never deletes the dubbed video (the app's tooltip: "Remove from Library (the file stays)").
+
+### Lifecycle (M8c): `GET|PUT /v1/lifecycle` · `POST /v1/jobs/pause-all`
+No lost work, smart pause / resume. The engine checks every 10 s:
+- **Keep awake**: while a job is preparing, waiting for / using its GPU, assembling or evaluating, idle system sleep
+  is prevented (macOS `caffeinate -i`, Windows `SetThreadExecutionState`); closing the lid or choosing Sleep still
+  sleeps. **After wake** remote runs are followed again (results collected, the next part goes on).
+- **No internet**: a network step that fails while offline (prepare's language models, uploads, downloads, a new
+  GPU run) pauses the job with `resume_reason: "internet"` and `notice.message` "Waiting for internet…" — no GPU
+  fallback is tried, nothing is released; local steps (assemble, evaluate) go on. A remote run being followed is
+  never counted as lost while offline (`notice` "Waiting for internet… (the GPU keeps working)", job stays
+  `dubbing`). When the internet is back the job continues (`resumed` event, `reason: "internet"`).
+- **Disk**: below 2 GB free (work or output folder) a working job pauses (`disk`; a job that would start below 3 GB
+  too) and continues above 3 GB. The app links "Free up space" to Storage.
+- **Battery** (setting `battery_pause`, off): below 20 % and not charging, local work pauses (`battery`; a GPU run
+  elsewhere goes on) and continues when charging or above 25 %.
+- **On start**: jobs stopped by a crash / power loss / forced restart (or an engine stopped while they worked) get
+  `resume_reason: "restart"` + `notice`; with `resume_on_start` (default on) they continue at once (`resumed`,
+  `reason: "restart"`), otherwise they stay paused ("Paused · Resume"). Jobs the user paused stay paused.
+  **Orphaned remote runs**: a finished run of a paused job is collected (its part is kept, Resume does not redo
+  it) and stopped; a run of a failed / done / removed job, and a Colab session `aidub-…` that no job follows, is
+  stopped; a still running run of a paused job is left going (Resume re-attaches). Kaggle runs end by themselves.
+
+`GET /v1/lifecycle` → `{"settings": {"resume_on_start": true, "battery_pause": false}, "keep_awake": bool, "online":
+bool, "battery": {"percent": 80, "charging": true} | null, "disk_free_gb": 120.5 | null}`. `PUT` takes any of the
+settings (booleans; else 400 `bad_option`) and answers like `GET`.
+
+`POST /v1/jobs/pause-all` → `{"paused": [ids]}`: every working job pauses (a remote GPU run goes on and is
+re-attached on Resume) and jobs waiting to continue by themselves (quota, internet, disk, battery) stop waiting —
+nothing continues until the user resumes. Used by the app's tray "Pause all" and "Pause and quit".
+
+**Long videos** (Colab, parts on one session): while part N dubs, part N+1's package is sent to the runtime
+(`/content/next/`) and taken there by part N+1's start without sending it again; a finished part's results (and
+cache) are moved aside on the runtime (`/content/done/`) and downloaded while the next part dubs, then kept. The
+session is stopped only after every download. `activity` shows each transfer.
 
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).

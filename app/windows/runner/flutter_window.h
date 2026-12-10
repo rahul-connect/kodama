@@ -2,9 +2,15 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <windows.h>
+#include <shellapi.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "win32_window.h"
 
@@ -28,6 +34,25 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // M8c: Kodama keeps working without its window (channel "kodama/background", lib/core/platform/background.dart):
+  // closing the window hides it while dubbing; a notification-area (tray) icon with each job's progress, Open
+  // Kodama, Pause all, Quit Kodama.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> background_channel_;
+  bool keep_on_close_ = false;
+  bool tray_visible_ = false;
+  bool tray_added_ = false;
+  bool can_pause_ = false;
+  std::wstring tray_title_;
+  std::vector<std::wstring> tray_lines_;
+  NOTIFYICONDATAW tray_ = {};
+
+  void RegisterBackground();
+  void RefreshTray();
+  void ShowTrayMenu();
+  void ShowKodama();
+  void HideKodama();
+  void SendAction(const char* action);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -41,6 +41,13 @@ abstract class EngineApi {
   Future<KeySources> getKeys();
   Future<void> shutdown();
 
+  /// M8c: tray "Pause all" / "Pause and quit": every working job pauses; nothing continues by itself.
+  Future<List<String>> pauseAll();
+
+  /// M8c: "Resume automatically on start", "Pause when the battery is low".
+  Future<LifecycleSettings> lifecycle();
+  Future<LifecycleSettings> setLifecycle({bool? resumeOnStart, bool? batteryPause});
+
   Future<void> deleteJob(String id);
 
   /// A JPEG frame of the job's video, or null.
@@ -222,6 +229,22 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<void> shutdown() => _call(() => _dio.post('/shutdown'), (_) {});
+
+  @override
+  Future<List<String>> pauseAll() => _call(() => _dio.post('/jobs/pause-all'),
+      (d) => ((_map(d)['paused'] as List?) ?? const []).cast<String>());
+
+  @override
+  Future<LifecycleSettings> lifecycle() =>
+      _call(() => _dio.get('/lifecycle'), (d) => LifecycleSettings.fromJson(_map(d)));
+
+  @override
+  Future<LifecycleSettings> setLifecycle({bool? resumeOnStart, bool? batteryPause}) => _call(
+      () => _dio.put('/lifecycle', data: {
+            'resume_on_start': ?resumeOnStart,
+            'battery_pause': ?batteryPause,
+          }),
+      (d) => LifecycleSettings.fromJson(_map(d)));
 
   @override
   Future<void> deleteJob(String id) => _call(() => _dio.delete('/jobs/$id'), (_) {});

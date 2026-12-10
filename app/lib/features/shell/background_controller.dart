@@ -1,0 +1,146 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'dart:ui' show AppExitType;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:macos_ui/macos_ui.dart';
+
+import '../../app/router.dart';
+import '../../core/api/models.dart';
+import '../../core/engine/engine_providers.dart';
+import '../../core/platform/background.dart';
+import '../queue/application/queue_controller.dart';
+import '../queue/presentation/job_tile.dart' show timeLeft;
+
+/// M8c: Kodama keeps working without its window. While a job works (or will go on by itself), closing the window
+/// keeps Kodama in the menu bar / tray with each job's progress, Open Kodama, Pause all and Quit. Quitting while
+/// dubbing asks: "Keep running in the background" or "Pause and quit" — nothing is lost either way.
+class BackgroundController {
+  BackgroundController(this.ref) {
+    host.onAction(_onAction);
+    ref.listen<QueueState>(queueProvider, (_, q) => update(q), fireImmediately: true);
+  }
+
+  final Ref ref;
+  BackgroundHost get host => ref.read(backgroundHostProvider);
+  bool _asking = false;
+  String _last = '';
+
+  List<Job> get busyJobs => ref.read(queueProvider).jobs.map((v) => v.job).where((j) => j.keepsKodamaBusy).toList();
+
+  /// One line per busy job for the menu: "Grand Blue · S01E01 — 42 % · about 10 min left".
+  static String line(JobView v) {
+    final j = v.job;
+    final what = switch (j) {
+      Job(activity: final a?) => a.text,
+      Job(state: JobState.paused) when j.waitsForComputer => switch (j.resumeReason) {
+          'internet' => 'Waiting for internet…',
+          'disk' => 'Paused: disk almost full',
+          _ => 'Paused: battery low',
+        },
+      Job(state: JobState.paused) => 'Waiting',
+      _ when j.isWaiting => j.statusLabel,
+      _ => [
+          j.statusLabel,
+          if (j.progressPercent != null) '${j.progressPercent} %',
+          if ((v.live?.etaS ?? j.etaNow) case final eta? when j.running) 'about ${timeLeft(eta)} left',
+        ].join(' · '),
+    };
+    return '${j.title} — $what';
+  }
+
+  void update(QueueState q) {
+    final busy = q.jobs.where((v) => v.job.keepsKodamaBusy).toList();
+    final working = busy.where((v) => v.job.state != JobState.paused).toList();
+    final pct = working.map((v) => v.job.progressPercent).whereType<int>().firstOrNull;
+    final lines = busy.take(6).map(line).toList();
+    if (busy.length > 6) lines.add('and ${busy.length - 6} more');
+    final title = pct == null ? '' : '$pct %';
+    final key = '${busy.isNotEmpty}|$title|${lines.join('\n')}|${working.isNotEmpty}';
+    if (key == _last) return;
+    _last = key;
+    unawaited(host.setKeepOnClose(busy.isNotEmpty));
+    unawaited(host.setTray(visible: busy.isNotEmpty, title: title, lines: lines, canPause: working.isNotEmpty));
+  }
+
+  void _onAction(String action) {
+    switch (action) {
+      case 'open':
+        unawaited(host.showWindow());
+      case 'pauseAll':
+        unawaited(pauseAll());
+      case 'quit':
+        unawaited(quitFromMenu());
+    }
+  }
+
+  Future<void> pauseAll() async {
+    try {
+      await ref.read(engineApiProvider)?.pauseAll();
+    } on ApiError {
+      // the engine is down: nothing runs anyway
+    }
+    await ref.read(queueProvider.notifier).refresh();
+  }
+
+  /// The menu's Quit: the same question as Cmd-Q, then quit for real.
+  Future<void> quitFromMenu() async {
+    if (await confirmQuit()) {
+      await ref.read(engineSupervisorProvider).stop();
+      await ServicesBinding.instance.exitApplication(AppExitType.required);
+    }
+  }
+
+  /// True when Kodama may quit now. While dubbing it asks; "Keep running in the background" hides the window
+  /// instead, "Pause and quit" pauses every job first (remote GPU runs go on; Resume re-attaches and collects them).
+  Future<bool> confirmQuit({BuildContext? context}) async {
+    if (busyJobs.isEmpty) return true;
+    if (_asking) return false;
+    final ctx = context ?? rootNavigatorKey.currentContext;
+    if (ctx == null) return true;
+    _asking = true;
+    try {
+      await host.showWindow();
+      if (!ctx.mounted) return false;
+      final n = busyJobs.length;
+      final choice = await showMacosAlertDialog<String>(
+        context: ctx,
+        builder: (c) => MacosAlertDialog(
+          appIcon: const MacosIcon(CupertinoIcons.waveform, size: 48),
+          title: Text(n == 1 ? 'Kodama is still dubbing' : 'Kodama is still dubbing $n videos', key: const Key('quit-title')),
+          message: const Text('Keep it running in the background (it stays in the menu bar and tells you when the '
+              'dub is ready), or pause and quit. Nothing is lost either way: Resume continues where it stopped.'),
+          horizontalActions: false,
+          primaryButton: PushButton(
+            key: const Key('quit-keep'),
+            controlSize: ControlSize.large,
+            onPressed: () => Navigator.of(c).pop('keep'),
+            child: const Text('Keep running in the background'),
+          ),
+          secondaryButton: PushButton(
+            key: const Key('quit-pause'),
+            controlSize: ControlSize.large,
+            secondary: true,
+            onPressed: () => Navigator.of(c).pop('pause'),
+            child: const Text('Pause and quit'),
+          ),
+        ),
+      );
+      switch (choice) {
+        case 'pause':
+          await pauseAll();
+          return true;
+        case 'keep':
+          await host.hideWindow();
+          return false;
+        default:
+          return false;
+      }
+    } finally {
+      _asking = false;
+    }
+  }
+}
+
+final backgroundControllerProvider = Provider<BackgroundController>((ref) => BackgroundController(ref));

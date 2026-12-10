@@ -23,6 +23,7 @@ import 'package:aidub_studio/core/platform/notify.dart';
 
 import 'package:aidub_studio/core/engine/runtime.dart' show RuntimePaths;
 
+import 'package:aidub_studio/core/platform/background.dart';
 import 'fakes.dart';
 
 const conn = EngineConnection(port: 1234, token: 't');
@@ -40,6 +41,7 @@ Future<List<Override>> fakeScope({
   FakeNotifications? notifications,
   RuntimePaths? runtime, // a release build (null: development)
   FakeBookmarks? bookmarks,
+  FakeBackgroundHost? background,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -58,6 +60,7 @@ Future<List<Override>> fakeScope({
     // M7d: no system notifications in tests ("unsupported" unless a test gives its own)
     notificationsProvider.overrideWithValue(notifications ?? FakeNotifications()),
     bookmarksProvider.overrideWithValue(bookmarks ?? FakeBookmarks()),
+    backgroundHostProvider.overrideWithValue(background ?? FakeBackgroundHost()), // M8c: no menu bar in tests
   ];
 }
 

@@ -31,15 +31,46 @@ from ..paths import DATA_ROOT
 from ..providers import gpu as gpus
 from ..providers.remote import GPU_FLAG, RemoteGPU
 from .appdata import logs_dir
-from . import colab_share, parts, timings
+from . import colab_share, lifecycle, parts, timings
 from .events import ErrorInfo
 from .states import InvalidTransition, State, can
 from .store import Job, Store
 from .usage import Meter
 
 MOVED_TO_KAGGLE = "<moved to kaggle>"
+OFFLINE_NOTICE = "Waiting for internet… (the GPU keeps working)"
 
 S = State
+
+
+_PARTS_LOCK = threading.Lock()  # parts' state file: the job thread and background downloads both write it
+
+
+class Background:
+    """A transfer that runs while the GPU works on the next part (M8c): its own store connection; the result is
+    read with `result()` (waits)."""
+
+    def __init__(self, fn, name: str):
+        self._out = None
+        self._t = threading.Thread(target=self._run, args=(fn,), name=name, daemon=True)
+        self._t.start()
+
+    def _run(self, fn) -> None:
+        try:
+            self._out = fn()
+        except Exception:  # noqa: BLE001 - a failed overlap is redone the normal way
+            self._out = None
+
+    def done(self) -> bool:
+        return not self._t.is_alive()
+
+    def result(self, timeout: float | None = None):
+        self._t.join(timeout)
+        return self._out
+
+
+class NeedInternet(Exception):
+    """A network step cannot go on while this computer is offline: the job waits (M8c), nothing is released."""
 
 
 class Stopped(Exception):
@@ -174,6 +205,8 @@ class Runner:
                  stop: threading.Event | None = None):
         self.store, self.meter, self.echo = store, meter or Meter(store.path), echo
         self.stop = stop or threading.Event()  # set by the API server on shutdown: stop watching, keep the state
+        self.staging: dict[tuple[str, int], Background] = {}  # (job, part index) -> its package being sent ahead
+        self.fetching: dict[str, list[Background]] = {}  # job -> finished parts being downloaded
 
     # ------------------------------------------------------------------ helpers
     def say(self, msg: str) -> None:
@@ -188,8 +221,17 @@ class Runner:
 
     QUOTA_CODES = {"llm_quota", "gpu_quota_exhausted"}
 
+    # failures that are never the network's fault (the rest waits for the internet when this computer is offline)
+    NOT_NETWORK = {"video_missing", "cancelled", "provider_not_implemented", "gpu_auth_missing", "internal_error",
+                   "disk_low", "disk_full", "output_folder", "output_missing", "job_zip_missing"}
+
     def fail(self, job_id: str, err: ErrorInfo) -> Job:
         if err.code in self.QUOTA_CODES and (waiting := self.wait_for_reset(job_id, err)):
+            return waiting
+        if (err.code == "no_internet" or err.code not in self.NOT_NETWORK and not lifecycle.online(0)) \
+                and (waiting := self.wait_for(job_id, "internet", err.message)):
+            return waiting
+        if err.code in ("disk_low", "disk_full") and (waiting := self.wait_for(job_id, "disk", err.message)):
             return waiting
         self.say(f"FAILED: {err.message}\n  -> {err.action}")
         return self.store.transition(job_id, S.FAILED, err.code, error=err, owner_pid=None)
@@ -215,6 +257,51 @@ class Runner:
         self.store.bus.warning(job_id, "quota_wait", msg, details=err.message if err else None)
         self.say(f"WAITING: {msg}")
         return self.store.get(job_id)
+
+    def wait_for(self, job_id: str, reason: str, details: str | None = None) -> Job | None:
+        """M8c: pause the job until the internet / disk space / battery is back; the engine continues it by itself
+        (`Engine.lifecycle_tick`). Remote runs go on and are re-attached on resume. None when it cannot pause."""
+        j = self.store.get(job_id)
+        if not can(j.state, S.PAUSED):
+            return None
+        msg, action = lifecycle.WORDS[reason]
+        p = {**{k: v for k, v in j.progress.items() if k not in ("resume_at", "activity")},
+             "resume_reason": reason, "notice": {"message": msg, "details": details}}
+        self.store.update(job_id, progress=p)
+        j = self.store.transition(job_id, S.PAUSED, f"waiting: {reason}", owner_pid=None)
+        self.store.bus.warning(job_id, f"wait_{reason}", msg, details=details)
+        self.say(f"WAITING: {msg} {action}")
+        return j
+
+    def activity(self, job_id: str, kind: str | None, part: dict | None = None, store: Store | None = None,
+                 mine: dict | None = None) -> None:
+        """What the job moves right now (docs/API.md `job.activity`): uploading / downloading, which part. `mine`:
+        clear only that activity (a background transfer must not clear the job thread's)."""
+        st = store or self.store
+        cur = st.get(job_id)
+        if mine is not None and not kind and cur.progress.get("activity") != mine:
+            return
+        p = {k: v for k, v in cur.progress.items() if k != "activity"}
+        if kind:
+            p["activity"] = {"kind": kind, "part": part["index"] + 1 if part and part["total"] > 1 else None,
+                             "of": part["total"] if part and part["total"] > 1 else None}
+        if p != cur.progress:
+            st.update(job_id, progress=p)
+
+    def in_background(self, job_id: str, kind: str, part: dict, fn, name: str) -> Background:
+        """Run `fn(store)` in a thread with its own store connection, showing `kind` (uploading / downloading)."""
+        def work():
+            st = Store(self.store.path, persist_events=False)
+            me = {"kind": kind, "part": part["index"] + 1, "of": part["total"]}
+            try:
+                self.activity(job_id, kind, part, store=st)
+                return fn(st)
+            finally:
+                try:
+                    self.activity(job_id, None, store=st, mine=me)
+                finally:
+                    st.close()
+        return Background(work, name)
 
     def step(self, job: Job, cmd: str, args: list[str], expect: State) -> tuple[int, str]:
         """Run one engine command; stop it if the job leaves `expect` (paused / cancelled)."""
@@ -258,12 +345,14 @@ class Runner:
                 j = self.store.get(job_id)
                 if j.state in (S.QUEUED, S.WAITING_GPU) and (gone := video_missing(j)):
                     return self.fail(j.id, gone)  # before any work, and before any GPU run
+                if j.state == S.WAITING_GPU and not lifecycle.online(0):
+                    return self.wait_for(j.id, "internet") or j  # nothing to upload or poll while offline
                 if j.state == S.QUEUED:
                     prov = gpus.get(j.gpu_provider)
                     if isinstance(prov, gpus.NotImplementedGPU):  # say so before any work is done
                         return self.fail(j.id, prov._err())
                     if low := low_disk(j):
-                        return self.fail(j.id, low)
+                        return self.wait_for(j.id, "disk", low.message) or self.fail(j.id, low)
                     if isinstance(prov, RemoteGPU):
                         prov.check()  # tool / token missing: fail now, not after prepare
                     self.move(j, S.PREPARING, S.QUEUED, owner_pid=os.getpid())
@@ -286,7 +375,11 @@ class Runner:
         except Stopped as e:
             self.say(f"Stopped: {e}")
             return self.store.get(job_id)
+        except NeedInternet as e:
+            return self.wait_for(job_id, "internet", str(e) or None) or self.store.get(job_id)
         except gpus.GPUProviderError as e:
+            if e.err.code not in self.NOT_NETWORK and not lifecycle.online(0):
+                return self.fail(job_id, e.err)  # offline: wait for the internet, no fallback to another GPU
             nxt = self.fallback(job_id, e.err)
             if nxt:
                 return self.run(job_id)  # the same job, now on the next provider of options["gpu_fallback"]
@@ -474,10 +567,12 @@ class Runner:
                                                   "Press Try again: it is prepared again."))
         bounds = parts.bounds_for(job_zip, rdir)
         n = len(bounds)
-        results: list[Path | None] = []
+        results: list[Path | Background | None] = []
         stop = None
         for k in range(n):
             pz, rid, key = parts.package(job_zip, rdir, j.id, k)
+            if (bg := self.staging.pop((j.id, k), None)) is not None:
+                bg.result()  # its package went up while the previous part dubbed: `start` takes it
             if done := parts.finished(rdir, k, key):
                 results.append(done)
                 continue
@@ -485,12 +580,18 @@ class Runner:
                 self.say(f"  part {k + 1} of {n} ({parts.mmss(bounds[k][0])}–{parts.mmss(bounds[k][1])})")
                 cur = self.store.get(j.id)
                 self.store.update(j.id, progress={**cur.progress, "part": {"index": k + 1, "total": n}})
-            out = self.do_remote(self.store.get(j.id), prov, pz, part={"index": k, "total": n, "rid": rid, "key": key})
+            nxt = (lambda k=k: parts.package(job_zip, rdir, j.id, k + 1)[0]) if k + 1 < n else None
+            out = self.do_remote(self.store.get(j.id), prov, pz,
+                                 part={"index": k, "total": n, "rid": rid, "key": key, "next": nxt})
             if not isinstance(out, tuple):
                 return out  # moved to another provider (its own run), or stopped
             _, zp, rs, why = out
+            if isinstance(zp, Background):  # downloading while the next part dubs (kept by itself when it arrives)
+                results.append(zp)
+                continue
             if zp:
-                kept = parts.keep_results(rdir, k, key, zp)
+                with _PARTS_LOCK:
+                    kept = parts.keep_results(rdir, k, key, zp)
                 results.append(kept)
                 if json.loads(zipfile.ZipFile(kept).read("results/report.json")).get("partial"):
                     stop = (rs, why)
@@ -498,6 +599,14 @@ class Runner:
             else:
                 stop = (rs, why)
                 break
+        for i, r in enumerate(results):  # the parts still downloading
+            if isinstance(r, Background):
+                results[i] = r.result()
+                if results[i] is None:  # its download failed: what comes after it waits for the next try
+                    results = results[:i]
+                    stop = stop or ("failed", "a finished part could not be downloaded")
+                    break
+        self.fetching.pop(j.id, None)
         merged = parts.merge(job_zip, rdir, results, rdir / f"{j.clip_id}_results.zip")
         if merged is None:
             rs, why = stop or ("failed", "")
@@ -542,8 +651,12 @@ class Runner:
             self.say(f"  {prov.label}: starting" + (" (resuming from the saved progress cache)" if cache.exists() else "")
                      + (f" on the session {reuse} (already set up)" if reuse else ""))
             self.store.bus.progress(j.id, "waiting_gpu", message=f"{prov.label}: " + ("reusing the session" if reuse else "allocating a GPU"))
-            h = prov.start(me(j), job_zip, cache if cache.exists() else None, reuse=reuse) if reuse else \
-                prov.start(me(j), job_zip, cache if cache.exists() else None)
+            self.activity(j.id, "uploading", part)
+            try:
+                h = prov.start(me(j), job_zip, cache if cache.exists() else None, reuse=reuse) if reuse else \
+                    prov.start(me(j), job_zip, cache if cache.exists() else None)
+            finally:
+                self.activity(j.id, None)
             h["attempt"] = (j.progress.get("remote") or {}).get("attempt", 0) + 1
             h["job_zip"] = str(job_zip)
             if part:
@@ -569,7 +682,19 @@ class Runner:
                     self.set_remote(cur, {**h, "closed": True})
                     raise Stopped("cancelled: the remote GPU was released")
                 raise Stopped(f"the job was {cur.state.value}; the remote run goes on (`uv run job resume {j.id}` re-attaches)")
+            if not lifecycle.online():  # M8c: the GPU keeps working; nothing is counted as lost while offline
+                if (cur.progress.get("notice") or {}).get("message") != OFFLINE_NOTICE:
+                    self.set_notice(cur, OFFLINE_NOTICE)
+                    self.store.bus.warning(j.id, "wait_internet", OFFLINE_NOTICE)
+                if self.stop.wait(min(prov.poll_s, 10.0) or 0.01):
+                    raise Stopped("the engine is shutting down; the remote run goes on")
+                continue
+            if (cur.progress.get("notice") or {}).get("message") == OFFLINE_NOTICE:
+                self.set_notice(cur, None)
+            fails = h.get("poll_failures", 0)
             h = prov.poll(me(cur), h)
+            if h.get("poll_failures", 0) > fails and not lifecycle.online(0):
+                h["poll_failures"], h["remote_state"] = fails, (cur.progress.get("remote") or {}).get("remote_state", "")
             self.set_remote(cur, h)  # first: whatever happens next, the handle is not lost
             if h.get("new_log"):
                 with log.open("a") as f:
@@ -580,6 +705,12 @@ class Runner:
             rs = h.get("remote_state", "")
             if rs == "dubbing" and cur.state == S.WAITING_GPU:
                 cur = self.move(cur, S.DUBBING, S.WAITING_GPU, f"{prov.id}: dubbing")
+            if rs == "dubbing" and multi and part.get("next") and hasattr(prov, "stage") and h.get("session") \
+                    and (j.id, part["index"] + 1) not in self.staging:
+                nk, sess, mk = part["index"] + 1, h["session"], part["next"]
+                self.staging[(j.id, nk)] = self.in_background(
+                    j.id, "uploading", {"index": nk, "total": part["total"]},
+                    lambda st: prov.stage(sess, mk()), f"stage-{j.id}-{nk}")
             now = (rs, h.get("chunk"), h.get("chunks"))
             if now != last:
                 last = now
@@ -644,8 +775,19 @@ class Runner:
             j = dataclasses.replace(j, clip_id=part["rid"])
         tag = f"p{part['index'] + 1:02d}_" if part and part["total"] > 1 else ""
         rdir = self.remote_dir(j) / f"{tag}run{h.get('attempt', 1)}"
-        zp = prov.fetch(j, h, rdir) if h.get("remote_state") != "lost" else None
         rs = h.get("remote_state", "")
+        more = bool(part and part["index"] + 1 < part["total"] and rs == "done")
+        if more and hasattr(prov, "park") and h.get("session") and not h.get("second_pass") \
+                and (parked := prov.park(j, h)):
+            return self.part_in_background(j, prov, h, parked, rdir, cache, part)
+        self.activity(j.id, "downloading", part)
+        try:
+            zp = prov.fetch(j, h, rdir) if h.get("remote_state") != "lost" else None
+        finally:
+            self.activity(j.id, None)
+        rs = h.get("remote_state", "")  # Kaggle reads it from the run's outputs
+        if zp is None and rs != "lost" and not lifecycle.online(0):  # keep the run: fetched again after the wait
+            raise NeedInternet(f"{prov.label}: the results could not be downloaded (offline)")
         report = None
         if zp:
             try:
@@ -674,6 +816,8 @@ class Runner:
                 colab_share.put_warm(h["session"], h.get("gpu"), keep_s=keep_min * 60)
                 self.say(f"  keeping the Colab session {h['session']} for {keep_min} min (Settings)")
             else:
+                for bg in self.fetching.get(j.id, []):
+                    bg.result()  # finished parts still downloading from this session: before it is stopped
                 prov.release(j, h)
         run_id = f"{h.get('session') or h.get('kernel')}:{h.get('attempt')}"
         measured = None
@@ -733,6 +877,44 @@ class Runner:
                 "Press Try again: it goes on from where it stopped.", f"{prov.label}: {rs} ({why})"))
         raise gpus.GPUProviderError(ErrorInfo("results_missing", f"{prov.label} finished, but no results came back.",
                                               "Press Try again.", f"{prov.label}: {rs}"))
+
+    def part_in_background(self, j: Job, prov: RemoteGPU, h: dict, parked: dict, rdir: Path, cache: Path,
+                           part: dict):
+        """M8c: a finished part (not the last) of a Colab job: its results were moved aside on the GPU; the session
+        goes straight to the next part and they are downloaded meanwhile, then kept (`parts.keep_results`)."""
+        jid = j.id  # j.clip_id is the part's remote id here
+        colab_share.put_warm(h["session"], h.get("gpu"), keep_s=900)
+        self.say(f"  keeping the Colab session {h['session']} for the next part; part {part['index'] + 1} downloads meanwhile")
+        measured = None
+        if h.get("units_before") is not None and (after := prov.balance()):
+            if (m := round(h["units_before"] - after["units"], 3)) > 0:
+                self.meter.record_units(prov.id, m, jid, f"measured:{h.get('session')}:{h.get('attempt')}")
+                measured = m
+        self.set_remote(j, {**h, "closed": True, "parked": parked, "units_measured": measured is not None})
+        k, key, jj, hh = part["index"], part["key"], j, dict(h)
+        jdir = self.remote_dir(j)  # the job's parts state (rdir is this run's download folder)
+
+        def fetch(st: Store) -> Path | None:
+            zp = prov.fetch_parked(jj, hh, parked, rdir, cache)
+            if not zp:
+                return None
+            try:
+                report = gpus.read_results(zp, jj.clip_id)
+            except gpus.GPUProviderError:
+                return None
+            if hh.get("started"):  # GPU time outside the worker's own report (setup, packing)
+                wall_h = max(0.0, time.time() - (hh.get("running_since") or hh["started"])) / 3600
+                worker_h = sum(float(s.get("minutes") or 0) for s in report.get("sessions", [])[-1:]) / 60
+                if (extra := wall_h - worker_h) > 0.01:
+                    Meter(st.path).record_gpu(prov.id, extra, report.get("gpu"), jid,
+                                              f"remote-overhead:{hh.get('session')}:{hh.get('attempt')}",
+                                              units=measured is None)
+            with _PARTS_LOCK:
+                return parts.keep_results(jdir, k, key, zp)
+
+        bg = self.in_background(jid, "downloading", part, fetch, f"fetch-{jid}-{k}")
+        self.fetching.setdefault(jid, []).append(bg)
+        return ("part", bg, "done", "")
 
     def import_results(self, job_id: str, zip_path: Path) -> Job:
         j = self.store.get(job_id)

@@ -6,6 +6,7 @@ import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
 import 'package:aidub_studio/core/platform/bookmarks.dart';
+import 'package:aidub_studio/core/platform/background.dart';
 import 'package:aidub_studio/core/platform/notify.dart';
 import 'package:aidub_studio/core/platform/desktop.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
@@ -146,6 +147,34 @@ class FakeEngineApi implements EngineApi {
 
   @override
   Future<void> shutdown() async {}
+
+  LifecycleSettings life = const LifecycleSettings();
+  int pausedAll = 0;
+
+  @override
+  Future<List<String>> pauseAll() async {
+    pausedAll++;
+    final ids = <String>[];
+    for (final e in jobs.entries) {
+      if (Job.fromJson(e.value).keepsKodamaBusy) {
+        ids.add(e.key);
+        e.value
+          ..['state'] = 'paused'
+          ..['running'] = false
+          ..remove('resume_reason')
+          ..remove('resume_at');
+      }
+    }
+    return ids;
+  }
+
+  @override
+  Future<LifecycleSettings> lifecycle() async => life;
+
+  @override
+  Future<LifecycleSettings> setLifecycle({bool? resumeOnStart, bool? batteryPause}) async =>
+      life = LifecycleSettings(
+          resumeOnStart: resumeOnStart ?? life.resumeOnStart, batteryPause: batteryPause ?? life.batteryPause);
 
   // ---- M4b
   SystemInfo sys = SystemInfo.fromJson({
@@ -974,4 +1003,38 @@ class FakeBookmarks implements Bookmarks {
     remembered.remove(id);
     moved.remove(id);
   }
+}
+
+
+/// M8c: the menu-bar / tray host in memory.
+class FakeBackgroundHost implements BackgroundHost {
+  bool keepOnClose = false;
+  bool trayVisible = false;
+  String title = '';
+  List<String> lines = const [];
+  bool canPause = false;
+  bool windowVisible = true;
+  void Function(String action)? handler;
+
+  void tap(String action) => handler?.call(action);
+
+  @override
+  Future<void> setKeepOnClose(bool keep) async => keepOnClose = keep;
+
+  @override
+  Future<void> setTray({required bool visible, String title = '', List<String> lines = const [], bool canPause = false}) async {
+    trayVisible = visible;
+    this.title = title;
+    this.lines = lines;
+    this.canPause = canPause;
+  }
+
+  @override
+  Future<void> showWindow() async => windowVisible = true;
+
+  @override
+  Future<void> hideWindow() async => windowVisible = false;
+
+  @override
+  void onAction(void Function(String action) handler) => this.handler = handler;
 }

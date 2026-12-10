@@ -34,7 +34,7 @@ from aiohttp import WSMsgType, web
 from .core import colab_account, quickfix
 from .core import versions as lineversions
 from .core import keys as appkeys
-from .core import colab_share, gpu_cache, local_gpu, preflight, review, service, storage, voicelib
+from .core import colab_share, gpu_cache, lifecycle, local_gpu, preflight, review, service, storage, voicelib
 from .core import series as seriesmod
 from .core import progress as jobprogress
 from .core import setup as provsetup
@@ -51,6 +51,8 @@ from .providers import gpu as gpus
 API = "v1"
 ENGINE = web.AppKey("engine", object)
 CLEANUP = web.AppKey("cleanup", asyncio.Task)
+WATCH = web.AppKey("watch", asyncio.Task)
+WATCH_S = 10.0  # M8c lifecycle tick
 S = State
 log = logging.getLogger("dubpoc.server")
 
@@ -71,6 +73,8 @@ class Engine:
         self._est: dict[str, tuple[bool, float | None, float | None]] = {}  # job -> (prepared, gpu s, setup s)
         self._est_busy: set[str] = set()
         self._unsub = BUS.subscribe(self._fan_out)
+        self.awake = lifecycle.AWAKE()  # M8c: no idle sleep while a job works
+        self.clock = lifecycle.WakeClock()
 
     # ------------------------------------------------------------------ events -> WebSocket clients
     def _fan_out(self, ev: Event) -> None:
@@ -260,12 +264,181 @@ class Engine:
         out = []
         for j in self.store.list({S.WAITING_GPU, S.DUBBING}):
             h = j.progress.get("remote")
-            if h and not h.get("closed") and j.gpu_provider in REMOTE:
+            if h and not h.get("closed") and j.gpu_provider in REMOTE and not self.running(j.id):
                 self.run_job(j.id)
                 out.append(j.id)
         return out
 
+    # ------------------------------------------------------------------ M8c: lifecycle and resilience
+    WORKING = {S.PREPARING, S.WAITING_GPU, S.DUBBING, S.ASSEMBLING, S.EVALUATING}
+    WAITS = ("internet", "disk", "battery")
+
+    def lifecycle_tick(self, interval: float = 10.0) -> dict:
+        """Every few seconds (`on_startup`): keep-awake, wake, internet / disk / battery waits. Returns what it did."""
+        st = Store(persist_events=False)
+        try:
+            return self._tick(st, interval)
+        finally:
+            st.close()
+
+    def _tick(self, st: Store, interval: float) -> dict:
+        did: dict = {"woke_s": 0.0, "resumed": [], "paused": []}
+        jobs = st.list()
+        working = [j for j in jobs if j.state in self.WORKING]
+        self.awake.hold() if working else self.awake.release()
+        if gap := self.clock.slept(interval):  # the computer slept: follow the remote runs again, collect, go on
+            did["woke_s"] = round(gap)
+            lifecycle.forget_online()
+            log.info("woke up after %.0f s asleep", gap)
+            self.reattach_remote()
+        cfg = lifecycle.settings()
+        waiting = [j for j in jobs if j.state == S.PAUSED and j.progress.get("resume_reason") in self.WAITS]
+        reasons = {j.progress["resume_reason"] for j in waiting}
+        on = lifecycle.online() if "internet" in reasons else None
+        bat = lifecycle.BATTERY() if cfg["battery_pause"] or "battery" in reasons else None
+        for j in waiting:
+            why = j.progress["resume_reason"]
+            free = lifecycle.disk_free_gb(DATA_ROOT, Path(j.output_dir) if j.output_dir else None)
+            ok = {"internet": bool(on), "battery": lifecycle.battery_ok(bat) or not cfg["battery_pause"],
+                  "disk": free is None or free >= lifecycle.DISK_AGAIN_GB}[why]
+            if ok and not self.running(j.id) and self._go_on(st, j, why):
+                did["resumed"].append(j.id)
+        runner = Runner(st, echo=False)
+        for j in working:
+            free = lifecycle.disk_free_gb(DATA_ROOT, Path(j.output_dir) if j.output_dir else None)
+            if free is not None and free < lifecycle.DISK_MIN_GB:
+                msg = f"Only {free:.1f} GB is free."
+                if runner.wait_for(j.id, "disk", msg):
+                    did["paused"].append(j.id)
+            elif cfg["battery_pause"] and lifecycle.battery_low(bat) and j.state in (S.PREPARING, S.ASSEMBLING, S.EVALUATING):
+                if runner.wait_for(j.id, "battery", f"Battery at {bat['percent']} %, not charging."):
+                    did["paused"].append(j.id)
+        return did
+
+    def _go_on(self, st: Store, j, why: str) -> bool:
+        p = {k: v for k, v in j.progress.items() if k not in ("resume_reason", "notice", "resume_at")}
+        st.update(j.id, progress=p)
+        try:
+            st.resume(j.id)
+        except Exception:  # noqa: BLE001 - e.g. the user cancelled meanwhile
+            log.exception("go on %s", j.id)
+            return False
+        words = {"internet": "the internet is back", "disk": "there is enough space again",
+                 "battery": "the computer is charging", "restart": "Kodama started again"}[why]
+        st.bus.resumed(j.id, why, f"{Path(j.file).stem}: continues now ({words}).")
+        self.run_job(j.id)
+        return True
+
+    def start_up(self) -> dict:
+        """M8c, on engine start (after `Store.recover_stale`): jobs that were working when the engine stopped (crash,
+        power loss, forced restart) are marked `restart`; with "Resume automatically on start" (default) they go on,
+        else they stay "Paused · Resume". Orphaned remote runs are collected or stopped (`orphans`, in a thread)."""
+        out: dict = {"resumed": [], "paused": []}
+        from .providers.remote import REMOTE  # noqa: PLC0415
+
+        for j in self.store.list({S.PAUSED, S.WAITING_GPU}):
+            h = j.progress.get("remote") or {}
+            follows = bool(h) and not h.get("closed") and j.gpu_provider in REMOTE
+            if j.state == S.WAITING_GPU and not follows and not self.running(j.id):  # its thread died with the engine
+                j = self.store.transition(j.id, S.PAUSED, "interrupted (engine stopped)", owner_pid=None)
+            else:
+                last = (self.store.history(j.id) or [{}])[-1]
+                if not (j.state == S.PAUSED and (last.get("note") or "").startswith(("interrupted", "engine stopped"))
+                        and time.time() - (last.get("ts") or 0) < lifecycle.RESTART_MAX_AGE_S):
+                    continue  # paused by the user, or stopped long ago: never started again by itself
+            if j.progress.get("resume_reason") in (*self.WAITS, "llm", "gpu"):
+                continue  # it waits for something else; the tick continues it
+            msg, _ = lifecycle.WORDS["restart"]
+            self.store.update(j.id, progress={**j.progress, "resume_reason": "restart", "notice": {"message": msg}})
+            out["paused"].append(j.id)
+        if lifecycle.settings()["resume_on_start"]:
+            for jid in list(out["paused"]):
+                if self._go_on(self.store, self.store.get(jid), "restart"):
+                    out["resumed"].append(jid)
+        return out
+
+    def orphans(self) -> dict:
+        """Remote runs nobody follows any more: a finished run of a paused job is collected (its part's results are
+        kept, so Resume does not redo it) and stopped; a run of a failed / finished / removed job is stopped; a
+        Colab session of this app that no job knows is stopped. Running runs of paused jobs are left going."""
+        from .providers.remote import REMOTE, ColabGPU  # noqa: PLC0415
+
+        st = Store(persist_events=False)  # runs in its own thread
+        try:
+            return self._orphans(st, REMOTE, ColabGPU)
+        finally:
+            st.close()
+
+    def _orphans(self, st: Store, REMOTE, ColabGPU) -> dict:  # noqa: N803
+        out: dict = {"collected": [], "stopped": []}
+        known: set[str] = set()
+        runner = Runner(st, echo=False)
+        for j in st.list():
+            h = j.progress.get("remote") or {}
+            if not h or h.get("closed") or h.get("provider") not in REMOTE:
+                continue
+            ref = h.get("session") or h.get("kernel")
+            prov = gpus.get(h["provider"])
+            if j.state in (S.WAITING_GPU, S.DUBBING):
+                known.add(ref)  # followed again by reattach_remote
+                continue
+            try:
+                if j.state == S.PAUSED:
+                    import dataclasses  # noqa: PLC0415
+
+                    me = dataclasses.replace(j, clip_id=h["rid"]) if h.get("rid") else j
+                    h = prov.poll(me, dict(h))
+                    rs = h.get("remote_state", "")
+                    if not (rs in ("done", "finished") or rs.startswith("failed") or rs == "lost"):
+                        known.add(ref)
+                        continue
+                    if "part" in h and rs != "lost":
+                        rdir = runner.remote_dir(j)
+                        zp = prov.fetch(me, h, rdir / f"p{h['part'] + 1:02d}_run{h.get('attempt', 1)}")
+                        if zp:
+                            from .core import parts  # noqa: PLC0415
+
+                            parts.keep_results(rdir, h["part"], h["part_key"], zp)
+                            out["collected"].append(j.id)
+                prov.release(j, h)
+                runner.set_remote(j, {**h, "closed": True, "orphan": True})
+                out["stopped"].append(ref)
+            except Exception:  # noqa: BLE001 - never block the start over one run
+                log.exception("orphan run of %s", j.id)
+        colab = gpus.get("colab")
+        if isinstance(colab, ColabGPU):
+            warm = (colab_share._warm() or {}).get("session")  # noqa: SLF001
+            for name in colab.sessions():
+                if name.startswith("aidub-") and name not in known and name != warm and name not in out["stopped"]:
+                    colab.release(None, {"session": name})
+                    out["stopped"].append(name)
+        if out["collected"] or out["stopped"]:
+            log.info("orphaned remote runs: %s", out)
+        return out
+
+    def pause_all(self) -> list[str]:
+        """Tray "Pause all" / "Pause and quit": every working job pauses (remote GPU runs go on and are re-attached on
+        Resume); nothing continues by itself until the user resumes."""
+        done = []
+        st = Store(persist_events=False)  # called from a worker thread
+        try:
+            for j in st.list():
+                auto = {"resume_at", "resume_reason", "notice"} & set(j.progress)
+                if j.state == S.PAUSED and auto:
+                    st.update(j.id, progress={k: v for k, v in j.progress.items() if k not in auto})
+                    done.append(j.id)
+                elif j.state in self.WORKING or j.state == S.QUEUED and self.running(j.id):
+                    try:
+                        st.pause(j.id)
+                        done.append(j.id)
+                    except InvalidTransition:
+                        pass
+        finally:
+            st.close()
+        return done
+
     def shutdown(self, timeout: float = 45.0) -> None:
+        self.awake.release()
         self.stop.set()
         end = time.time() + timeout
         for t in list(self.threads.values()):
@@ -392,7 +565,8 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
             "queue": queue_out(eng, j), "run_order": orders.get(j.id),
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
-            "output_exists": ostate == "ok" if ostate else None, "output_state": ostate}
+            "output_exists": ostate == "ok" if ostate else None, "output_state": ostate,
+            "activity": j.progress.get("activity")}
 
 
 async def in_thread(fn, *args):
@@ -866,6 +1040,35 @@ def _gpu_settings() -> dict:
     return {**colab_share.settings(), "idle_units_per_10min": round(per_h / 6, 2), "env_cache": gpu_cache.public()}
 
 
+def _lifecycle_out(eng: Engine) -> dict:
+    return {"settings": lifecycle.settings(), "keep_awake": eng.awake.held, "online": lifecycle.online(30),
+            "battery": lifecycle.BATTERY(), "disk_free_gb": (round(f, 1) if (f := lifecycle.disk_free_gb(DATA_ROOT))
+                                                           is not None else None)}
+
+
+@routes.get(f"/{API}/lifecycle")
+async def get_lifecycle(request: web.Request) -> web.Response:
+    """M8c: "Resume automatically on start", "Pause when the battery is low", and what the engine sees now."""
+    return web.json_response(await in_thread(_lifecycle_out, request.app[ENGINE]))
+
+
+@routes.put(f"/{API}/lifecycle")
+async def put_lifecycle(request: web.Request) -> web.Response:
+    b = await body(request)
+    try:
+        lifecycle.save_settings({k: b[k] for k in lifecycle.DEFAULTS if k in b})
+    except ValueError as e:
+        raise service.BadRequest("bad_option", f"{e}.", "Send true or false.") from e
+    return web.json_response(await in_thread(_lifecycle_out, request.app[ENGINE]))
+
+
+@routes.post(f"/{API}/jobs/pause-all")
+async def pause_all(request: web.Request) -> web.Response:
+    """M8c tray "Pause all" / quit "Pause and quit"."""
+    eng: Engine = request.app[ENGINE]
+    return web.json_response({"paused": await in_thread(eng.pause_all)})
+
+
 @routes.get(f"/{API}/gpu/settings")
 async def get_gpu_settings(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(_gpu_settings))
@@ -1278,9 +1481,21 @@ def make_app(engine: Engine) -> web.Application:
 
         app[CLEANUP] = asyncio.create_task(cleanup())
 
+        async def watch() -> None:  # M8c: keep-awake, wake, internet / disk / battery waits
+            while True:
+                try:
+                    await asyncio.get_running_loop().run_in_executor(None, engine.lifecycle_tick, WATCH_S)
+                except Exception:  # noqa: BLE001
+                    log.exception("lifecycle")
+                await asyncio.sleep(WATCH_S)
+
+        app[WATCH] = asyncio.create_task(watch())
+
     async def on_shutdown(app: web.Application) -> None:
         if CLEANUP in app:
             app[CLEANUP].cancel()
+        if WATCH in app:
+            app[WATCH].cancel()
         for q in list(engine.clients):
             q.put_nowait({"type": "shutdown", "job": None, "ts": round(time.time(), 3)})
         await asyncio.sleep(0.2)  # let the handlers send it
@@ -1329,6 +1544,9 @@ def serve(host: str = "127.0.0.1", port: int = 0) -> None:
         engine.heal_outputs()
         if again := engine.reattach_remote():
             log.info("re-attached to remote runs of %s", ", ".join(again))
+        if (up := engine.start_up())["paused"]:
+            log.info("after a stop: %s", up)
+        threading.Thread(target=engine.orphans, name="orphans", daemon=True).start()
         global STOP
         stop = STOP = asyncio.Event()
         loop = asyncio.get_running_loop()

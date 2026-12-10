@@ -111,7 +111,22 @@ class Job {
     this.resumeReason,
     this.outputExists,
     this.outputState,
+    this.activity,
   });
+
+  /// M8c: what the job moves right now ("Uploading part 2 of 9"); null when nothing.
+  final JobActivity? activity;
+
+  /// M8c: a paused job that continues by itself when the internet / disk space / battery is back.
+  bool get waitsForComputer =>
+      state == JobState.paused && const {'internet', 'disk', 'battery'}.contains(resumeReason);
+
+  /// M8c: a job Kodama is working on or will continue by itself (closing the window keeps Kodama running for it).
+  bool get keepsKodamaBusy =>
+      const {JobState.preparing, JobState.waitingGpu, JobState.dubbing, JobState.assembling, JobState.evaluating}
+          .contains(state) ||
+      (state == JobState.queued && running) ||
+      (state == JobState.paused && (resumeAt != null || waitsForComputer));
 
   /// M8b: `ok` | `deleted` (in the Trash or gone for good: "Video deleted", Remove) | `missing` (cannot be found:
   /// "Locate file…"); null when there is nothing to check. ("moved" is followed by the engine and the app.)
@@ -130,7 +145,7 @@ class Job {
   /// M7d: the job waits for a quota reset and continues by itself at this time (null: nothing waits).
   final DateTime? resumeAt;
 
-  /// `llm` | `gpu`: what it waits for.
+  /// `llm` | `gpu` (with [resumeAt]); M8c `internet` | `disk` | `battery` | `restart` (docs/API.md).
   final String? resumeReason;
 
   /// M6c: the job's place in the line for the shared Colab session ("Next on Colab", "2nd in queue"); null when
@@ -230,6 +245,7 @@ class Job {
       resumeReason: j['resume_reason'] as String?,
       outputExists: j['output_exists'] as bool?,
       outputState: j['output_state'] as String?,
+      activity: j['activity'] is Map ? JobActivity.fromJson((j['activity'] as Map).cast<String, dynamic>()) : null,
     );
   }
 
@@ -552,6 +568,39 @@ String bytesText(int b) {
   if (b < 1e6) return '${(b / 1e3).toStringAsFixed(0)} KB';
   if (b < 1e9) return '${(b / 1e6).toStringAsFixed(0)} MB';
   return '${(b / 1e9).toStringAsFixed(1)} GB';
+}
+
+/// M8c `activity`: uploading / downloading, which part of how many.
+class JobActivity {
+  const JobActivity(this.kind, {this.part, this.of});
+
+  final String kind;
+  final int? part;
+  final int? of;
+
+  factory JobActivity.fromJson(Map<String, dynamic> j) => JobActivity(j['kind'] as String? ?? 'uploading',
+      part: (j['part'] as num?)?.toInt(), of: (j['of'] as num?)?.toInt());
+
+  /// "Uploading part 2 of 9" / "Downloading the results".
+  String get text {
+    final verb = kind == 'downloading' ? 'Downloading' : 'Uploading';
+    if (part != null && of != null) return '$verb part $part of $of';
+    return kind == 'downloading' ? 'Downloading the results' : 'Uploading the video';
+  }
+}
+
+/// M8c `GET|PUT /v1/lifecycle` settings.
+class LifecycleSettings {
+  const LifecycleSettings({this.resumeOnStart = true, this.batteryPause = false});
+
+  final bool resumeOnStart;
+  final bool batteryPause;
+
+  factory LifecycleSettings.fromJson(Map<String, dynamic> j) {
+    final s = (j['settings'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return LifecycleSettings(
+        resumeOnStart: s['resume_on_start'] as bool? ?? true, batteryPause: s['battery_pause'] as bool? ?? false);
+  }
 }
 
 class JobNotice {

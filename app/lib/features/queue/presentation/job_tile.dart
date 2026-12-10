@@ -50,6 +50,8 @@ class JobTile extends ConsumerWidget {
       if (j.moveTo == 'colab')
         _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
+      if (j.state == JobState.paused && j.resumeReason == 'disk')
+        _btn('Free up space', () => GoRouter.of(context).go('/settings/storage'), key: Key('free-space-${j.id}')),
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
@@ -97,14 +99,14 @@ class JobTile extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               _StateBadge(j.state,
-                  waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled, missing: j.outputMissing,
+                  waiting: j.isWaiting || j.resumeAt != null || j.waitsForComputer, cancelled: cancelled, missing: j.outputMissing,
                   deleted: deleted),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
             if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')
               Text(_sourceText(j.source!), key: Key('source-${j.id}'), style: t.caption1),
-            if (working || (j.state == JobState.paused && j.resumeAt == null)) ...[
+            if (working || (j.state == JobState.paused && j.resumeAt == null && !j.waitsForComputer)) ...[
               const SizedBox(height: 6),
               _Progress(view),
             ],
@@ -170,6 +172,19 @@ class JobTile extends ConsumerWidget {
       return j.state == JobState.partial
           ? 'Partly dubbed (watch what is done): the rest continues by itself after $when, when $what resets'
           : 'Waiting for $what to reset: continues by itself after $when';
+    }
+    if (j.state == JobState.paused) {
+      // M8c: waits for something on this computer, or was stopped with Kodama (crash, power cut, restart)
+      switch (j.resumeReason) {
+        case 'internet':
+          return 'Waiting for internet…: continues by itself when the connection is back';
+        case 'disk':
+          return 'Paused: the disk is almost full. Continues by itself when there is room again';
+        case 'battery':
+          return 'Paused: the battery is low. Continues by itself when ${PlatformWords.yourComputer} is charging';
+        case 'restart':
+          return 'Paused: Kodama was stopped while this job was working. Resume continues from the last finished step';
+      }
     }
     return switch (j.state) {
       JobState.done => manual ? 'Dubbed with the notebook' : 'Dubbed on $p',
@@ -239,6 +254,7 @@ class _Progress extends StatelessWidget {
     final eta = view.live?.etaS ?? j.etaNow;
     final parts = <String>[
       if (j.state != JobState.paused) j.statusLabel, // the badge already says Paused
+      if (j.activity != null) j.activity!.text, // M8c: "Uploading part 2 of 9"
       if (pct != null) '$pct %',
       if (chunks != null && chunks > 1 && chunk != null && j.state == JobState.dubbing && !j.isWaiting) 'part ${(chunk + 1).clamp(1, chunks)} of $chunks',
       if (eta != null && j.running) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',

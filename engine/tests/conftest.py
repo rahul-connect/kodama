@@ -39,7 +39,8 @@ def _real_app_data() -> list[Path]:
 def _stamp() -> dict[str, tuple[int, int]]:
     out = {}
     for d in _real_app_data():
-        for f in ("jobs.db", "jobs.db-wal", "limits.json", "llm_quota.json", "timings.json", "gpu_settings.json"):
+        for f in ("jobs.db", "jobs.db-wal", "limits.json", "llm_quota.json", "timings.json", "gpu_settings.json",
+                  "lifecycle.json"):
             p = d / f
             if p.exists():
                 st = p.stat()
@@ -72,3 +73,26 @@ def pytest_sessionfinish(session, exitstatus):
 def no_remote_gpu(monkeypatch):
     """No test may reach a real Colab / Kaggle account (also not through `job` subprocesses)."""
     monkeypatch.setenv("AIDUB_NO_REMOTE_TOOLS", "1")
+
+
+class FakeAwake:
+    def __init__(self):
+        self.held = False
+
+    def hold(self):
+        self.held = True
+
+    def release(self):
+        self.held = False
+
+
+@pytest.fixture(autouse=True)
+def calm_computer(monkeypatch):
+    """M8c probes: online, plenty of disk, no battery, no real keep-awake (tests change them as needed)."""
+    from dubpoc.core import lifecycle
+
+    monkeypatch.setattr(lifecycle, "ONLINE", lambda: True)
+    monkeypatch.setattr(lifecycle, "DISK_FREE", lambda p: int(500e9))
+    monkeypatch.setattr(lifecycle, "BATTERY", lambda: None)
+    monkeypatch.setattr(lifecycle, "AWAKE", FakeAwake)
+    lifecycle.forget_online()

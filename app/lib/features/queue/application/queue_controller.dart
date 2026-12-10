@@ -206,6 +206,10 @@ class Queue extends _$Queue {
         ref.read(notificationsProvider).show(
             e.partial == true ? 'Partly dubbed' : 'Dub finished',
             e.partial == true ? '$title: what is done can be watched now.' : '$title is dubbed.');
+      case 'error' when id != null && e.error != null && e.error!.code != 'cancelled':
+        _refreshJob(id); // M8c: a failure is worth a notification (the window may be closed)
+        final title = state.jobs.where((v) => v.job.id == id).firstOrNull?.job.title ?? 'Your video';
+        ref.read(notificationsProvider).show('Dub stopped', '$title: ${e.error!.message}');
       case 'state' || 'error' when id != null:
         _refreshJob(id);
       default:

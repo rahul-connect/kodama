@@ -7,6 +7,12 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
+  /// M8c: clicking Kodama in the Dock / Finder while its window is hidden (dubbing in the background) shows it.
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag { Background.show() }
+    return true
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }

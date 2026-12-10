@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart' show ValueKey;
+import 'package:flutter/widgets.dart' show GlobalKey, NavigatorState, ValueKey;
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -12,9 +12,13 @@ import 'shell.dart';
 
 part 'router.g.dart';
 
+/// M8c: dialogs that are not started from a widget (the quit question from the menu bar / Cmd-Q).
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
 /// First launch opens the setup wizard; it is re-runnable from Settings (`/setup`).
 @Riverpod(keepAlive: true)
 GoRouter router(Ref ref) => GoRouter(
+      navigatorKey: rootNavigatorKey,
       initialLocation: ref.read(prefsProvider).setupDone ? '/library' : '/setup',
       routes: [
         GoRoute(path: '/setup', pageBuilder: (c, s) => const NoTransitionPage(child: SetupWizard())),
@@ -23,6 +27,9 @@ GoRouter router(Ref ref) => GoRouter(
           routes: [
             GoRoute(path: '/library', pageBuilder: (c, s) => const NoTransitionPage(child: QueueScreen())),
             GoRoute(path: '/settings', pageBuilder: (c, s) => const NoTransitionPage(child: SettingsScreen())),
+            GoRoute(
+                path: '/settings/storage',
+                pageBuilder: (c, s) => const NoTransitionPage(child: SettingsScreen(initialTab: 2))),
             GoRoute(path: '/settings/about', pageBuilder: (c, s) => const NoTransitionPage(child: AboutScreen())),
             GoRoute(
                 path: '/settings/about/acknowledgements',

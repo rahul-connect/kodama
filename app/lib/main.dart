@@ -19,6 +19,7 @@ import 'features/queue/application/queue_controller.dart';
 import 'core/uninstall.dart';
 import 'features/settings/data/keys_store.dart';
 import 'features/settings/application/key_handover.dart';
+import 'features/shell/background_controller.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +35,7 @@ Future<void> main(List<String> args) async {
   final container = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(prefs)]);
   unawaited(container.read(engineSupervisorProvider).start());
   container.listen(keyHandoverProvider, (_, _) {}); // keys go to every engine that comes up
+  container.read(backgroundControllerProvider); // M8c: menu bar / tray, keep running when the window closes
   container.listen(outputMoveProvider, (_, next) {
     if ((next.value ?? 0) > 0) container.invalidate(queueProvider); // the jobs point at the new paths
   }); // once: dubs from the old default folder into ~/Movies/Kodama
@@ -53,8 +55,10 @@ class _KodamaAppState extends ConsumerState<KodamaApp> {
   @override
   void initState() {
     super.initState();
-    // Quit (Cmd-Q or closing the window): stop the engine first. Remote GPU runs go on.
+    // Quit (Cmd-Q, or closing the window when nothing is dubbing): while dubbing, ask first (M8c: keep running
+    // in the background, or pause and quit); then stop the engine. Remote GPU runs go on and are re-attached.
     _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      if (!await ref.read(backgroundControllerProvider).confirmQuit()) return AppExitResponse.cancel;
       await ref.read(engineSupervisorProvider).stop();
       return AppExitResponse.exit;
     });

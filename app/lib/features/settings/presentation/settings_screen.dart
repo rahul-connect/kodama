@@ -37,12 +37,17 @@ final storageProvider = FutureProvider.autoDispose<List<StorageItem>?>((ref) asy
 });
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.initialTab = 0});
+
+  /// M8c: `/settings/storage` opens the Storage tab ("Free up space" on a job paused for disk space).
+  final int initialTab;
 
   @override
   Widget build(BuildContext context) => MacosScaffold(
     toolBar: const ToolBar(title: Text('Settings'), titleWidth: 200),
-    children: [ContentArea(builder: (context, scroll) => SettingsView(scrollController: scroll))],
+    children: [
+      ContentArea(builder: (context, scroll) => SettingsView(scrollController: scroll, initialTab: initialTab)),
+    ],
   );
 }
 
@@ -66,6 +71,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   late int _tab = widget.initialTab;
   String? _cleaned;
   GpuSettings? _gpu;
+  LifecycleSettings? _life;
   List<SeriesInfo>? _series; // the saved character voices (the voice library works by itself)
 
   @override
@@ -75,6 +81,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _engineDir = TextEditingController(text: p.engineDir ?? '');
     _uv = TextEditingController(text: p.uvPath ?? '');
     unawaited(_loadGpu());
+    unawaited(_loadLife());
   }
 
   Future<void> _loadVoices() async {
@@ -120,6 +127,56 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       }
     }
     await _loadVoices();
+  }
+
+  Future<void> _loadLife() async {
+    try {
+      final l = await ref.read(engineApiProvider)?.lifecycle();
+      if (mounted && l != null) setState(() => _life = l);
+    } on ApiError {
+      // engine down: the options stay hidden until it is back
+    }
+  }
+
+  Future<void> _setLife({bool? resumeOnStart, bool? batteryPause}) async {
+    try {
+      final l = await ref.read(engineApiProvider)?.setLifecycle(resumeOnStart: resumeOnStart, batteryPause: batteryPause);
+      if (mounted && l != null) setState(() => _life = l);
+    } on ApiError {
+      // shown as unchanged
+    }
+  }
+
+  /// M8c: what Kodama does after a crash / restart and on a low battery (the engine keeps both settings).
+  List<Widget> _whileRunning(MacosTypography t) {
+    final l = _life;
+    if (l == null) return const [];
+    return [
+      _title(t, 'While dubbing'),
+      TickBox(
+        key: const Key('resume-on-start'),
+        value: l.resumeOnStart,
+        onChanged: (v) => _setLife(resumeOnStart: v),
+        label: Text('Resume automatically on start', style: t.body),
+      ),
+      const SizedBox(height: 3),
+      Text('After a crash, a power cut or a restart, jobs go on from their last finished step. Off: they wait '
+          'for Resume.', style: t.caption1),
+      const SizedBox(height: 10),
+      TickBox(
+        key: const Key('battery-pause'),
+        value: l.batteryPause,
+        onChanged: (v) => _setLife(batteryPause: v),
+        label: Text('Pause when the battery is below 20 % and not charging', style: t.body),
+      ),
+      const SizedBox(height: 3),
+      Text('Work on ${PlatformWords.yourComputer} pauses and goes on when it is charging. A GPU run elsewhere '
+          'keeps going.', style: t.caption1),
+      const SizedBox(height: 3),
+      Text('Closing the window keeps Kodama running while it dubs (${Platform.isWindows ? 'in the system tray' : 'in the menu bar'}), '
+          'and your computer does not go to sleep by itself until the dub is done.', style: t.caption1),
+      const SizedBox(height: 26),
+    ];
   }
 
   Future<void> _loadGpu() async {
@@ -348,6 +405,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 3),
         Text('Off: what the AI noticed about a line is shown only when you open Fix on that line.', style: t.caption1),
         const SizedBox(height: 26),
+        ..._whileRunning(t),
 
       ];
 

@@ -39,6 +39,7 @@ from ..paths import COLAB_DIR, DATA_ROOT
 from .gpu import GPUProvider, GPUProviderError
 
 MARK = "@@AIDUB@@"
+STAGED: set[tuple[str, str]] = set()  # (session, package name) sent ahead to /content/next (ColabGPU.stage)
 SAVE_CACHE_S = 240  # packing + downloading the progress cache: a cache is a nice-to-have, never worth a stuck job
 LOCAL_BIN = Path(os.environ.get("AIDUB_TOOLS_BIN") or Path.home() / ".local" / "bin")  # uv tool installs here
 
@@ -243,6 +244,8 @@ class ColabGPU(RemoteGPU):
         with local.open("rb") as f:
             while b := f.read(1 << 20):
                 sha.update(b)
+        if self._adopt(session, local, remote, sha.hexdigest(), size):
+            return  # M8c: sent while the previous part was dubbing
         part = remote + ".part"
         check = (
             "import os, hashlib\n"
@@ -264,6 +267,73 @@ class ColabGPU(RemoteGPU):
                 return
             out = o
         raise GPUProviderError(self.err(out + "\nthe uploaded file did not match (it is sent again next time)", during))
+
+    # ---- M8c: long videos overlap transfers with GPU work (one session handed from part to part)
+    STAGE_DIR = "/content/next"  # the next part's package, sent while this part dubs (the clean-up between parts
+    DONE_DIR = "/content/done"   # and finished parts' results, fetched while the next part dubs; keeps both folders)
+
+    def stage(self, session: str, local: Path) -> bool:
+        """Send the next part's package now (while the GPU works); its `start` takes it without sending it again."""
+        try:
+            self.upload(session, local, f"{self.STAGE_DIR}/{local.name}", "uploading the next part")
+        except GPUProviderError:
+            return False
+        STAGED.add((session, local.name))
+        return True
+
+    def _adopt(self, session: str, local: Path, remote: str, sha: str, size: int) -> bool:
+        if (session, local.name) not in STAGED or remote.startswith(self.STAGE_DIR):
+            return False
+        STAGED.discard((session, local.name))
+        code, out = self._exec(session, (
+            "import os, hashlib\n"
+            f"p, dst = {self.STAGE_DIR + '/' + local.name!r}, {remote!r}\n"
+            "ok = os.path.exists(p) and os.path.getsize(p) == " + str(size) + "\n"
+            "if ok:\n"
+            "    h = hashlib.sha256()\n"
+            "    with open(p, 'rb') as f:\n"
+            "        for b in iter(lambda: f.read(1 << 20), b''):\n"
+            "            h.update(b)\n"
+            f"    ok = h.hexdigest() == {sha!r}\n"
+            "    ok and os.replace(p, dst)\n"
+            f"print({MARK!r} + ('adopted' if ok else 'missing'))\n"), 300)
+        return code == 0 and f"{MARK}adopted" in out
+
+    def park(self, job: Job, h: dict) -> dict | None:
+        """A finished part: move its results (and pack its progress cache) aside on the GPU, so the next part can
+        start at once and they are downloaded meanwhile (`fetch_parked`)."""
+        d = f"{self.DONE_DIR}/{job.clip_id}"
+        code, out = self._exec(h["session"], (
+            "import os, subprocess, shutil\n"
+            f"d, clip = {d!r}, {job.clip_id!r}\n"
+            "os.makedirs(d, exist_ok=True)\n"
+            "src = f'/content/out/{clip}_results.zip'\n"
+            "os.path.exists(src) and shutil.move(src, f'{d}/{clip}_results.zip')\n"
+            f"r = subprocess.run(f'timeout {SAVE_CACHE_S - 15} tar czf {{d}}/cache.part -C /content/results_cache "
+            "{clip} && mv {d}/cache.part {d}/cache_out.tgz', shell=True)\n"
+            "c = os.path.getsize(f'{d}/cache_out.tgz') if r.returncode == 0 else -1\n"
+            f"print({MARK!r} + str(int(os.path.exists(f'{{d}}/{{clip}}_results.zip'))) + ' ' + str(c))\n"),
+            SAVE_CACHE_S + 30)
+        i = out.rfind(MARK)
+        if code or i < 0:
+            return None
+        has, csize = out[i + len(MARK):].split()[:2]
+        if has != "1":
+            return None
+        return {"dir": d, "results": f"{d}/{job.clip_id}_results.zip",
+                "cache": f"{d}/cache_out.tgz" if 0 <= int(csize) <= 3e9 else None}
+
+    def fetch_parked(self, job: Job, h: dict, parked: dict, dest: Path, cache: Path) -> Path | None:
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / f"{job.clip_id}_results.zip"
+        ok = self.download(h["session"], parked["results"], out)
+        if ok and parked.get("cache"):
+            dl = cache.with_suffix(".dl")
+            if self.download(h["session"], parked["cache"], dl):
+                dl.replace(cache)
+        if ok:
+            self._exec(h["session"], f"import shutil; shutil.rmtree({parked['dir']!r}, ignore_errors=True)", 120)
+        return out if ok and out.exists() and zipfile.is_zipfile(out) else None
 
     def download(self, session: str, remote: str, local: Path, timeout: float = 3600) -> bool:
         """A file of any size, in 8 MB HTTP ranges (each retried; a broken download resumes), checked (SHA-256)."""
@@ -423,6 +493,17 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
 
     def release(self, job: Job, h: dict) -> None:
         self.colab("stop", "-s", h["session"], timeout=300)
+
+    def sessions(self) -> list[str]:
+        """This app's Colab sessions that are running now (names `aidub-…`); [] when the list cannot be read."""
+        try:
+            self.exe()
+        except GPUProviderError:
+            return []
+        code, out = self.colab("sessions", timeout=120)
+        if code or "authoriz" in out.lower():  # not signed in: nothing of ours can be running
+            return []
+        return sorted(set(re.findall(r"\b(aidub-[a-z0-9-]+)\b", out)))
 
     # M7c: no stored environment on Colab yet (docs/API.md "Speed up GPU setup": not_available). It needs Google
     # Drive without a browser OK on every new runtime, i.e. Kodama's own Google sign-in (PRODUCT_SPEC §8, v2);

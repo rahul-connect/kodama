@@ -19,9 +19,133 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     Notify.register(flutterViewController.engine.binaryMessenger)
     Bookmarks.register(flutterViewController.engine.binaryMessenger)
+    Background.register(flutterViewController.engine.binaryMessenger, window: self)
 
     super.awakeFromNib()
   }
+
+  /// M8c: the red close button / Cmd-W while dubbing hides the window; Kodama goes on in the menu bar.
+  override func performClose(_ sender: Any?) {
+    if Background.keepOnClose {
+      Background.hide()
+      return
+    }
+    super.performClose(sender)
+  }
+}
+
+/// M8c: Kodama keeps working without its window. Channel "kodama/background": keepOnClose(Bool); tray {visible,
+/// title, lines, canPause} (a menu-bar item: the progress title, one greyed line per job, Open Kodama, Pause all,
+/// Quit Kodama); show; hide. Menu choices go back to Dart as action("open" | "pauseAll" | "quit"). While the window
+/// is hidden Kodama has no Dock icon (accessory) and the menu-bar item stays, also after the last dub finished.
+enum Background {
+  static var channel: FlutterMethodChannel?
+  static weak var window: NSWindow?
+  static var keepOnClose = false
+  static var item: NSStatusItem?
+  static var visible = false
+  static var title = ""
+  static var lines: [String] = []
+  static var canPause = false
+  static let target = MenuTarget()
+
+  static func register(_ messenger: FlutterBinaryMessenger, window: NSWindow) {
+    self.window = window
+    let ch = FlutterMethodChannel(name: "kodama/background", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      switch call.method {
+      case "keepOnClose":
+        keepOnClose = call.arguments as? Bool ?? false
+        result(nil)
+      case "tray":
+        let a = call.arguments as? [String: Any] ?? [:]
+        visible = a["visible"] as? Bool ?? false
+        title = a["title"] as? String ?? ""
+        lines = a["lines"] as? [String] ?? []
+        canPause = a["canPause"] as? Bool ?? false
+        refresh()
+        result(nil)
+      case "show":
+        show()
+        result(nil)
+      case "hide":
+        hide()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    channel = ch
+  }
+
+  static var hidden: Bool { !(window?.isVisible ?? true) }
+
+  static func show() {
+    NSApp.setActivationPolicy(.regular)
+    window?.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    refresh()
+  }
+
+  static func hide() {
+    window?.orderOut(nil)
+    NSApp.setActivationPolicy(.accessory)
+    refresh()
+  }
+
+  static func send(_ action: String) {
+    channel?.invokeMethod("action", arguments: action)
+  }
+
+  static func refresh() {
+    let show = visible || hidden
+    if !show {
+      if let it = item { NSStatusBar.system.removeStatusItem(it) }
+      item = nil
+      return
+    }
+    if item == nil {
+      item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+      if let img = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Kodama") {
+        img.isTemplate = true
+        item?.button?.image = img
+        item?.button?.imagePosition = .imageLeading
+      }
+      item?.button?.toolTip = "Kodama"
+    }
+    item?.button?.title = title.isEmpty ? "" : " " + title
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for l in (lines.isEmpty ? ["Nothing is dubbing"] : lines) {
+      let m = NSMenuItem(title: l, action: nil, keyEquivalent: "")
+      m.isEnabled = false
+      menu.addItem(m)
+    }
+    menu.addItem(.separator())
+    menu.addItem(entry("Open Kodama", #selector(MenuTarget.open), enabled: true))
+    menu.addItem(entry("Pause all", #selector(MenuTarget.pauseAll), enabled: canPause))
+    menu.addItem(.separator())
+    menu.addItem(entry("Quit Kodama", #selector(MenuTarget.quit), enabled: true))
+    item?.menu = menu
+  }
+
+  static func entry(_ title: String, _ sel: Selector, enabled: Bool) -> NSMenuItem {
+    let m = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+    m.target = target
+    m.isEnabled = enabled
+    return m
+  }
+}
+
+final class MenuTarget: NSObject {
+  @objc func open() {
+    Background.show()
+    Background.send("open")
+  }
+
+  @objc func pauseAll() { Background.send("pauseAll") }
+
+  @objc func quit() { Background.send("quit") }
 }
 /// M7a rename (AI Dub Studio → Kodama): the bundle id changed, so macOS keeps the old settings under the old id.
 /// Copy them over once, before Flutter reads them. The output folder is left at the new default (~/Movies/Kodama)
