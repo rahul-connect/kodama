@@ -38,6 +38,16 @@ class Desktop {
   Future<String?> pickFolder({String? initial}) =>
       getDirectoryPath(initialDirectory: initial, confirmButtonText: 'Choose');
 
+  /// The window out of full screen (Esc in Watch & review's full screen video).
+  Future<void> exitFullScreen() async {
+    if (!Platform.isMacOS) return;
+    try {
+      if (await WindowManipulator.isWindowFullscreened()) await WindowManipulator.exitFullscreen();
+    } catch (_) {
+      // not in full screen
+    }
+  }
+
   /// The window in or out of full screen (Watch & review). Returns whether it is full screen now.
   Future<bool> toggleFullScreen() async {
     if (!Platform.isMacOS) return false;

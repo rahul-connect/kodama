@@ -58,7 +58,7 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
                gpu: str = "manual", gpu_type: str = preflight.DEFAULT_GPU, output_dir: str | None = None,
                evaluate: bool = True, tts_quality: str = "fast", gpu_fallback: list[str] | None = None,
                series: str | None = None, mode: str = "dub", audio_track: int | None = None,
-               kaggle_parallel: bool = True) -> Job:
+               kaggle_parallel: bool = True, source_language: str | None = None, dub_anyway: bool = False) -> Job:
     p = Path(file).expanduser().resolve()
     if not p.exists():
         raise BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
@@ -99,6 +99,12 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
         opts["kaggle_parallel"] = False
     if audio_track is not None:
         opts["audio_track"] = audio_track
+    if source_language is not None:
+        if not (isinstance(source_language, str) and re.fullmatch(r"[a-z]{2}", source_language)):
+            raise BadRequest("bad_option", "source_language must be a two-letter code.", "For example \"ja\" or \"th\".")
+        opts["source_language"] = source_language
+    if dub_anyway is True:
+        opts["dub_anyway"] = True
     if sub_track is not None:
         opts["sub_track"] = sub_track
     if subs:
@@ -122,6 +128,10 @@ def ready_to_start(store: Store, j: Job, gpu: str | None = None) -> Job:
         zp = j.progress.get("results_zip")
         if failed_in in (S.ASSEMBLING.value, S.EVALUATING.value) and zp and Path(zp).exists():
             return store.transition(j.id, S.ASSEMBLING, "started again from its GPU results")  # no new GPU run
+        prepared = DATA_ROOT / "output" / f"{j.clip_id}_job.zip" if j.clip_id else None
+        if failed_in in (S.WAITING_GPU.value, S.DUBBING.value) and prepared and prepared.exists() \
+                and j.options.get("mode") != "subtitles":
+            return store.transition(j.id, S.WAITING_GPU, "started again: already prepared")  # no new prepare
         return store.transition(j.id, S.QUEUED, "started again")
     if j.state == S.PAUSED:
         return store.resume(j.id)
@@ -175,7 +185,10 @@ def lines(j: Job) -> dict:
         row = {"id": ln["id"], "start": ln["start"], "end": ln["end"], "sub_text": ln["sub_text"],
                "dub_text": ln.get("dub_text", ""), "character": ln.get("character"),
                "emotion": ln.get("emotion_hint"), "skip": bool(ln.get("skip")), "flags": flags, "hints": hints,
-               "warnings": ln.get("warnings") or [], "heard": m.get("heard")}
+               "warnings": ln.get("warnings") or [], "heard": m.get("heard"), "failed": bool(ln.get("failed"))}
+        if row["failed"]:  # the GPU couldn't make this line: it kept the original audio (shown in Fixes)
+            row["flags"] = ["not_dubbed", *[f for f in flags if f != "not_dubbed"]]
+            row["warnings"] = ["Couldn't dub this line, so it keeps the original audio."]
         row["take"] = _take(ln)
         if (r := pend.get(ln["id"])) and (any(row[k] != v for k, v in _fields(r).items()) or _take(r) != row["take"]):
             row.update(_fields(r))
@@ -230,8 +243,16 @@ def speakers_info(job: dict, rows: list[dict], j: Job | None = None) -> dict:
         sp = characters.check([{"character": r["character"], "skip": r["skip"]} for r in rows],
                               "" if job.get("character_trust", True) else "failed")
     named = (j.progress.get("speakers_named") if j else None) or None
+    from .. import characters  # noqa: PLC0415
+
+    at = None
+    if j is not None:
+        try:
+            at = (clip_dir(j) / "job" / "lines.json").stat().st_mtime
+        except (OSError, BadRequest):
+            at = None
     return {"source": sp.get("source"), "model": sp.get("model"), "unknown": sp.get("unknown", 0),
-            "from_subtitles": sp.get("from_subtitles", 0), "warning": sp.get("warning"),
+            "from_subtitles": sp.get("from_subtitles", 0), "warning": characters.friendly(sp.get("warning"), at),
             "named_again": {"at": named["at"], "changed": [i for i in named.get("changed") or []
                                                            if any(r["id"] == i and r.get("pending") for r in rows)]}
             if named and named.get("ok") else None}
@@ -249,9 +270,18 @@ def voices_info(report: dict, rows: list[dict]) -> list[dict]:
                     "reference": {"lines": b.get("lines") or [], "seconds": b.get("seconds"), "snr_db": b.get("snr_db"),
                                   "source": "library" if b.get("source") == "library" else "clip"}
                     if b else None,
-                    "warning": None if b else (s.get("warning") or s.get("note")
-                                               or "no good voice reference; its lines keep their own clip as the voice")})
+                    "warning": None if b else _voice_words(s.get("warning") or s.get("note"))})
     return out
+
+
+def _voice_words(w: str | None) -> str:
+    """A voice-reference warning in plain words (older GPU runs wrote technical ones)."""
+    w = (w or "").replace("Refine →", "Fix →")
+    if m := re.search(r"only (\d+(?:\.\d+)?) ?s of (?:clean )?speech", w):
+        return f"Only {float(m.group(1)):g} s of this voice was found, so its lines keep their own clip as the voice."
+    if not w or re.search(r"\d+(?:\.\d+)?\s*(?:dB|s)\b|snr|embedding|cos", w, re.I):
+        return "Kodama found no clean sample of this voice, so its lines keep their own clip as the voice."
+    return w
 
 
 def _fields(rule: dict) -> dict:
@@ -390,3 +420,24 @@ def system(meter) -> dict:
                                        "local_tts": lg["state"] == "ready", "python": platform.python_version()},
             "local_gpu": lg,
             "providers": {"gpu": gpu_prov, "llm": llm}, "data_root": str(DATA_ROOT), "pid": os.getpid()}
+
+
+def tagged_job(video: Path) -> dict | None:
+    """`kodama_job` of POST /v1/source: the job a dubbed MKV belongs to (its hidden tag), or None for any other
+    video. `known`: the job is still in the Library; `cache`: its dub cache (lines, GPU results) is still there,
+    so Watch & review and Fix work; without it the job can be prepared again (no GPU)."""
+    from . import follow  # noqa: PLC0415
+
+    if Path(video).suffix.lower() != ".mkv" or not (jid := follow.job_tag(Path(video))):
+        return None
+    st = Store(persist_events=False)
+    try:
+        try:
+            j = st.get(jid)
+        except KeyError:
+            return {"id": jid, "known": False, "state": None, "cache": False, "title": None}
+        return {"id": j.id, "known": True, "state": j.state.value,
+                "cache": (clip_dir(j) / "job" / "lines.json").exists() if j.clip_id else False,
+                "title": Path(j.file).stem, "is_output": bool(j.output) and Path(j.output) == Path(video)}
+    finally:
+        st.close()

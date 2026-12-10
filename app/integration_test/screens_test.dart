@@ -71,11 +71,12 @@ Future<GoRouter> pumpApp(
   bool setupDone = true,
   bool dark = false,
   EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
+  List<String>? picked,
 }) async {
   final scope = await fakeScope(
     status: status,
     api: api ?? demoApi(),
-    desktop: FakeDesktop(picked: [
+    desktop: FakeDesktop(picked: picked ?? [
       '/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv',
       '/Users/me/Videos/Some_Korean_Drama_01.mkv',
       '/Users/me/Videos/An_English_Cartoon_01.mkv',
@@ -382,6 +383,47 @@ void main() {
       final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
       router.go('/library');
       await capture(tester, '${label}_library_missing');
+    });
+    testWidgets('screens: M8b library card + add-video card ($label)', (tester) async {
+      final api = FakeEngineApi([
+        jobJson('j_del', 'done', file: '/Users/me/Videos/Hajime_no_Ippo_S03E02.mkv', output: '/Users/me/.Trash/x.mkv')
+          ..['output_exists'] = false
+          ..['output_state'] = 'deleted',
+        jobJson('j_up', 'failed', file: '/Users/me/Downloads/Digimon Universe App Monsters 01-02.mkv', error: {
+          'code': 'gpu_upload_failed',
+          'message': 'The upload to Colab did not finish.',
+          'action': 'Press Try again: the parts already uploaded are kept.',
+          'details': 'upload of part 2: connection reset after 3 tries',
+        }),
+      ]);
+      api.sources
+        ..['/Users/me/Videos/Dual_Audio_Movie.mkv'] = {
+          'file': '/Users/me/Videos/Dual_Audio_Movie.mkv', 'duration_s': 7200.0,
+          'audio': [
+            {'index': 1, 'number': 1, 'language': 'ja', 'default': true, 'sure': true},
+            {'index': 2, 'number': 2, 'language': 'ko', 'default': false, 'sure': true},
+            {'index': 3, 'number': 3, 'language': 'es', 'default': false, 'sure': true},
+          ],
+          'subtitles': <Map<String, dynamic>>[],
+          'plan': {'mode': 'subtitles', 'audio_track': 1, 'language': 'ja', 'sure': true,
+            'summary': 'Dubbing: Japanese (track 1) → English · English subtitles · Other audio kept: Korean, Spanish',
+            'other_audio': ['Korean (track 2)', 'Spanish (track 3)'], 'can_dub': true, 'can_subtitle': false},
+        }
+        ..['/Users/me/Videos/Thai_Movie_eng_tag.mkv'] = (sourceJson(mode: 'english', canDub: false, canSubtitle: true,
+            summary: 'Dubbing: English (track 1) · no English subtitles',
+            reason: 'This video is already spoken in English, so there is nothing to dub.')
+          ..['plan']['language'] = 'en'
+          ..['plan']['can_force'] = true);
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark,
+          picked: api.sources.keys.toList());
+      router.go('/library');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('error-details')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_m8b_library');
+      await tester.tap(find.byKey(const Key('add-videos')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_m8b_cards');
     });
     testWidgets('screens: Settings with This computer ($label)', (tester) async {
       final api = demoApi()..sys = SystemInfo.fromJson(capableSystem('mps', state: 'ready'));

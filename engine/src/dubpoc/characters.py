@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -205,3 +206,40 @@ def check(lines: list[dict], model: str, why_not_gemini: str | None = None) -> d
              "action": "Kodama will name them automatically after it resets, or set them yourself with Fix → Wrong voice."}
     out["warning"] = w
     return out
+
+
+QUOTA_WORDS = ("429", "resource_exhausted", "quota", "rate limit", "rate-limit", "too many requests")
+
+
+def friendly(w: dict | None, prepared_at: float | None = None) -> dict | None:
+    """A speaker warning in today's words, also for jobs prepared before them (technical text, "Refine"):
+    plain message + action, the old words behind "Details"; Gemini's quota as `code: llm_quota`."""
+    if not w:
+        return w
+    w = {k: (v.replace("Refine →", "Fix →").replace("Refine ->", "Fix →") if isinstance(v, str) else v)
+         for k, v in w.items()}
+    if w.get("details") or w.get("code"):
+        return w
+    old = " ".join(x for x in (w.get("message"), w.get("action")) if x)
+    low = old.lower()
+    m = re.search(r"(\d+) of (\d+) lines", old)
+    part = f" for {m.group(1)} of {m.group(2)} lines" if m else ""
+    fix = "Set the right character on those lines with Fix → Wrong voice."
+    if any(q in low for q in QUOTA_WORDS):
+        from .core import quota  # noqa: PLC0415
+
+        at = quota.next_reset("day", kind="gemini", now=prepared_at) if prepared_at else None
+        if at and at > time.time():
+            return {"code": "llm_quota", "retry_at": round(at, 0), "details": old,
+                    "message": f"Gemini's free limit for today is used up, so speakers couldn't be named{part}.",
+                    "action": "Kodama will name them automatically after it resets, or set them yourself with "
+                              "Fix → Wrong voice."}
+        return {"code": "llm_quota", "details": old,
+                "message": f"Gemini's free limit was used up when this video was prepared, so speakers couldn't be "
+                           f"named{part}.", "action": fix}
+    if "one speaker" in low or "may be wrong" in low:
+        msg = w.get("message") if len(w.get("message") or "") < 110 and ":" not in (w.get("message") or "") \
+            else "Most lines were given to one speaker; the speakers may be wrong."
+        return {"message": msg, "action": fix, "details": old}
+    return {"message": f"Speakers couldn't be named{part}." if part else
+            "Speakers couldn't be named, so lines are grouped by voice only.", "action": fix, "details": old}

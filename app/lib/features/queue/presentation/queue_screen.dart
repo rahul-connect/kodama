@@ -67,6 +67,11 @@ class _QueueViewState extends ConsumerState<QueueView> {
   final Map<String, SourceInfo> _source = {};
   final Set<String> _sourceFailed = {};
   bool _subsOnly = false;
+  // M8b: the user's choices per file on the card (audio track, spoken language, "Dub anyway")
+  final Map<String, int> _track = {};
+  final Map<String, String> _lang = {};
+  final Set<String> _force = {};
+  final Set<String> _reconnected = {};
 
   @override
   void dispose() {
@@ -93,8 +98,30 @@ class _QueueViewState extends ConsumerState<QueueView> {
     try {
       final s = await api.sourceInfo(file);
       if (mounted) setState(() => _source[file] = s);
+      final tag = s.kodamaJob;
+      if (tag != null && tag.known && !tag.isOutput) await _reconnect(file, tag);
     } on ApiError {
       if (mounted) setState(() => _sourceFailed.add(file)); // the job itself still says what is wrong
+    }
+  }
+
+  /// M8b: a dropped / chosen Kodama dub (its hidden job tag) is connected to its job again: the job's output is
+  /// now this file, so Watch & review and Fix work.
+  Future<void> _reconnect(String file, TaggedDub tag) async {
+    await ref.read(queueProvider.notifier).locate(tag.id, file);
+    if (mounted) setState(() => _reconnected.add(file));
+  }
+
+  /// The user changed the track, the language or pressed "Dub anyway": plan again (no new detection).
+  Future<void> _replan(String file) async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    try {
+      final s = await api.sourceInfo(file,
+          audioTrack: _track[file], language: _lang[file], force: _force.contains(file));
+      if (mounted) setState(() => _source[file] = s);
+    } on ApiError {
+      // the old plan stays; the job decides when it starts
     }
   }
 
@@ -103,6 +130,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
   bool _usable(String f) {
     final s = _source[f];
     if (s == null) return true;
+    if (s.kodamaJob?.known ?? false) return false; // a Kodama dub of a job in the Library: nothing to dub
     return _subsOnly ? s.canSubtitle : s.canDub;
   }
 
@@ -189,17 +217,19 @@ class _QueueViewState extends ConsumerState<QueueView> {
       subtitlesOnly: _subsOnly,
       kaggleParallel: prefs.kaggleParallel,
     );
-    final groups = <String?, List<String>>{};
+    // one request per series and per choice of track / language / Dub anyway
+    final groups = <String, (JobOptions, List<String>)>{};
     for (final f in _staged.where(_usable)) {
-      groups.putIfAbsent(_seriesOf(f), () => []).add(f); // one request per series
+      final o = options.withSeries(_seriesOf(f)).forVideo(
+          audioTrack: _track[f], sourceLanguage: _lang[f], dubAnyway: _force.contains(f));
+      final k = '${o.series}|${o.audioTrack}|${o.sourceLanguage}|${o.dubAnyway}';
+      groups.putIfAbsent(k, () => (o, [])).$2.add(f);
     }
     final done = <String>[];
-    for (final e in groups.entries) {
-      final ok = await ref
-          .read(queueProvider.notifier)
-          .addFiles(e.value, outputDir: prefs.outputDir, options: options.withSeries(e.key));
+    for (final (o, files) in groups.values) {
+      final ok = await ref.read(queueProvider.notifier).addFiles(files, outputDir: prefs.outputDir, options: o);
       if (!ok) break;
-      done.addAll(e.value);
+      done.addAll(files);
     }
     if (!mounted) return;
     // M7d: once per install, right after the first dub starts (Kodama's screen, then macOS's question; a refusal
@@ -213,6 +243,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
         _chosen.remove(f);
         _source.remove(f);
         _sourceFailed.remove(f);
+        _track.remove(f);
+        _lang.remove(f);
+        _force.remove(f);
       }
       if (_editing != null && done.contains(_editing)) _editing = null;
     });
@@ -439,7 +472,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
             ],
           ),
           _sourceLine(t, i, f),
-          _seriesLine(t, i, f),
+          if (!(_source[f]?.kodamaJob?.known ?? false)) _seriesLine(t, i, f),
           if (_editing == f) _seriesEditor(t, f),
         ],
         if (_setupBlocker(prefs) case final why?) ...[
@@ -553,6 +586,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
     } else {
       text = 'Checking the audio and subtitles…';
     }
+    final tag = s?.kodamaJob;
+    if (s != null && tag != null && tag.known) return _taggedLine(t, i, f, tag);
     final blocked = s != null && !_usable(f);
     return Padding(
       padding: const EdgeInsets.only(left: 12, bottom: 2),
@@ -560,6 +595,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(text, key: Key('source-$i'), style: t.caption1),
+          if (s != null && s.audio.isNotEmpty) _audioChoices(t, i, f, s, blocked),
+          if (s?.trackNote != null) Text(s!.trackNote!, key: Key('track-note-$i'), style: grey),
+          if (tag != null)
+            Text('Made by Kodama earlier; that job is no longer in the Library.', key: Key('tagged-$i'), style: grey),
           if (s?.note != null && !blocked) Text(s!.note!, key: Key('source-note-$i'), style: grey),
           if (blocked)
             Text(
@@ -571,6 +610,107 @@ class _QueueViewState extends ConsumerState<QueueView> {
             ),
         ],
       ),
+    );
+  }
+
+  /// M8b: "Audio: Japanese ▾" (the user corrects the language), the track menu when there are several audio
+  /// tracks, and "Dub anyway" when Kodama decided the video is already English. The user's choice wins.
+  Widget _audioChoices(MacosTypography t, int i, String f, SourceInfo s, bool blocked) {
+    final lang = s.language;
+    final name = lang == null ? '?' : audioLanguages[lang] ?? lang;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Wrap(spacing: 10, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        MenuPick<String>(
+          key: Key('audio-language-$i'),
+          icon: CupertinoIcons.waveform,
+          tooltip: 'The language spoken in the video (change it if Kodama got it wrong)',
+          label: 'Audio: $name${s.sure ? '' : ' (?)'}',
+          value: lang,
+          items: {
+            ...audioLanguages,
+            if (lang != null && !audioLanguages.containsKey(lang)) lang: lang,
+          },
+          onChanged: (v) {
+            setState(() {
+              _lang[f] = v;
+              if (v != 'en') _force.remove(f);
+            });
+            _replan(f);
+          },
+        ),
+        if (s.audio.length > 1)
+          MenuPick<int>(
+            key: Key('audio-track-$i'),
+            icon: CupertinoIcons.speaker_2,
+            tooltip: 'The audio track to dub from (the others stay in the video)',
+            label: 'Track ${s.dubbedTrack?.number ?? ''}'.trim(),
+            value: s.audioTrack,
+            items: {
+              for (final (n, a) in s.audio.indexed)
+                if (a.index != null)
+                  a.index!: '${a.language == null ? '?' : audioLanguages[a.language] ?? a.language} (track ${a.number ?? n + 1})',
+            },
+            onChanged: (v) {
+              setState(() {
+                _track[f] = v;
+                _lang.remove(f); // the language of the other track comes from its own speech
+              });
+              _replan(f);
+            },
+          ),
+        if (s.canForce && blocked && !_subsOnly)
+          TextBtn(
+            key: Key('dub-anyway-$i'),
+            label: 'Dub anyway',
+            onPressed: () {
+              setState(() => _force.add(f));
+              _replan(f);
+            },
+          ),
+      ]),
+    );
+  }
+
+  /// M8b: a Kodama dub of a job in the Library: connected to it again; Watch & review, or "Prepare again" when
+  /// its dub cache was cleared.
+  Widget _taggedLine(MacosTypography t, int i, String f, TaggedDub tag) {
+    final grey = t.caption1.copyWith(color: CupertinoColors.secondaryLabel.resolveFrom(context));
+    final title = tag.title ?? 'a video in your Library';
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('This is Kodama\'s dub of $title${_reconnected.contains(f) || tag.isOutput ? ' — connected to it again' : ''}.',
+            key: Key('tagged-$i'), style: t.caption1),
+        if (!tag.cache)
+          Text('Its dub files were cleared to save space, so Watch & review and Fix need it prepared again '
+              '(a few minutes on this computer, no GPU).', key: Key('tagged-cache-$i'), style: grey),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          if (tag.cache)
+            AppButton(
+              key: Key('tagged-review-$i'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () {
+                setState(() => _staged.remove(f));
+                GoRouter.of(context).go('/review/${tag.id}');
+              },
+              child: const Text('Watch & review'),
+            )
+          else
+            AppButton(
+              key: Key('tagged-prepare-$i'),
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: () async {
+                await ref.read(queueProvider.notifier).prepareAgain(tag.id);
+                if (mounted) setState(() => _staged.remove(f));
+              },
+              child: const Text('Prepare again'),
+            ),
+        ]),
+      ]),
     );
   }
 

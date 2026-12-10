@@ -773,9 +773,11 @@ class FixesTab extends StatelessWidget {
     final s = state;
     final byId = {for (final l in s.lines.lines) l.id: l};
     final ids = s.redubIds;
+    // M8b: lines the GPU could not dub (they keep the original audio); a re-dub tries them again
+    final failed = [for (final l in s.lines.lines) if (l.failed && !ids.contains(l.id)) l];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
-        child: ids.isEmpty && s.nameFixes.isEmpty
+        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -784,6 +786,22 @@ class FixesTab extends StatelessWidget {
                 ),
               )
             : ListView(key: const Key('fixes'), children: [
+                if (failed.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+                    child: Text("Couldn't dub these lines (${failed.length}), so they keep the original audio. "
+                        'Open one and choose Fix to try again.',
+                        key: const Key('not-dubbed-head'), style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+                  ),
+                  for (final l in failed)
+                    _FixRow(
+                      key: Key('fixrow-failed-${l.id}'),
+                      time: clock(l.start),
+                      who: s.view(l).character,
+                      what: "Couldn't dub this line",
+                      onTap: () => onJump(l),
+                    ),
+                ],
                 for (final e in s.nameFixes.entries)
                   _FixRow(
                     key: Key('fixrow-name-${e.key}'),

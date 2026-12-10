@@ -78,6 +78,7 @@ def data(tmp_path, monkeypatch):
     d = tmp_path / "data"
     (d / "input").mkdir(parents=True)
     monkeypatch.setenv("DUBPOC_DATA_ROOT", str(d))
+    monkeypatch.setattr(source, "SPEECH", lambda x: [(0.0, len(x) / source.SR)])  # the test audio is noise: all "speech"
     return d
 
 
@@ -106,7 +107,7 @@ T = lambda i, lang, kind="text", title=None: {"index": i, "language": lang, "tag
     ([A(1, "en")], [], "english", "English audio · no English subtitles", False, True),
     ([A(1, "en")], [T(2, "en")], "english", "English audio · English subtitles", False, False),
     ([A(1, "en", True), A(2, "ja")], [T(3, "en")], "subtitles",
-     "Japanese audio · English subtitles · the English audio track is kept", True, False),
+     "Dubbing: Japanese (track 2) → English · English subtitles · Other audio kept: English", True, False),
 ])
 def test_plan(audio, subs, mode, summary, can_dub, can_sub):
     p = source.plan(audio, subs)
@@ -202,7 +203,7 @@ def test_second_audio_track_dubbed_and_english_kept(data):
     v = make(data / "input", "Show_dual", ["eng", "jpn"], [("eng", ["Ippo, are you okay?", "I'm fine, Takamura-san.",
                                                                     "Then get back to training!", "Huh?!"])])
     out = run(["prepare", "--full", "--video", str(v)], data)
-    assert "Japanese audio · English subtitles · the English audio track is kept" in out
+    assert "Dubbing: Japanese (track 2) → English · English subtitles · Other audio kept: English" in out
     meta = json.loads((data / "work" / "clips" / "Show_dual_full" / "job_meta.json").read_text())
     assert meta["audio_track"] == 2 and meta["source_info"]["mode"] == "subtitles"
     # the clip audio is the Japanese track (400 Hz), not the English one (300 Hz)

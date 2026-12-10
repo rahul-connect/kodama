@@ -95,9 +95,29 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('lines')), findsOneWidget);
 
+    // M8b: full screen is only the video (over the sidebar, panel and toolbar); the controls hide; Esc exits
     await tester.tap(find.byKey(const Key('fullscreen')));
     await settle(tester);
     expect(desktop.calls, contains('fullscreen'));
+    final fs = find.byKey(const Key('fullscreen-view'));
+    expect(tester.getRect(fs), Offset.zero & minContent);
+    expect(find.descendant(of: fs, matching: find.byKey(const Key('lines'))), findsNothing);
+    expect(find.descendant(of: fs, matching: find.byKey(const Key('toggle-panel'))), findsNothing);
+    double shown() => tester.widget<AnimatedOpacity>(
+        find.ancestor(of: find.byKey(const Key('fullscreen-controls')), matching: find.byType(AnimatedOpacity))).opacity;
+    expect(shown(), 1);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(shown(), 0); // like a video player: the controls go away
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse); // the mouse of the drag above
+    await mouse.moveTo(const Offset(420, 310));
+    await tester.pump();
+    expect(shown(), 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(fs, findsNothing);
+    expect(desktop.calls, contains('exit fullscreen'));
+    expect(find.byKey(const Key('lines')), findsOneWidget); // back as it was
     expect(tester.takeException(), isNull);
   });
 

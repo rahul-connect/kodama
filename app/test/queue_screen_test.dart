@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:aidub_studio/core/permissions/permissions.dart';
 
+import 'package:aidub_studio/core/platform/bookmarks.dart';
 import 'package:aidub_studio/core/platform/notify.dart';
 
 import 'package:aidub_studio/core/engine/runtime.dart' show RuntimePaths;
@@ -38,6 +39,7 @@ Future<List<Override>> fakeScope({
   BuildIdentity identity = const BuildIdentity(adHoc: false, build: 'test'),
   FakeNotifications? notifications,
   RuntimePaths? runtime, // a release build (null: development)
+  FakeBookmarks? bookmarks,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final sp = await SharedPreferences.getInstance();
@@ -55,6 +57,7 @@ Future<List<Override>> fakeScope({
     buildIdentityProvider.overrideWith((ref) async => identity),
     // M7d: no system notifications in tests ("unsupported" unless a test gives its own)
     notificationsProvider.overrideWithValue(notifications ?? FakeNotifications()),
+    bookmarksProvider.overrideWithValue(bookmarks ?? FakeBookmarks()),
   ];
 }
 

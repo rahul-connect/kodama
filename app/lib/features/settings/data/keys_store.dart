@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
@@ -8,6 +9,10 @@ part 'keys_store.g.dart';
 
 /// API keys in the macOS Keychain; on Windows in flutter_secure_storage's store (its encryption key lives in the
 /// Windows Credential Manager, the encrypted values in the app's folder). Nowhere else. Names match `PUT /v1/keys`.
+///
+/// M8b: every key is in ONE Keychain item ("keys", a JSON map), read once per run and kept in memory, so macOS asks
+/// at most once (it asks per item). The per-key items of earlier versions ("key.gemini", …, also the old
+/// "AIDubStudio" ones) are moved into it on the first read and deleted once the new item reads back.
 class KeysStore {
   KeysStore([FlutterSecureStorage? storage, FlutterSecureStorage? legacy])
     : _s = storage ?? const FlutterSecureStorage(mOptions: _options),
@@ -19,25 +24,8 @@ class KeysStore {
   static const _options = MacOsOptions(usesDataProtectionKeychain: false, accountName: 'Kodama');
   // Before the M7a rename the items were under "AIDubStudio": moved to "Kodama" on the first read.
   static const _oldOptions = MacOsOptions(usesDataProtectionKeychain: false, accountName: 'AIDubStudio');
+  static const item = 'keys';
   final FlutterSecureStorage? _legacy;
-  bool _migrated = false;
-
-  Future<void> _migrate() async {
-    final old = _legacy;
-    if (_migrated || old == null) return;
-    _migrated = true;
-    for (final n in names) {
-      try {
-        final v = await old.read(key: 'key.$n');
-        if (v == null) continue;
-        if (await _s.read(key: 'key.$n') == null) await _s.write(key: 'key.$n', value: v);
-        // Delete the old item only once the new one reads back (so macOS asks about the old item at most once).
-        if (await _s.read(key: 'key.$n') != null) await old.delete(key: 'key.$n');
-      } catch (_) {
-        // the old item cannot be read (e.g. access denied): the user can enter the key again in Settings
-      }
-    }
-  }
 
   /// Language-model keys (M7d) and the Kaggle token. Names match `PUT /v1/keys`.
   static const llmNames = ['gemini', 'groq', 'openai', 'anthropic', 'openrouter', 'custom'];
@@ -53,29 +41,90 @@ class KeysStore {
   };
   final FlutterSecureStorage _s;
 
+  /// The keys as last read or written (null: not read yet this run).
+  Map<String, String>? _cache;
+
   /// Set when macOS refused access (the user pressed Deny / Cancel, or the Keychain is locked). Nothing reads
   /// the Keychain again until the user presses Try again ([retry]), so a refusal never turns into a loop of prompts.
   KeychainDenied? denied;
 
   /// The user asked to try again after a refusal.
-  void retry() => denied = null;
+  void retry() {
+    denied = null;
+    _cache = null;
+  }
+
+  static Map<String, String> _decode(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) {
+        return {for (final e in m.entries) if (e.value is String && (e.value as String).isNotEmpty) '${e.key}': e.value as String};
+      }
+    } catch (_) {
+      // a damaged item: treated as empty (the user can enter the keys again)
+    }
+    return {};
+  }
+
+  Future<void> _save(Map<String, String> keys) async {
+    if (keys.isEmpty) {
+      await _s.delete(key: item);
+    } else {
+      await _s.write(key: item, value: jsonEncode(keys));
+    }
+    _cache = Map.of(keys);
+  }
+
+  /// The one item, after moving the per-key items of earlier versions into it (each deleted only once the
+  /// combined item reads back with its value).
+  Future<Map<String, String>> _load() async {
+    if (_cache != null) return _cache!;
+    final keys = _decode(await _s.read(key: item));
+    final moved = <(FlutterSecureStorage, String)>[];
+    for (final st in [_s, ?_legacy]) {
+      for (final n in names) {
+        try {
+          final v = await st.read(key: 'key.$n');
+          if (v == null) continue;
+          if (!keys.containsKey(n) && v.trim().isNotEmpty) keys[n] = v.trim(); // the newest store wins: read first
+          moved.add((st, n));
+        } catch (_) {
+          // an old item that cannot be read (e.g. access denied): the user can enter the key again in Settings
+        }
+      }
+    }
+    if (moved.isNotEmpty) {
+      try {
+        await _save(keys);
+        final back = _decode(await _s.read(key: item));
+        for (final (st, n) in moved) {
+          if (keys[n] == null || back[n] == keys[n]) await st.delete(key: 'key.$n');
+        }
+      } catch (_) {
+        // the combined item could not be written / read back: the old items stay, nothing is lost
+      }
+    }
+    return _cache = keys;
+  }
 
   Future<Map<String, String?>> readAll() async {
     if (denied != null) return {for (final n in names) n: null};
     try {
-      await _migrate();
-      return {for (final n in names) n: await _s.read(key: 'key.$n')};
+      final k = await _load();
+      return {for (final n in names) n: k[n]};
     } on PlatformException catch (e) {
       throw denied = KeychainDenied.from(e);
     }
   }
 
-  /// Uninstall: every item of this app (and the old "AIDubStudio" ones). Never throws.
+  /// Uninstall: every item of this app (and the old per-key / "AIDubStudio" ones). Never throws.
   Future<void> deleteAll() async {
+    _cache = null;
     for (final st in [_s, ?_legacy]) {
-      for (final n in names) {
+      for (final k in [item, for (final n in names) 'key.$n']) {
         try {
-          await st.delete(key: 'key.$n');
+          await st.delete(key: k);
         } catch (_) {
           // gone already, or access refused: nothing more the app can do
         }
@@ -85,13 +134,14 @@ class KeysStore {
 
   Future<void> write(String name, String? value) async {
     try {
-      await _migrate();
+      final keys = Map.of(await _load());
       final v = value?.trim() ?? '';
       if (v.isEmpty) {
-        await _s.delete(key: 'key.$name');
+        keys.remove(name);
       } else {
-        await _s.write(key: 'key.$name', value: v);
+        keys[name] = v;
       }
+      await _save(keys);
       denied = null;
     } on PlatformException catch (e) {
       throw denied = KeychainDenied.from(e);

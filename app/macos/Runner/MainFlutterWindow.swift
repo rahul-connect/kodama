@@ -18,6 +18,7 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     Notify.register(flutterViewController.engine.binaryMessenger)
+    Bookmarks.register(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }
@@ -83,5 +84,46 @@ enum Notify {
       }
     }
     channel = ch
+  }
+}
+
+/// M8b: follow moved dubs. Channel "kodama/bookmarks": remember {id, path} keeps a bookmark of the dubbed video
+/// (in this app's UserDefaults, "kodama.bookmark.<id>"); resolve {id} → the file's path now (also when it was
+/// moved or renamed, or is in the Trash) or nil; forget {id}. No security scope: the app is not sandboxed.
+enum Bookmarks {
+  static func key(_ id: String) -> String { "kodama.bookmark.\(id)" }
+
+  static func register(_ messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "kodama/bookmarks", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      let a = call.arguments as? [String: Any] ?? [:]
+      guard let id = a["id"] as? String else { result(nil); return }
+      let d = UserDefaults.standard
+      switch call.method {
+      case "remember":
+        guard let path = a["path"] as? String,
+              let data = try? URL(fileURLWithPath: path).bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        else { result(false); return }
+        d.set(data, forKey: key(id))
+        result(true)
+      case "resolve":
+        guard let data = d.data(forKey: key(id)) else { result(nil); return }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI], relativeTo: nil,
+                                 bookmarkDataIsStale: &stale),
+              FileManager.default.fileExists(atPath: url.path)
+        else { result(nil); return }
+        if stale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+          d.set(fresh, forKey: key(id))
+        }
+        result(url.path)
+      case "forget":
+        d.removeObject(forKey: key(id))
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }

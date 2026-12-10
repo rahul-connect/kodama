@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aidub_studio/app/shell.dart';
@@ -69,6 +70,25 @@ class MemStorage implements FlutterSecureStorage {
 }
 
 /// A Keychain where writing silently does nothing (e.g. access denied).
+class _Counting extends MemStorage {
+  _Counting(super.v);
+  int reads = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    reads++;
+    return values[key];
+  }
+}
+
 class _NoWrite extends MemStorage {
   @override
   Future<void> write({
@@ -270,6 +290,24 @@ void main() {
     final stale = MemStorage({'key.gemini': 'stale'});
     expect((await KeysStore(now, stale).readAll())['gemini'], 'g-new'); // new wins
     expect(stale.values, isEmpty); // the old item goes once the new one reads back
+  });
+
+  test('M8b: all keys live in ONE Keychain item (macOS asks once); the three old items move into it', () async {
+    final now = _Counting({'key.gemini': 'g', 'key.groq': 'q', 'key.kaggle': 'k'});
+    final store = KeysStore(now, MemStorage());
+    final got = await store.readAll();
+    expect([got['gemini'], got['groq'], got['kaggle']], ['g', 'q', 'k']);
+    expect(now.values.keys, ['keys']); // the per-key items are gone once the combined one reads back
+    expect(jsonDecode(now.values['keys']!), {'gemini': 'g', 'groq': 'q', 'kaggle': 'k'});
+    final reads = now.reads;
+    await store.readAll();
+    await store.write('openai', 'o');
+    expect(now.reads, reads); // read once per run, then kept in memory: no further Keychain prompts
+    expect((await KeysStore(now, MemStorage()).readAll())['openai'], 'o');
+    await store.write('groq', null);
+    expect(jsonDecode(now.values['keys']!), {'gemini': 'g', 'kaggle': 'k', 'openai': 'o'});
+    await store.deleteAll();
+    expect(now.values, isEmpty);
   });
 
   test('an old Keychain item stays when the new one cannot be read back', () async {

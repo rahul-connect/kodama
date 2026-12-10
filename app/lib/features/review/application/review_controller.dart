@@ -165,6 +165,7 @@ class ReviewState {
       pending: true,
       take: f.take(l.take),
       versions: l.versions,
+      failed: l.failed,
     );
   }
 

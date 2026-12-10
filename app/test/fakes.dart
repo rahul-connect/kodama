@@ -5,6 +5,7 @@ import 'package:aidub_studio/core/platform/hardware.dart';
 import 'package:aidub_studio/core/api/engine_api.dart';
 import 'package:aidub_studio/core/api/engine_events.dart';
 import 'package:aidub_studio/core/api/models.dart';
+import 'package:aidub_studio/core/platform/bookmarks.dart';
 import 'package:aidub_studio/core/platform/notify.dart';
 import 'package:aidub_studio/core/platform/desktop.dart';
 import 'package:aidub_studio/features/review/data/dub_player.dart';
@@ -187,9 +188,11 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<Job> locateOutput(String id, String file) async {
     calls.add('locate $id $file');
+    final trash = file.contains('/.Trash/');
     final j = jobs[id]!
       ..['output'] = file
-      ..['output_exists'] = true;
+      ..['output_exists'] = !trash
+      ..['output_state'] = trash ? 'deleted' : 'ok';
     return Job.fromJson(j);
   }
 
@@ -548,10 +551,22 @@ class FakeEngineApi implements EngineApi {
   Map<String, Map<String, dynamic>> guesses = {}; // file -> guess body
   Map<String, Map<String, dynamic>> sources = {}; // file -> POST /v1/source body
 
+  /// M8b: the plan for the user's choice on the card ("file|track|lang|force" → body); default: [sources].
+  Map<String, Map<String, dynamic>> replans = {};
+
   @override
-  Future<SourceInfo> sourceInfo(String file) async {
-    calls.add('source $file');
-    return SourceInfo.fromJson(sources[file] ?? sourceJson());
+  Future<SourceInfo> sourceInfo(String file, {int? audioTrack, String? language, bool force = false}) async {
+    final choice = audioTrack != null || language != null || force;
+    calls.add(choice ? 'source $file track=$audioTrack lang=$language force=$force' : 'source $file');
+    final k = '$file|${audioTrack ?? ''}|${language ?? ''}|$force';
+    return SourceInfo.fromJson((choice ? replans[k] : null) ?? sources[file] ?? sourceJson());
+  }
+
+  @override
+  Future<Job> prepareAgain(String id) async {
+    calls.add('prepare again $id');
+    final j = jobs[id]!..['running'] = true;
+    return Job.fromJson(j);
   }
   final List<Map<String, Object?>> voicePatches = [];
   final List<String> played = [];
@@ -779,6 +794,12 @@ class FakeDesktop extends Desktop {
     calls.add('fullscreen');
     return fullScreen = !fullScreen;
   }
+
+  @override
+  Future<void> exitFullScreen() async {
+    calls.add('exit fullscreen');
+    fullScreen = false;
+  }
 }
 
 /// The Keychain in memory.
@@ -935,4 +956,22 @@ class FakeNotifications implements Notifications {
 
   @override
   Future<void> show(String title, String body) async => shown.add((title, body));
+}
+
+/// M8b: macOS bookmarks of delivered dubs (no channel in tests). [moved]: where a bookmark finds the file now.
+class FakeBookmarks implements Bookmarks {
+  final Map<String, String> remembered = {};
+  final Map<String, String> moved = {};
+
+  @override
+  Future<void> remember(String id, String path) async => remembered[id] = path;
+
+  @override
+  Future<String?> resolve(String id) async => moved[id] ?? remembered[id];
+
+  @override
+  Future<void> forget(String id) async {
+    remembered.remove(id);
+    moved.remove(id);
+  }
 }

@@ -155,7 +155,7 @@ def record_gpu_hours(meter: Meter, provider: str, job: Job, report: dict, units:
     Returns the hours added now."""
     added = 0.0
     for i, s in enumerate(report.get("sessions") or []):
-        note = f"session:{report.get('clip_id')}:{i}:{s.get('gpu')}:{s.get('minutes')}"
+        note = f"session:{report.get('clip_id')}:{s.get('key', i)}:{s.get('gpu')}:{s.get('minutes')}"
         if meter.db.execute("SELECT 1 FROM usage WHERE kind = 'gpu' AND note = ?", (note,)).fetchone():
             continue
         h = float(s.get("minutes") or 0) / 60

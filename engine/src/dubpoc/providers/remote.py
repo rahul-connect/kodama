@@ -19,6 +19,7 @@ every finished chunk; Kaggle: the outputs of the failed run), so finished lines 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -165,29 +166,136 @@ class ColabGPU(RemoteGPU):
             scrub_colab_log()  # after every call: the CLI rewrites it each time (also `colab usage` after release)
 
     def err(self, out: str, during: str) -> ErrorInfo:
-        o = out.lower()
+        o, d = out.lower(), f"Colab, {during}: {tail(out)}"
         if "authorize colab-cli" in o or "authorization code" in o or "invalid_grant" in o or "reauth" in o \
                 or "credentials" in o and ("expired" in o or "invalid" in o):
-            return ErrorInfo("gpu_auth_expired", "The Colab login has expired (or was never done).",
-                             "Run `colab sessions` in a terminal once, open the URL, paste the code; then start the job again.")
+            return ErrorInfo("gpu_auth_expired", "You are signed out of Colab.",
+                             "Sign in again in Settings → Accounts and keys, then press Try again.", d)
         if "compute unit" in o or "usage limit" in o or "quota" in o or "pay" in o and "colab" in o:
-            return ErrorInfo("gpu_quota_exhausted", "Colab says your compute units / usage limit are used up.",
-                             "Wait for the monthly units (or buy more at colab.research.google.com/signup), "
-                             "or start the job with `--gpu kaggle`.")
+            return ErrorInfo("gpu_quota_exhausted", "Colab says your compute units are used up.",
+                             "Wait for the monthly units, or let Kaggle run it (Settings → Where voices are made).", d)
         if "precondition failed" in o or "too many active sessions" in o:
-            return ErrorInfo("gpu_unavailable", "Colab refused a new GPU: another Colab runtime of yours is still running "
-                             "(or a temporary capacity limit).",
-                             "Close other Colab runtimes (colab.research.google.com -> Runtime -> Disconnect and delete "
-                             "runtime, or `colab sessions` / `colab stop -s <name>`), then start the job again.")
+            return ErrorInfo("gpu_unavailable", "Colab refused a new GPU: another Colab runtime of yours is still running.",
+                             "Close your other Colab runtimes (in Colab: Runtime → Disconnect and delete runtime), "
+                             "then press Try again.", d)
         if any(x in o for x in ("502", "503", "504", "readtimeout", "no backend", "not available", "unavailable",
                                 "capacity", "could not allocate", "failed to allocate")):
-            return ErrorInfo("gpu_unavailable", "Colab has no GPU of this type available right now.",
-                             "Try again in a few minutes, use another GPU (`--gpu-type NVIDIA L4`), or `--gpu kaggle`.")
+            return ErrorInfo("gpu_unavailable", "Colab has no GPU of this type free right now.",
+                             "Press Try again in a few minutes, or pick another GPU in Settings.", d)
         if "terms of service" in o or "tos" in o.split():
             return ErrorInfo("gpu_terms", "Colab wants you to accept its Terms of Service first.",
-                             "Open colab.research.google.com once in a browser and accept, then start the job again.")
-        return ErrorInfo("gpu_remote_failed", f"Colab: {during} failed: {tail(out)}",
-                         "Start the job again (it resumes); if it keeps failing use `--gpu manual` (the notebook).")
+                             "Open Colab once in your browser and accept, then press Try again.", d)
+        if "413" in o or "entity too large" in o or "connection" in o or "timed out" in o or "timeout" in o:
+            return ErrorInfo("gpu_upload_failed", "The upload to Colab did not finish.",
+                             "Press Try again: the parts already uploaded are kept.", d)
+        return ErrorInfo("gpu_remote_failed", f"Colab stopped while {during}.",
+                         "Press Try again: finished work is kept.", d)
+
+    PIECE = 8 * 1024 * 1024  # one Colab upload / download request (the CLI sends a file as one base64 request)
+    TRIES = 3
+    WAIT_S = (5, 20, 60)
+
+    def _send(self, session: str, local: str, remote: str, during: str, timeout: float = 600) -> None:
+        """One small file, retried."""
+        out = ""
+        for i in range(self.TRIES):
+            code, out = self.colab("upload", "-s", session, local, remote, timeout=timeout)
+            if code == 0:
+                return
+            if self.err(out, during).code == "gpu_auth_expired":
+                break
+            time.sleep(self.WAIT_S[i] if self.retry_waits else 0)
+        raise GPUProviderError(self.err(out, during))
+
+    retry_waits = True  # tests switch the waits off
+
+    def upload(self, session: str, local: Path, remote: str, during: str) -> None:
+        """A file of any size: 8 MB pieces (each retried; pieces already there are not sent again), joined and checked
+        (size + SHA-256) on the GPU. Short clips stay a single request."""
+        size = local.stat().st_size
+        if size <= self.PIECE:
+            return self._send(session, str(local), remote, during)
+        n = -(-size // self.PIECE)
+        up = f"/content/up_{Path(remote).name}"
+        code, out = self.colab("exec", "-s", session, "--timeout", "120", stdin=(
+            "import os, json\n"
+            f"d = {up!r}\n"
+            "have = {f: os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)} if os.path.isdir(d) else {}\n"
+            f"print({MARK!r} + json.dumps(have))\n"), timeout=300)
+        i = out.rfind(MARK)
+        have = json.loads(out[i + len(MARK):].strip().splitlines()[0]) if code == 0 and i >= 0 else {}
+        sha = hashlib.sha256()
+        with local.open("rb") as f, tempfile.TemporaryDirectory(prefix="aidub_up_") as tmp:
+            for k in range(n):
+                block = f.read(self.PIECE)
+                sha.update(block)
+                name = f"{k:04d}"
+                if have.get(name) == len(block):
+                    continue
+                piece = Path(tmp) / name
+                piece.write_bytes(block)
+                self._send(session, str(piece), f"{up}/{name}", f"{during} (part {k + 1} of {n})")
+                piece.unlink()
+        code, out = self.colab("exec", "-s", session, "--timeout", "600", stdin=(
+            "import os, hashlib, shutil\n"
+            f"d, dst, n = {up!r}, {remote!r}, {n}\n"
+            "h = hashlib.sha256()\n"
+            "with open(dst + '.tmp', 'wb') as o:\n"
+            "    for k in range(n):\n"
+            "        with open(os.path.join(d, '%04d' % k), 'rb') as f:\n"
+            "            b = f.read(); h.update(b); o.write(b)\n"
+            f"ok = h.hexdigest() == {sha.hexdigest()!r} and os.path.getsize(dst + '.tmp') == {size}\n"
+            "if ok:\n"
+            "    os.replace(dst + '.tmp', dst); shutil.rmtree(d, ignore_errors=True)\n"
+            "else:\n"
+            "    os.remove(dst + '.tmp'); shutil.rmtree(d, ignore_errors=True)\n"
+            f"print({MARK!r} + ('joined' if ok else 'mismatch'))\n"), timeout=900)
+        if code or f"{MARK}joined" not in out:
+            raise GPUProviderError(self.err(out + "\nthe uploaded pieces did not match (they are sent again next time)"
+                                            if f"{MARK}mismatch" in out else out, during))
+
+    def download(self, session: str, remote: str, local: Path, timeout: float = 3600) -> bool:
+        """A file of any size: split into 8 MB pieces on the GPU, each downloaded (retried), joined and checked."""
+        code, out = self.colab("exec", "-s", session, "--timeout", "300", stdin=(
+            "import os, hashlib, json\n"
+            f"src, d, P = {remote!r}, {remote + '.pieces'!r}, {self.PIECE}\n"
+            "if not os.path.exists(src):\n"
+            f"    print({MARK!r} + 'null')\n"
+            "else:\n"
+            "    os.makedirs(d, exist_ok=True); h = hashlib.sha256(); n = 0\n"
+            "    with open(src, 'rb') as f:\n"
+            "        while b := f.read(P):\n"
+            "            h.update(b); open(os.path.join(d, '%04d' % n), 'wb').write(b); n += 1\n"
+            f"    print({MARK!r} + json.dumps({{'n': n, 'sha': h.hexdigest(), 'size': os.path.getsize(src)}}))\n"),
+            timeout=600)
+        i = out.rfind(MARK)
+        info = json.loads(out[i + len(MARK):].strip().splitlines()[0]) if code == 0 and i >= 0 else None
+        if not info:
+            return False
+        local.parent.mkdir(parents=True, exist_ok=True)
+        tmp = local.with_suffix(local.suffix + ".part")
+        sha = hashlib.sha256()
+        with tmp.open("wb") as o, tempfile.TemporaryDirectory(prefix="aidub_dl_") as td:
+            for k in range(info["n"]):
+                piece = Path(td) / f"{k:04d}"
+                for t in range(self.TRIES):
+                    c, _ = self.colab("download", "-s", session, f"{remote}.pieces/{k:04d}", str(piece), timeout=600)
+                    if c == 0 and piece.exists():
+                        break
+                    time.sleep(self.WAIT_S[t] if self.retry_waits else 0)
+                else:
+                    return False
+                b = piece.read_bytes()
+                sha.update(b)
+                o.write(b)
+                piece.unlink()
+        self.colab("exec", "-s", session, "--timeout", "60",
+                   stdin=f"import shutil; shutil.rmtree({remote + '.pieces'!r}, ignore_errors=True)\n", timeout=120)
+        if sha.hexdigest() != info["sha"] or tmp.stat().st_size != info["size"]:
+            tmp.unlink(missing_ok=True)
+            return False
+        tmp.replace(local)
+        return True
 
     CLEAN = ("import shutil, os, glob\n"
              "for p in ['/content/out', '/content/job', '/content/remote.log', '/content/cache.tgz', '/content/cache_out.tgz',"
@@ -218,13 +326,10 @@ class ColabGPU(RemoteGPU):
              "started": time.time(), "chunk": 0, "chunks": None, "remote_state": "starting", "cache_chunk": 0}
         try:
             remote_zip = f"/content/{job_zip.name}"
-            code, out = self.colab("upload", "-s", name, str(job_zip), remote_zip, timeout=1800)
-            if code:
-                raise GPUProviderError(self.err(out, "uploading the job zip"))
+            h["remote_state"] = "uploading"
+            self.upload(name, job_zip, remote_zip, "uploading the video")
             if cache and cache.exists():
-                code, out = self.colab("upload", "-s", name, str(cache), "/content/cache.tgz", timeout=3600)
-                if code:
-                    raise GPUProviderError(self.err(out, "uploading the saved progress cache"))
+                self.upload(name, cache, "/content/cache.tgz", "uploading the saved progress")
                 h["resumed_from_cache"] = True
             keys = {k: v for k in ("GEMINI_API_KEY", "GROQ_API_KEY") if (v := env_value(k))}
             if keys:  # its own small file, deleted locally at once and remotely by remote_job.sh
@@ -294,8 +399,8 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
     def fetch(self, job: Job, h: dict, dest: Path) -> Path | None:
         dest.mkdir(parents=True, exist_ok=True)
         out = dest / f"{job.clip_id}_results.zip"
-        code, txt = self.colab("download", "-s", h["session"], f"/content/out/{job.clip_id}_results.zip", str(out), timeout=3600)
-        return out if code == 0 and out.exists() and zipfile.is_zipfile(out) else None
+        ok = self.download(h["session"], f"/content/out/{job.clip_id}_results.zip", out)
+        return out if ok and out.exists() and zipfile.is_zipfile(out) else None
 
     def save_cache(self, job: Job, h: dict, dest: Path) -> Path | None:
         # only this job's own cache folder: a shared (reused) session also holds the caches of earlier jobs, and
@@ -312,9 +417,8 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
         if size < 0 or size > 3e9:  # too big to keep moving around: a lost VM redoes the work
             return None
         dest.parent.mkdir(parents=True, exist_ok=True)
-        part = dest.with_suffix(".part")
-        code, _ = self.colab("download", "-s", h["session"], "/content/cache_out.tgz", str(part), timeout=600)
-        if code or not part.exists():
+        part = dest.with_suffix(".dl")
+        if not self.download(h["session"], "/content/cache_out.tgz", part):
             return None
         part.replace(dest)
         return dest
@@ -451,19 +555,20 @@ class KaggleGPU(RemoteGPU):
         return {"id": self.id, "status": "ready", "message": "Kaggle CLI and token found."}
 
     def err(self, out: str, during: str) -> ErrorInfo:
-        o = out.lower()
+        o, d = out.lower(), f"Kaggle, {during}: {tail(out)}"
         if "401" in o or "403" in o or "unauthorized" in o or "unauthenticated" in o or "invalid token" in o:
-            return ErrorInfo("gpu_auth_expired", "Kaggle refused the API token (expired or revoked).",
-                             "Make a new token at kaggle.com -> Settings -> API, put it in .env as KAGGLE_API_TOKEN, "
-                             "then start the job again.")
+            return ErrorInfo("gpu_auth_expired", "Kaggle refused your API token (expired or revoked).",
+                             "Make a new token at kaggle.com → Settings → API, paste it in Settings → Accounts and keys, "
+                             "then press Try again.", d)
         if "quota" in o or "exceeded" in o and "gpu" in o:
             return ErrorInfo("gpu_quota_exhausted", "Your weekly Kaggle GPU hours are used up.",
-                             "They come back with Kaggle's weekly reset (date: kaggle.com -> Settings); or start the job with `--gpu colab`.")
+                             "They come back with Kaggle's weekly reset; or let Colab run it (Settings → Where voices "
+                             "are made).", d)
         if "phone" in o and "verif" in o:
             return ErrorInfo("gpu_account", "Kaggle needs a phone-verified account for GPU and internet.",
-                             "Verify your phone at kaggle.com -> Settings, then start the job again.")
-        return ErrorInfo("gpu_remote_failed", f"Kaggle: {during} failed: {tail(out)}",
-                         "Start the job again (it resumes); if it keeps failing use `--gpu colab` or `--gpu manual`.")
+                             "Verify your phone on kaggle.com → Settings, then press Try again.", d)
+        return ErrorInfo("gpu_remote_failed", f"Kaggle stopped while {during}.",
+                         "Press Try again: finished work is kept.", d)
 
     def user(self) -> str:
         code, out = self.kg("config", "view", timeout=120)

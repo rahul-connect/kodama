@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/api/engine_api.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/bookmarks.dart';
 import '../../../core/platform/notify.dart';
 
 part 'queue_controller.g.dart';
@@ -105,8 +106,42 @@ class Queue extends _$Queue {
       state = state.copyWith(jobs: [
         for (final j in jobs) old[j.id]?.copyWith(job: j) ?? JobView(j),
       ]);
+      unawaited(_follow(jobs));
     } on ApiError catch (e) {
       state = state.copyWith(lastError: e);
+    }
+  }
+
+  final _remembered = <String, String>{};
+  final _followed = <String>{};
+
+  /// M8b: remember every delivered dub (a macOS bookmark); a dub that is no longer where it was is looked up
+  /// through its bookmark and handed to the engine (`POST /output`): moved or renamed → found again; in the
+  /// Trash → the engine says "deleted". Only a dub the bookmark cannot find stays "missing" (Locate file…).
+  Future<void> _follow(List<Job> jobs) async {
+    final api = _api;
+    if (api == null) return;
+    final marks = ref.read(bookmarksProvider);
+    for (final j in jobs) {
+      final out = j.output;
+      if (out == null || j.running || !(j.state == JobState.done || j.state == JobState.partial)) continue;
+      if (j.outputState == 'ok' && _remembered[j.id] != out) {
+        _remembered[j.id] = out;
+        await marks.remember(j.id, out);
+      } else if (j.outputState == 'missing' && _followed.add(j.id)) {
+        final now = await marks.resolve(j.id);
+        if (now == null || now == out) continue;
+        try {
+          final moved = await api.locateOutput(j.id, now);
+          _put(moved);
+          if (moved.outputState == 'ok') {
+            _remembered[j.id] = now;
+            await marks.remember(j.id, now);
+          }
+        } on ApiError {
+          // the file there is not this dub after all: Locate file… stays
+        }
+      }
     }
   }
 
@@ -221,12 +256,25 @@ class Queue extends _$Queue {
     }
   }
 
+  /// M8b: a dub found again whose dub cache was cleared: prepare it again (`POST /v1/jobs/{id}/prepare`).
+  Future<void> prepareAgain(String id) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _put(await api.prepareAgain(id));
+      state = state.copyWith(clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
+
   /// Remove a job from the list (its dubbed video stays).
   Future<void> remove(String id) async {
     final api = _api;
     if (api == null) return;
     try {
       await api.deleteJob(id);
+      unawaited(ref.read(bookmarksProvider).forget(id));
       state = state.copyWith(jobs: state.jobs.where((v) => v.job.id != id).toList(), clearError: true);
     } on ApiError catch (e) {
       state = state.copyWith(lastError: e);

@@ -123,18 +123,69 @@ def _ffprobe(video: Path) -> dict:
     return json.loads(r.stdout)
 
 
-def _sample(video: Path, index: int, duration: float, seconds: float = 30.0) -> np.ndarray:
-    """~30 s of one audio track: three 10 s pieces from the middle of the video (not the opening song)."""
-    parts = []
-    for frac in (0.35, 0.5, 0.65):
-        t = max(0.0, min(duration - seconds / 3, duration * frac)) if duration > seconds else 0.0
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-t", f"{seconds / 3:.2f}",
-                              "-map", f"0:{index}", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
-                             capture_output=True).stdout
-        parts.append(np.frombuffer(raw, dtype=np.float32))
-        if duration <= seconds:
+def _window(video: Path, index: int, t: float, seconds: float) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-t", f"{seconds:.2f}",
+                          "-map", f"0:{index}", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+                         capture_output=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).copy()
+
+
+def sample_times(duration: float, n: int = 7, window: float = 20.0) -> list[float]:
+    """Where to listen: `n` windows spread over the video, skipping the opening and ending songs (the first
+    ~8 % / 90 s and the last ~10 % / 120 s of anything longer than 10 min)."""
+    if duration <= window:
+        return [0.0]
+    lo, hi = 0.0, duration - window
+    if duration > 600:
+        lo, hi = max(90.0, duration * 0.08), duration - max(120.0, duration * 0.10) - window
+    if hi <= lo:
+        lo, hi = 0.0, duration - window
+    n = max(1, min(n, int((hi - lo) / window) + 1))
+    return [lo + (hi - lo) * (i + 0.5) / n for i in range(n)]
+
+
+def _speech_only(x: np.ndarray, want_s: float = 10.0) -> np.ndarray:
+    """The speech of a window (VAD), at most `want_s`; the whole window when VAD finds nothing or fails."""
+    try:
+        regions = (SPEECH or speech_chunks)(x)
+    except Exception:  # noqa: BLE001 - VAD is a help: without it the window itself is used
+        return x
+    parts, got = [], 0.0
+    for a, b in regions:
+        seg = x[int(a * SR):int(b * SR)]
+        parts.append(seg)
+        got += len(seg) / SR
+        if got >= want_s:
             break
-    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+    return np.concatenate(parts) if parts and got >= 2.0 else np.zeros(0, np.float32)
+
+
+def detect_speech(video: Path, index: int, duration: float) -> dict:
+    """The spoken language of one audio track by majority vote over several speech samples spread across the
+    video. {"language", "votes": {lang: n}, "clear": bool}; language None when no sample had clear speech."""
+    votes: dict[str, int] = {}
+    asked = 0
+    for t in sample_times(duration):
+        x = _speech_only(_window(video, index, t, min(20.0, duration or 20.0)))
+        if len(x) < SR * 2:
+            continue
+        asked += 1
+        try:
+            lang = DETECT(x)
+        except Exception:  # noqa: BLE001 - one bad sample never decides
+            lang = None
+        if lang:
+            votes[lang] = votes.get(lang, 0) + 1
+    if not votes:
+        return {"language": None, "votes": {}, "clear": False}
+    best, n = max(votes.items(), key=lambda kv: kv[1])
+    total = sum(votes.values())
+    short = duration < 90  # a short clip: one sample hears most of the speech
+    clear = n / total >= 0.6 and (n >= 3 or (short and n == total)) and n * 2 > asked
+    return {"language": best, "votes": votes, "clear": clear}
+
+
+SPEECH = None  # the VAD used by language detection: speech_chunks unless a test replaces it
 
 
 def _sub_text(video: Path, index: int, limit: int = 4000) -> str:
@@ -146,7 +197,7 @@ def _sub_text(video: Path, index: int, limit: int = 4000) -> str:
 
 def _key(video: Path) -> str:
     st = video.stat()
-    return hashlib.sha1(f"{video.resolve()}:{st.st_size}:{int(st.st_mtime)}:v1".encode()).hexdigest()[:16]
+    return hashlib.sha1(f"{video.resolve()}:{st.st_size}:{int(st.st_mtime)}:v2".encode()).hexdigest()[:16]
 
 
 def probe(video: Path | str) -> dict:
@@ -167,10 +218,20 @@ def probe(video: Path | str) -> dict:
                 continue  # our own dub track
             tag = from_tag(tags.get("language"))
             try:
-                det = DETECT(_sample(video, s["index"], dur))
+                d = detect_speech(video, s["index"], dur)
             except Exception:  # noqa: BLE001 - detection is a help; the tag still counts
-                det = None
-            audio.append({"index": s["index"], "language": det or tag, "tag": tags.get("language"), "detected": det,
+                d = {"language": None, "votes": {}, "clear": False}
+            det = d["language"]
+            # the speech wins over the tag; the tag is only a hint when the speech is unclear
+            lang = det if det and (d["clear"] or not tag or det == tag) else (tag or det)
+            # sure: the speech says so clearly (or a non-English tag agrees with it); English is only ever *clearly*
+            # English from the speech itself, never from a tag (a mislabelled "eng" track must not block a dub)
+            sure = bool(det and lang == det and (d["clear"] or (det == tag and det != "en")))
+            note = None
+            if det and tag and det != tag and lang == det:
+                note = f"The track is labelled {lang_name(tag)}, but the speech is {lang_name(det)}."
+            audio.append({"index": s["index"], "language": lang, "tag": tags.get("language"), "detected": det,
+                          "votes": d["votes"], "sure": sure, "note": note, "number": len(audio) + 1,
                           "title": tags.get("title"), "default": bool(s.get("disposition", {}).get("default"))})
         elif s.get("codec_type") == "subtitle":
             codec = s.get("codec_name") or ""
@@ -198,42 +259,64 @@ def _sub_name(s: dict) -> str:
     return f"{lang_name(s['language'])} subtitles" if s["language"] else "subtitles"
 
 
-def plan(audio: list[dict], subs: list[dict]) -> dict:
+def track_name(a: dict, number: int | None = None) -> str:
+    return f"{lang_name(a['language']) if a.get('language') else '?'} (track {a.get('number') or number or 1})"
+
+
+def pick_track(audio: list[dict]) -> dict:
+    """The track to dub from: the original / default non-English one."""
+    pool = [a for a in audio if a["language"] != "en"] or audio  # any track not (labelled or heard as) English
+    return next((x for x in pool if x["default"]), pool[0])
+
+
+def plan(audio: list[dict], subs: list[dict], track: int | None = None, language: str | None = None,
+         force: bool = False) -> dict:
+    """How the English script is made. `track` / `language` / `force` are the user's choices on the add-video card
+    (they always win): the audio track, its spoken language, "Dub anyway" for a video Kodama thinks is English."""
     if not audio:
         return {"mode": None, "audio_track": None, "sub_track": None, "language": None, "summary": "No audio",
-                "note": None, "can_dub": False, "can_subtitle": False, "reason": "This file has no audio track."}
-    other = [a for a in audio if a["language"] != "en"]
+                "note": None, "can_dub": False, "can_subtitle": False, "reason": "This file has no audio track.",
+                "other_audio": [], "sure": False}
+    a = next((x for x in audio if x["index"] == track), None) or pick_track(audio)
+    number = next(i for i, x in enumerate(audio, 1) if x["index"] == a["index"])
+    if language:
+        a = {**a, "language": language, "sure": True, "note": None}
+    src = a["language"]
+    sure = bool(a.get("sure", True)) or bool(language)
+    others = [x for x in audio if x["index"] != a["index"]]
+    other_names = [lang_name(x["language"]) if x["language"] else f"track {x.get('number') or i}"
+                   for i, x in enumerate(audio, 1) if x["index"] != a["index"]]
+    kept = f" · Other audio kept: {', '.join(other_names)}" if others else ""
+    head = f"Dubbing: {track_name(a, number)} → English" if len(audio) > 1 else \
+        (f"{lang_name(src)} audio" if src and sure else "Audio in an unknown language" if not src else f"{lang_name(src)} audio (?)")
+    base = {"audio_track": a["index"], "other_audio": other_names, "sure": sure, "track_note": a.get("note")}
     english_text = [s for s in subs if s["kind"] == "text" and s["language"] == "en" and not s.get("forced")]
     skip = ("sign", "song", "forced")  # subtitles.SKIP_TRACK_WORDS: not the dialogue track
     english_text.sort(key=lambda s: (any(w in (s["title"] or "").lower() for w in skip),
                                      not re.search(r"full|dialog", s["title"] or "", re.I)))
-    if not other:  # only English speech
-        a = audio[0]
+    if src == "en" and sure and not force:  # clearly English speech: nothing to dub (unless the user says so)
         can_sub = not english_text
-        return {"mode": "english", "audio_track": a["index"], "sub_track": None, "language": "en",
-                "summary": "English audio" + (" · English subtitles" if english_text else " · no English subtitles"),
-                "note": None, "can_dub": False, "can_subtitle": can_sub,
+        return {**base, "mode": "english", "sub_track": None, "language": "en",
+                "summary": head + (" · English subtitles" if english_text else " · no English subtitles"),
+                "note": None, "can_dub": False, "can_subtitle": can_sub, "can_force": True,
                 "reason": "This video is already spoken in English, so there is nothing to dub."
                           + (" You can still add English subtitles made from the speech." if can_sub else "")}
-    a = next((x for x in other if x["default"]), other[0])
-    src = a["language"]
-    head = f"{lang_name(src)} audio" if src else "Audio in an unknown language"
-    keep_en = any(x["language"] == "en" for x in audio)
-    tail = " · the English audio track is kept" if keep_en else ""
+    if src == "en":  # unsure, or "Dub anyway": dub, never block
+        src = None if not force else "en"
     if english_text:
         s = english_text[0]
-        return {"mode": "subtitles", "audio_track": a["index"], "sub_track": s["index"], "subs_file": s.get("file"),
-                "language": src, "summary": f"{head} · English subtitles{tail}", "note": None,
+        return {**base, "mode": "subtitles", "sub_track": s["index"], "subs_file": s.get("file"),
+                "language": src, "summary": f"{head} · English subtitles{kept}", "note": None,
                 "can_dub": True, "can_subtitle": False, "reason": None}
     texts = [s for s in subs if s["kind"] == "text" and not s.get("forced")]
     if texts:
         s = next((x for x in texts if x["language"] == src), texts[0])
-        return {"mode": "translate", "audio_track": a["index"], "sub_track": s["index"], "subs_file": s.get("file"),
-                "language": src, "summary": f"{head} · {_sub_name(s)} — they will be translated to English{tail}",
+        return {**base, "mode": "translate", "sub_track": s["index"], "subs_file": s.get("file"),
+                "language": src, "summary": f"{head} · {_sub_name(s)} — they will be translated to English{kept}",
                 "note": None, "can_dub": True, "can_subtitle": True, "reason": None}
     what = "image subtitles only (they cannot be read)" if any(s["kind"] == "image" for s in subs) else "no subtitles"
-    return {"mode": "transcribe", "audio_track": a["index"], "sub_track": None, "language": src,
-            "summary": f"{head} · {what} — English will be made from the speech{tail}", "note": TRANSCRIBE_NOTE,
+    return {**base, "mode": "transcribe", "sub_track": None, "language": src,
+            "summary": f"{head} · {what} — English will be made from the speech{kept}", "note": TRANSCRIBE_NOTE,
             "can_dub": True, "can_subtitle": True, "reason": None}
 
 
@@ -414,3 +497,4 @@ def library_names(series: str, audio16k: np.ndarray, segs: list[dict], sim: floa
         if ranked[0][0] >= sim and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= margin):
             out[i] = ranked[0][1]
     return out
+

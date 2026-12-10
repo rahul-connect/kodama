@@ -15,6 +15,7 @@ the tests use it to run the steps with an offline LLM.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -30,7 +31,7 @@ from ..paths import DATA_ROOT
 from ..providers import gpu as gpus
 from ..providers.remote import GPU_FLAG, RemoteGPU
 from .appdata import logs_dir
-from . import colab_share, timings
+from . import colab_share, parts, timings
 from .events import ErrorInfo
 from .states import InvalidTransition, State, can
 from .store import Job, Store
@@ -70,6 +71,10 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--series", o["series"]]
     if o.get("audio_track") is not None:
         a += ["--audio-track", str(o["audio_track"])]
+    if o.get("source_language"):
+        a += ["--source-language", o["source_language"]]
+    if o.get("dub_anyway"):
+        a += ["--dub-anyway"]
     if o.get("mode") == "subtitles":
         a += ["--subtitles-only"]
     return a
@@ -209,7 +214,7 @@ class Runner:
             f.flush()
             start = f.tell()
             p = subprocess.Popen(full, stdout=f, stderr=subprocess.STDOUT, cwd=DATA_ROOT,
-                                 env={**os.environ, "PYTHONUNBUFFERED": "1"})
+                                 env={**os.environ, "PYTHONUNBUFFERED": "1", "DUBPOC_JOB_ID": job.id})
             while p.poll() is None:
                 time.sleep(1)
                 if self.stop.is_set():  # the engine is shutting down: pause, so `resume` redoes this step
@@ -332,7 +337,10 @@ class Runner:
         zp = DATA_ROOT / "output" / f"{j.clip_id}_job.zip"
         prov = gpus.get(j.gpu_provider)
         if isinstance(prov, RemoteGPU):
-            return self.do_remote(j, prov, zp)
+            h = j.progress.get("remote")
+            if h and not h.get("closed") and h.get("provider") == prov.id and "part" not in h:
+                return self.do_remote(j, prov, zp)  # a run started before parts existed: follow it as it was
+            return self.do_parts(j, prov, zp)
         msg = prov.submit(j, zp)
         self.store.bus.progress(j.id, "waiting_gpu", message=msg.splitlines()[0])
         self.say(msg)
@@ -441,18 +449,76 @@ class Runner:
             gpus.get("colab").release(j, {"session": stale})
         return reuse
 
-    def do_remote(self, j: Job, prov: RemoteGPU, job_zip: Path) -> Job:
-        """Start (or re-attach to) the remote run, follow it, import its results by itself."""
+    def do_parts(self, j: Job, prov: RemoteGPU, job_zip: Path) -> Job:
+        """Any length (core/parts.py): the parts in order, one remote run each; a part made from unchanged content is
+        never run again. Every finished part is kept; the merged results are imported at the end (partial when a run
+        stopped: what is finished stays watchable, and the next start goes on with the next part)."""
+        rdir = self.remote_dir(j)
+        if not job_zip.exists():
+            raise gpus.GPUProviderError(ErrorInfo("job_zip_missing", "The prepared video is missing.",
+                                                  "Press Try again: it is prepared again."))
+        bounds = parts.bounds_for(job_zip, rdir)
+        n = len(bounds)
+        results: list[Path | None] = []
+        stop = None
+        for k in range(n):
+            pz, rid, key = parts.package(job_zip, rdir, j.id, k)
+            if done := parts.finished(rdir, k, key):
+                results.append(done)
+                continue
+            if n > 1:
+                self.say(f"  part {k + 1} of {n} ({parts.mmss(bounds[k][0])}–{parts.mmss(bounds[k][1])})")
+                cur = self.store.get(j.id)
+                self.store.update(j.id, progress={**cur.progress, "part": {"index": k + 1, "total": n}})
+            out = self.do_remote(self.store.get(j.id), prov, pz, part={"index": k, "total": n, "rid": rid, "key": key})
+            if not isinstance(out, tuple):
+                return out  # moved to another provider (its own run), or stopped
+            _, zp, rs, why = out
+            if zp:
+                kept = parts.keep_results(rdir, k, key, zp)
+                results.append(kept)
+                if json.loads(zipfile.ZipFile(kept).read("results/report.json")).get("partial"):
+                    stop = (rs, why)
+                    break
+            else:
+                stop = (rs, why)
+                break
+        merged = parts.merge(job_zip, rdir, results, rdir / f"{j.clip_id}_results.zip")
+        if merged is None:
+            rs, why = stop or ("failed", "")
+            raise gpus.GPUProviderError(ErrorInfo(
+                "gpu_run_lost" if rs == "lost" else "gpu_run_failed",
+                f"{prov.label} stopped before any part of the dub was finished.",
+                "Press Try again: it goes on from where it stopped.", f"{prov.label}: {rs} {why}".strip()))
+        if stop:
+            self.store.bus.warning(j.id, "remote_partial", f"{prov.label} stopped; what is finished can be watched",
+                                   details=f"{stop[0]} {stop[1]}".strip())
+        return self.import_results(j.id, merged)
+
+    def do_remote(self, j: Job, prov: RemoteGPU, job_zip: Path, part: dict | None = None):
+        """Start (or re-attach to) the remote run, follow it, import its results by itself. With `part`
+        (do_parts) the run is one part: the remote GPU sees only its id, and the results are returned
+        ("part", results zip | None, remote state, why) instead of imported."""
+        rid = part["rid"] if part else None
+        me = (lambda x: dataclasses.replace(x, clip_id=rid)) if rid else (lambda x: x)
         h = j.progress.get("remote")
         rdir = self.remote_dir(j)
-        cache = rdir / "progress_cache.tgz"
+        multi = bool(part and part["total"] > 1)
+        cache = rdir / (f"progress_cache_p{part['index'] + 1:02d}.tgz" if multi else "progress_cache.tgz")
+        if part and h and not h.get("closed") and h.get("part") != part["index"]:
+            h = None  # the handle of another part: this part starts its own run
         if not h or h.get("provider") != prov.id or h.get("closed"):
             if not job_zip.exists():
                 raise gpus.GPUProviderError(ErrorInfo("job_zip_missing", f"The job zip {job_zip.name} is missing.",
                                                       f"Prepare the job again: `uv run job start {j.id}`."))
             reuse = None
-            if prov.id == "colab":
-                reuse = self.wait_for_colab(j, GPU_FLAG.get(j.options.get("gpu_type") or "Tesla T4", "T4"))
+            gflag = GPU_FLAG.get(j.options.get("gpu_type") or "Tesla T4", "T4")
+            if prov.id == "colab" and part and part["index"] > 0 and j.state == S.DUBBING:
+                reuse, stale = colab_share.take_warm(gflag)  # the session the previous part handed over
+                if stale:
+                    prov.release(j, {"session": stale})
+            elif prov.id == "colab":
+                reuse = self.wait_for_colab(j, gflag)
                 if reuse == MOVED_TO_KAGGLE:
                     return self.do_gpu(self.store.get(j.id))
                 j = self.store.get(j.id)
@@ -461,9 +527,12 @@ class Runner:
             self.say(f"  {prov.label}: starting" + (" (resuming from the saved progress cache)" if cache.exists() else "")
                      + (f" on the session {reuse} (already set up)" if reuse else ""))
             self.store.bus.progress(j.id, "waiting_gpu", message=f"{prov.label}: " + ("reusing the session" if reuse else "allocating a GPU"))
-            h = prov.start(j, job_zip, cache if cache.exists() else None, reuse=reuse) if reuse else \
-                prov.start(j, job_zip, cache if cache.exists() else None)
+            h = prov.start(me(j), job_zip, cache if cache.exists() else None, reuse=reuse) if reuse else \
+                prov.start(me(j), job_zip, cache if cache.exists() else None)
             h["attempt"] = (j.progress.get("remote") or {}).get("attempt", 0) + 1
+            h["job_zip"] = str(job_zip)
+            if part:
+                h.update(part=part["index"], parts=part["total"], rid=rid, part_key=part["key"])
             j = self.set_remote(j, h)
             self.say(f"  {prov.label}: started ({h.get('session') or h.get('kernel')})")
         else:
@@ -481,11 +550,11 @@ class Runner:
                 return self.do_gpu(self.store.get(j.id))
             if cur.state not in (S.WAITING_GPU, S.DUBBING):
                 if cur.state == S.FAILED:  # cancelled: stop paying for the GPU
-                    prov.release(cur, h)
+                    prov.release(me(cur), h)
                     self.set_remote(cur, {**h, "closed": True})
                     raise Stopped("cancelled: the remote GPU was released")
                 raise Stopped(f"the job was {cur.state.value}; the remote run goes on (`uv run job resume {j.id}` re-attaches)")
-            h = prov.poll(cur, h)
+            h = prov.poll(me(cur), h)
             self.set_remote(cur, h)  # first: whatever happens next, the handle is not lost
             if h.get("new_log"):
                 with log.open("a") as f:
@@ -500,15 +569,16 @@ class Runner:
             if now != last:
                 last = now
                 stage = "dubbing" if cur.state == S.DUBBING else "waiting_gpu"
+                of = f" (part {part['index'] + 1} of {part['total']})" if multi else ""
                 self.store.bus.progress(j.id, stage, h.get("chunk") if h.get("chunks") else None, h.get("chunks"),
-                                        message=f"{prov.label}: {rs}")
+                                        message=f"{prov.label}: {rs}{of}")
             # Colab: keep a copy of the progress cache after every finished chunk (a lost VM resumes from it)
             if prov.id == "colab" and h.get("chunk") and h["chunk"] > h.get("cache_chunk", 0) and rs == "dubbing":
-                if prov.save_cache(cur, h, cache):
+                if prov.save_cache(me(cur), h, cache):
                     h["cache_chunk"] = h["chunk"]
             self.set_remote(cur, h)
             if rs == "done" or rs == "finished" or rs.startswith("failed") or rs == "lost":
-                return self.remote_finished(self.store.get(j.id), prov, h, cache)
+                return self.remote_finished(self.store.get(j.id), prov, h, cache, part)
             if self.stop.wait(prov.poll_s):  # shutdown: the remote run goes on; the next start re-attaches
                 raise Stopped("the engine is shutting down; the remote run goes on")
 
@@ -554,8 +624,11 @@ class Runner:
         self.store.update(j.id, gpu_provider=provider)
         return self.set_remote(j, h)
 
-    def remote_finished(self, j: Job, prov: RemoteGPU, h: dict, cache: Path) -> Job:
-        rdir = self.remote_dir(j) / f"run{h.get('attempt', 1)}"
+    def remote_finished(self, j: Job, prov: RemoteGPU, h: dict, cache: Path, part: dict | None = None):
+        if part:
+            j = dataclasses.replace(j, clip_id=part["rid"])
+        tag = f"p{part['index'] + 1:02d}_" if part and part["total"] > 1 else ""
+        rdir = self.remote_dir(j) / f"{tag}run{h.get('attempt', 1)}"
         zp = prov.fetch(j, h, rdir) if h.get("remote_state") != "lost" else None
         rs = h.get("remote_state", "")
         report = None
@@ -564,6 +637,7 @@ class Runner:
                 report = gpus.read_results(zp, j.clip_id)
             except gpus.GPUProviderError:
                 zp = None
+        more = bool(part and part["index"] + 1 < part["total"] and rs == "done")
         wanted = bool(report and not report.get("partial") and report.get("rewrite_requests")
                       and not (prov.keys_on_gpu and gpu_llm_keys()) and not h.get("second_pass"))
         # keep the cache: for a resume, the second pass, or (Colab) a later re-dub of a few lines
@@ -575,7 +649,10 @@ class Runner:
                      f"in {time.time() - t0:.0f}s")
         if rs != "lost":
             keep_min = colab_share.settings()["keep_after_min"] if prov.id == "colab" else 0
-            if prov.id == "colab" and colab_share.waiting(self.store, j.id) and h.get("session"):
+            if more and prov.id == "colab" and h.get("session"):  # the next part of this job takes the set-up session
+                colab_share.put_warm(h["session"], h.get("gpu"), keep_s=900)
+                self.say(f"  keeping the Colab session {h['session']} for the next part")
+            elif prov.id == "colab" and colab_share.waiting(self.store, j.id) and h.get("session"):
                 colab_share.put_warm(h["session"], h.get("gpu"))  # the next Colab job takes it over (setup done)
                 self.say(f"  keeping the Colab session {h['session']} for the next job")
             elif keep_min and h.get("session"):  # Settings: keep the GPU ~10 min for a re-dub / the next job
@@ -613,18 +690,22 @@ class Runner:
             cands = rewrite_requests.answer(report, self.say)
             if cands:
                 job_zip = self.remote_dir(j) / f"{j.clip_id}_job_pass2.zip"
-                shutil.copy2(DATA_ROOT / "output" / f"{j.clip_id}_job.zip", job_zip)
+                shutil.copy2(h.get("job_zip") or DATA_ROOT / "output" / f"{j.clip_id}_job.zip", job_zip)
                 with zipfile.ZipFile(job_zip, "a") as z:
                     z.writestr("job/rewrite_candidates.json", json.dumps(cands, ensure_ascii=False, indent=1))
                 self.store.bus.progress(j.id, j.state.value, message="second GPU pass: regenerating rewritten lines")
                 self.say("  second GPU pass: only the rewritten lines are generated again")
                 h2 = prov.start(j, job_zip, cache if cache.exists() else None)
-                h2.update(attempt=h.get("attempt", 1) + 1, second_pass=True, first_results=str(zp))
+                h2.update(attempt=h.get("attempt", 1) + 1, second_pass=True, first_results=str(zp), job_zip=str(job_zip))
+                if part:
+                    h2.update(part=part["index"], parts=part["total"], rid=part["rid"], part_key=part["key"])
                 self.set_remote(j, h2)
-                return self.do_remote(self.store.get(j.id), prov, job_zip)
+                return self.do_remote(self.store.get(j.id), prov, job_zip, part)
         if not zp and h.get("second_pass") and h.get("first_results"):
             zp = Path(h["first_results"])  # the second pass failed: the first one is still a full dub
             self.store.bus.warning(j.id, "second_pass_failed", "The rewrite pass failed; using the first results.")
+        if part:
+            return ("part", zp, rs, h.get("lost_reason") or "")
         if zp:
             if rs != "done":
                 self.store.bus.warning(j.id, "remote_partial", f"{prov.label}: the run stopped ({rs}); importing what is finished")
@@ -633,11 +714,10 @@ class Runner:
             why = h.get("lost_reason") or rs
             raise gpus.GPUProviderError(ErrorInfo(
                 "gpu_run_lost" if rs == "lost" else "gpu_run_failed",
-                f"{prov.label}: the remote run {'was lost' if rs == 'lost' else 'stopped'} before any chunk was finished ({why}).",
-                f"See {logs_dir() / (j.id + '.log')}. `uv run job start {j.id}` starts it again"
-                + (" from the saved progress cache." if cache.exists() else ".")))
-        raise gpus.GPUProviderError(ErrorInfo("results_missing", f"{prov.label}: the run ended but no results came back ({rs}).",
-                                              f"See {logs_dir() / (j.id + '.log')}; `uv run job start {j.id}` tries again."))
+                f"{prov.label} stopped before any part of the dub was finished.",
+                "Press Try again: it goes on from where it stopped.", f"{prov.label}: {rs} ({why})"))
+        raise gpus.GPUProviderError(ErrorInfo("results_missing", f"{prov.label} finished, but no results came back.",
+                                              "Press Try again.", f"{prov.label}: {rs}"))
 
     def import_results(self, job_id: str, zip_path: Path) -> Job:
         j = self.store.get(job_id)

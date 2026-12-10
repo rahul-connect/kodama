@@ -11,18 +11,22 @@ export 'review_models.dart';
 export 'series_models.dart';
 export 'source_models.dart';
 
-/// `{"error": {"code", "message", "action"}}`: every engine error, in a response or an event.
+/// `{"error": {"code", "message", "action", "details"?}}`: every engine error, in a response or an event.
 class ApiError implements Exception {
-  const ApiError(this.code, this.message, this.action);
+  const ApiError(this.code, this.message, this.action, [this.details]);
 
   final String code;
   final String message;
   final String action;
 
+  /// M8b: the technical words (no secrets, folders or job ids), shown only behind "Details".
+  final String? details;
+
   factory ApiError.fromJson(Map<String, dynamic> j) => ApiError(
         j['code'] as String? ?? 'unknown',
         j['message'] as String? ?? 'Unknown error.',
         j['action'] as String? ?? '',
+        (j['details'] as String?)?.trim().isEmpty ?? true ? null : (j['details'] as String).trim(),
       );
 
   @override
@@ -106,7 +110,15 @@ class Job {
     this.resumeAt,
     this.resumeReason,
     this.outputExists,
+    this.outputState,
   });
+
+  /// M8b: `ok` | `deleted` (in the Trash or gone for good: "Video deleted", Remove) | `missing` (cannot be found:
+  /// "Locate file…"); null when there is nothing to check. ("moved" is followed by the engine and the app.)
+  final String? outputState;
+
+  /// The dub was deleted (in the Trash, or removed): only Remove makes sense.
+  bool get outputDeleted => outputState == 'deleted';
 
   /// M7d fixes: false when a finished job's video was moved or deleted later ("Show log" / "Locate file…");
   /// null when there is nothing to check.
@@ -217,6 +229,7 @@ class Job {
       resumeAt: unixTime(j['resume_at']),
       resumeReason: j['resume_reason'] as String?,
       outputExists: j['output_exists'] as bool?,
+      outputState: j['output_state'] as String?,
     );
   }
 
@@ -311,7 +324,21 @@ class JobOptions {
       this.gpuFallback = const [],
       this.series,
       this.subtitlesOnly = false,
-      this.kaggleParallel = true});
+      this.kaggleParallel = true,
+      this.audioTrack,
+      this.sourceLanguage,
+      this.dubAnyway = false});
+
+  /// M8b, per video (the add-video card): the audio track to dub from, the spoken language the user chose,
+  /// and "Dub anyway" for a video Kodama took for English.
+  final int? audioTrack;
+  final String? sourceLanguage;
+  final bool dubAnyway;
+
+  JobOptions forVideo({int? audioTrack, String? sourceLanguage, bool dubAnyway = false}) => JobOptions(
+      gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: series,
+      subtitlesOnly: subtitlesOnly, kaggleParallel: kaggleParallel, audioTrack: audioTrack,
+      sourceLanguage: sourceLanguage, dubAnyway: dubAnyway);
 
   /// Settings → "Use Kaggle in parallel when the queue is long" (`kaggle_parallel`, engine default on).
   final bool kaggleParallel;
@@ -337,9 +364,13 @@ class JobOptions {
 
   JobOptions withSeries(String? s) => JobOptions(
       gpu: gpu, start: start, duration: duration, quality: quality, gpuFallback: gpuFallback, series: s,
-      subtitlesOnly: subtitlesOnly, kaggleParallel: kaggleParallel);
+      subtitlesOnly: subtitlesOnly, kaggleParallel: kaggleParallel, audioTrack: audioTrack,
+      sourceLanguage: sourceLanguage, dubAnyway: dubAnyway);
 
   Map<String, dynamic> toJson() => {
+        'audio_track': ?audioTrack,
+        'source_language': ?sourceLanguage,
+        if (dubAnyway) 'dub_anyway': true,
         if (series != null && series!.isNotEmpty) 'series': series,
         if (subtitlesOnly) 'mode': 'subtitles',
         if (!kaggleParallel) 'kaggle_parallel': false,

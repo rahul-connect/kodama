@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -81,6 +82,8 @@ def chapters(path: Path, info: dict, start: float, length: float, dub_end: float
     path.write_text(";FFMETADATA1\n" + "".join(
         f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(a * 1000)}\nEND={round(b * 1000)}\ntitle={esc(n)}\n" for a, b, n in ch))
 
+JOB_TAG = "KODAMA_JOB"  # global Matroska tag with the Kodama job id (docs/API.md)
+
 
 def mux(source: Path, info: dict, seek: float, length: float, full: bool, dub_wav: Path | None, dub_srt: Path, chap: Path,
         extra: list[tuple[Path, str, str]], out: Path, title: str = DUB, ai_subs: Path | None = None,
@@ -151,6 +154,8 @@ def mux(source: Path, info: dict, seek: float, length: float, full: bool, dub_wa
     for k, (path, name, mime) in enumerate(extra):
         cmd += ["-attach", str(path), f"-metadata:s:t:{n + k}", f"mimetype={mime}",
                 f"-metadata:s:t:{n + k}", f"filename={name}"]
+    if job := os.environ.get("DUBPOC_JOB_ID"):  # hidden tag: a moved or renamed dub finds its job again
+        cmd += ["-metadata", f"{JOB_TAG}={job}"]
     tmp = out.with_suffix(".part.mkv")
     r = subprocess.run([*cmd, "-max_interleave_delta", "0",
                         # keep the source's timestamps: the AAC encoder delay (-23 ms) must not shift every track

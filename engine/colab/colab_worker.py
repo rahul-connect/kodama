@@ -41,6 +41,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -981,18 +982,73 @@ def line_key(ln: dict, ref: tuple[int, int], sep_key: str) -> str:
 
 
 def fit_error(gen: float, lo: float, hi: float) -> float:
-    """How far a take is outside what stretching can fix to land in [lo, hi] (0 = fixable)."""
+    """How far a take is outside what stretching can fix to land in [lo, hi] (0 = fixable). An empty take
+    (0 s: TTS made no sound) is infinitely far."""
+    if not gen or gen <= 0 or not math.isfinite(gen) or hi <= 0:
+        return math.inf
     return max(0.0, gen / (hi * TEMPO_MAX) - 1, (lo * TEMPO_MIN) / gen - 1)
 
 
+RETRY_SEED = 7919  # the one retry of a failed line uses another seed
+FAILED_WORDS = "Couldn't dub this line"
+
+
+def bad_audio(path: Path) -> str | None:
+    """Why a generated line can't be used (missing, empty, silent, NaN), or None."""
+    try:
+        if not path.exists() or path.stat().st_size < 100:
+            return "no audio file"
+        x = load(path)
+    except Exception as e:  # noqa: BLE001
+        return f"unreadable audio ({type(e).__name__})"
+    if x.size == 0 or len(x) < SR * 0.05:
+        return "empty audio"
+    if not np.all(np.isfinite(x)):
+        return "audio with NaN values"
+    if float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) < 1e-4:
+        return "silent audio"
+    return None
+
+
+def optional(what: str, fn, default, *a, **k):
+    """A check that improves the dub but must never stop it."""
+    try:
+        return fn(*a, **k)
+    except Exception as e:  # noqa: BLE001
+        log("check", f"{what} skipped for this chunk ({type(e).__name__}: {str(e)[:150]})")
+        return default
+
+
 def process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key: str) -> dict:
+    """One line, never fatal: any error or an empty / silent / NaN result is retried once with another seed;
+    then the line keeps its original audio and is marked "Couldn't dub this line" (Fixes), and the job goes on."""
+    why = ""
+    for retry in (False, True):
+        try:
+            meta = _process_line(tts_factory, ln, vocals, res, sep_key, RETRY_SEED if retry else None)
+            if meta.get("skipped"):
+                return meta
+            if not (bad := bad_audio(res / "lines" / f"{ln['id']}.wav")):
+                return meta
+            why = bad
+        except Exception as e:  # noqa: BLE001 - a single line must never fail the job
+            why = f"{type(e).__name__}: {str(e)[:160]}"
+        log(f"{ln['id']:>3}", f"  WARNING: generation failed ({why})" + ("; trying once more with another seed" if not retry else ""))
+    (res / "lines" / f"{ln['id']}.json").unlink(missing_ok=True)
+    (res / "lines" / f"{ln['id']}.wav").unlink(missing_ok=True)
+    log(f"{ln['id']:>3}", f"  {FAILED_WORDS}: the original audio is kept")
+    return {"id": ln["id"], "skipped": True, "failed": True, "fail_reason": why,
+            "warnings": [f"{FAILED_WORDS}: {why}"]}
+
+
+def _process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key: str, seed: int | None = None) -> dict:
     lid, target = ln["id"], max(0.3, ln["target_w"])
     lo = max(0.2, target - END_TOL_S)  # acceptable English length window:
     hi = target + max(END_TOL_S, ln.get("runon", 0.0))  # +-100 ms, or up to +150 ms run-on into free space
     out_wav, out_meta = res / "lines" / f"{lid}.wav", res / "lines" / f"{lid}.json"
     a, b = ref_window(ln, len(vocals))
     key = line_key(ln, (a, b), sep_key)
-    if out_wav.exists() and out_meta.exists():
+    if out_wav.exists() and out_meta.exists() and seed is None:
         meta = json.loads(out_meta.read_text())
         if meta.get("key") == key:
             log(f"{lid:>3}", "cached")
@@ -1021,13 +1077,13 @@ def process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key: 
     for attempt in range(VOICE_SETTINGS["takes"]):  # retake once if stretching can't fix it
         raw, trimmed = tmp / f"{lid}_raw{attempt}.wav", tmp / f"{lid}_trim{attempt}.wav"
         t = time.time()
-        if ln.get("take_seed") is not None:
-            seed_all(int(ln["take_seed"]) + attempt)
+        if ln.get("take_seed") is not None or seed is not None:
+            seed_all(int(ln.get("take_seed") or 0) + (seed or 0) + attempt)
         tts.generate(spk, emo, text, raw, target)
         dt = time.time() - t
         gen_time += dt
         trim_silence(raw, trimmed)
-        g = dur_of(trimmed)
+        g = dur_of(trimmed) if trimmed.exists() else 0.0
         err = fit_error(g, lo, hi)
         log(f"{lid:>3}", f"take {attempt + 1}: {g:.2f}s for {target:.2f}s of Japanese speech ({dt:.1f}s on GPU)  \"{text}\"")
         if best is None or err < best[0]:
@@ -1036,6 +1092,8 @@ def process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key: 
             break
     TIMINGS["tts_generate"] = TIMINGS.get("tts_generate", 0.0) + gen_time
     _, gen_len, trimmed = best
+    if not gen_len or gen_len <= 0 or not math.isfinite(gen_len):
+        raise ValueError("the voice model made no sound")
 
     # stretch only as far as needed to land inside [lo, hi]; speed-up capped at TEMPO_MAX
     tempo = 1.0
@@ -1516,8 +1574,8 @@ def plan_lines(lines: list[dict], res: Path, metas: dict[int, dict], chunks: lis
 
     items, floor = [], {}
     for ln in lines:
-        if ln["skip"]:
-            continue
+        if ln["skip"] or metas.get(ln["id"], {}).get("failed"):
+            continue  # a line that couldn't be dubbed keeps its original audio
         done = ln["id"] in metas and not metas[ln["id"]].get("skipped") and (res / "lines" / f"{ln['id']}.wav").exists()
         n = len(audible(ln, res, metas)[0]) / SR if done else None
         items.append({"id": ln["id"], "place": pl.anchor(ln), "len": n, "stretch": metas.get(ln["id"], {}).get("stretch")})
@@ -1541,7 +1599,7 @@ def build_mix(lines: list[dict], window: tuple[float, float], vocals: np.ndarray
     spans: list[tuple[int, int]] = []
     events = []
     for ln in lines:
-        if ln["skip"] or ln["id"] not in plan:
+        if ln["skip"] or ln["id"] not in plan or metas.get(ln["id"], {}).get("failed"):
             continue  # original vocals stay (handled by the mask below)
         p = plan[ln["id"]]
         s0 = int(round(p["start"] * SR))
@@ -1901,12 +1959,14 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001 - rewrites are optional; the dub goes on without them
             log("rewrite", f"skipped for this chunk ({type(e).__name__}: {str(e)[:150]})")
             rewrites = []
-        upd = {} if args.remix_only else verify_names(ms, meta["glossary"], res, job, sep_cli, vocals, sep_key, tts_factory, cm)
+        upd = {} if args.remix_only else optional("name check", verify_names, {}, ms, meta["glossary"], res, job,
+                                                   sep_cli, vocals, sep_key, tts_factory, cm)
         if upd:
             name_updates.update(upd)
             meta["glossary"].update(upd)
             write_json(names_p, {"job": job_tag, "updates": name_updates})
-        st, new_forms = ([], {}) if args.remix_only else verify_stammers(ms, meta, res, job, sep_cli, vocals, sep_key, tts_factory, cm)
+        st, new_forms = ([], {}) if args.remix_only else optional("stammer check", verify_stammers, ([], {}), ms, meta, res,
+                                                                  job, sep_cli, vocals, sep_key, tts_factory, cm)
         if new_forms:
             forms.update(new_forms)
             meta["stammers"].update(new_forms)
@@ -1920,7 +1980,7 @@ def main() -> None:
             except Exception as e:  # noqa: BLE001 - optional measurement
                 log("bench", f"TTS benchmark failed: {type(e).__name__}: {str(e)[:200]}")
         metas.update(cm)
-        check_endings(ms, res, job, sep_cli, metas, use_asr=not args.remix_only)
+        optional("ending check", check_endings, 0, ms, res, job, sep_cli, metas, use_asr=not args.remix_only)
         with Timer("mix"):
             mix, cuts = build_mix(lines, chunks[k], vocals, bg, orig, keep, res, metas, chunks)
         save_flac(res / "chunks" / f"chunk_{k:03d}.flac", mix)

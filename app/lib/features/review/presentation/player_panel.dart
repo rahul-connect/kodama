@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
@@ -557,4 +560,180 @@ class _HeadPainter extends CustomPainter {
   @override
   bool shouldRepaint(_HeadPainter o) =>
       o.position != position || o.duration != duration || o.selection != selection || o.accent != accent;
+}
+
+/// Full screen (M8b): only the video, like a normal video player — no sidebar, side panel or window chrome. The
+/// controls (play, time, the seek bar, audio, exit) show while the mouse moves and hide after a moment;
+/// Esc (or the button) exits. Space, ← → and L keep working.
+class FullScreenPlayer extends StatefulWidget {
+  const FullScreenPlayer({
+    super.key,
+    required this.player,
+    required this.media,
+    required this.lines,
+    required this.audio,
+    required this.onAudio,
+    required this.onExit,
+    required this.onKey,
+  });
+
+  final DubPlayer player;
+  final MediaInfo media;
+  final List<ReviewLine> lines;
+  final int? audio;
+  final ValueChanged<int> onAudio;
+  final VoidCallback onExit;
+  final KeyEventResult Function(FocusNode, KeyEvent) onKey;
+
+  static const hideAfter = Duration(milliseconds: 2500);
+
+  @override
+  State<FullScreenPlayer> createState() => _FullScreenPlayerState();
+}
+
+class _FullScreenPlayerState extends State<FullScreenPlayer> {
+  final _focus = FocusNode(debugLabel: 'full screen');
+  bool _controls = true;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _wake();
+    // the keys come here, not to the page underneath (autofocus alone keeps the page's focus)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  void _wake() {
+    _timer?.cancel();
+    if (!_controls) setState(() => _controls = true);
+    _timer = Timer(FullScreenPlayer.hideAfter, () {
+      if (mounted) setState(() => _controls = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _key(FocusNode n, KeyEvent e) {
+    if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+      widget.onExit();
+      return KeyEventResult.handled;
+    }
+    _wake();
+    return widget.onKey(n, e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    final player = widget.player;
+    final media = widget.media;
+    final lines = widget.lines;
+    final dur = media.durationS ?? (lines.isEmpty ? 60 : lines.last.end + media.lineOffsetS + 5);
+    const white = Color(0xFFFFFFFF);
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _key,
+      child: MouseRegion(
+        key: const Key('fullscreen-view'),
+        cursor: _controls ? MouseCursor.defer : SystemMouseCursors.none,
+        onHover: (_) => _wake(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            _focus.requestFocus();
+            _wake();
+          },
+          onDoubleTap: widget.onExit,
+          child: ColoredBox(
+            color: const Color(0xFF000000),
+            child: Stack(fit: StackFit.expand, children: [
+              player.view(),
+              AnimatedOpacity(
+                opacity: _controls ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: IgnorePointer(
+                  ignoring: !_controls,
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      key: const Key('fullscreen-controls'),
+                      padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                            colors: [Color(0x00000000), Color(0xB0000000)]),
+                      ),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        StreamBuilder<Duration>(
+                          stream: player.position,
+                          builder: (context, snap) => SeekBar(
+                            key: const Key('fullscreen-timeline'),
+                            duration: dur,
+                            position: (snap.data ?? player.positionNow).inMilliseconds / 1000,
+                            media: media,
+                            lines: lines,
+                            onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(children: [
+                          StreamBuilder<bool>(
+                            stream: player.playing,
+                            builder: (context, snap) {
+                              final playing = snap.data ?? player.isPlaying;
+                              return IconBtn(
+                                key: const Key('fullscreen-play'),
+                                icon: playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+                                tooltip: playing ? 'Pause (Space)' : 'Play (Space)',
+                                color: white,
+                                onPressed: () => playing ? player.pause() : player.play(),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          StreamBuilder<Duration>(
+                            stream: player.position,
+                            builder: (context, snap) => Text(
+                              '${clock((snap.data ?? player.positionNow).inMilliseconds / 1000)} / ${clock(dur)}',
+                              style: t.caption1.copyWith(color: white, fontFeatures: const [FontFeature.tabularFigures()]),
+                            ),
+                          ),
+                          const Spacer(),
+                          if (media.audio.isNotEmpty)
+                            MenuPick<int>(
+                              key: const Key('fullscreen-audio'),
+                              icon: CupertinoIcons.speaker_2_fill,
+                              tooltip: 'Audio (L switches Japanese ↔ English)',
+                              value: widget.audio,
+                              color: white,
+                              items: {for (final a in media.audio) a.index: a.label},
+                              onChanged: widget.onAudio,
+                            ),
+                          IconBtn(
+                            key: const Key('fullscreen-exit'),
+                            icon: CupertinoIcons.arrow_down_right_arrow_up_left,
+                            tooltip: 'Exit full screen (Esc)',
+                            color: white,
+                            onPressed: widget.onExit,
+                          ),
+                        ]),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

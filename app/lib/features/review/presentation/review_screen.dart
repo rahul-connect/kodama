@@ -93,6 +93,8 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
 
   @override
   void dispose() {
+    _fsEntry?.remove();
+    _fsEntry = null;
     _pos?.cancel();
     _lineStop?.cancel();
     _focus.dispose();
@@ -198,6 +200,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     final to = _audio == d.index ? o.index : d.index;
     setState(() => _audio = to);
     unawaited(_player.setAudio(to));
+    _fsEntry?.markNeedsBuild();
   }
 
   void _mark() {
@@ -205,9 +208,42 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     if (l != null) ref.read(marksProvider(widget.jobId).notifier).toggle(l.id);
   }
 
+  OverlayEntry? _fsEntry;
+
+  /// Full screen: only the video, over everything (sidebar, panel, toolbar), and the window in macOS full screen.
   Future<void> _toggleFullScreen() async {
-    final on = await ref.read(desktopProvider).toggleFullScreen();
-    if (mounted) setState(() => _fullScreen = on);
+    if (_fullScreen) return _exitFullScreen();
+    final s = ref.read(reviewProvider(widget.jobId)).value;
+    final media = s?.media;
+    if (s == null || media == null) return;
+    _fsEntry = OverlayEntry(builder: (context) {
+      final cur = ref.read(reviewProvider(widget.jobId)).value ?? s;
+      return FullScreenPlayer(
+        player: _player,
+        media: cur.media ?? media,
+        lines: [for (final l in cur.lines.lines) cur.view(l)],
+        audio: _audio,
+        onAudio: (i) {
+          setState(() => _audio = i);
+          _player.setAudio(i);
+          _fsEntry?.markNeedsBuild();
+        },
+        onExit: () => unawaited(_exitFullScreen()),
+        onKey: _key,
+      );
+    });
+    Overlay.of(context, rootOverlay: true).insert(_fsEntry!);
+    setState(() => _fullScreen = true);
+    await ref.read(desktopProvider).toggleFullScreen();
+  }
+
+  Future<void> _exitFullScreen() async {
+    _fsEntry?.remove();
+    _fsEntry = null;
+    if (!mounted) return;
+    setState(() => _fullScreen = false);
+    _focus.requestFocus();
+    await ref.read(desktopProvider).exitFullScreen();
   }
 
   /// Typing in a text field (search, an edit): the letters and Space are text, not shortcuts.

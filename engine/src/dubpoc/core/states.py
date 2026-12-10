@@ -38,7 +38,7 @@ TRANSITIONS: dict[State, set[State]] = {
     S.EVALUATING: {S.DONE, S.PAUSED, S.FAILED},
     S.PARTIAL: {S.DUBBING, S.WAITING_GPU, S.PAUSED, S.FAILED, S.QUEUED},  # -> queued: re-dub
     S.PAUSED: {S.QUEUED, S.PREPARING, S.WAITING_GPU, S.DUBBING, S.ASSEMBLING, S.EVALUATING, S.PARTIAL, S.FAILED},
-    S.FAILED: {S.QUEUED, S.ASSEMBLING},  # -> assembling: started again from the GPU results it already has
+    S.FAILED: {S.QUEUED, S.ASSEMBLING, S.WAITING_GPU},  # -> assembling: from its GPU results; -> waiting_gpu: prepared
     S.DONE: {S.QUEUED},  # re-dub after line fixes (POST /v1/jobs/{id}/redub)
 }
 FINAL = {S.DONE}

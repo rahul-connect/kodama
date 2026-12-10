@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import 'brand.dart';
+import 'near_tooltip.dart';
 
 /// One button system for the whole app (docs/brand/BRAND.md):
 /// - **primary** ([AppButton]): ink filled, white text (paper with ink text in dark mode). Never the accent:
@@ -137,7 +138,7 @@ class IconBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final strong = color ?? Brand.strong(context);
     final h = Btn.height(controlSize);
-    return MacosTooltip(
+    return NearTooltip(
       message: tooltip,
       child: Semantics(
         label: tooltip,
@@ -189,7 +190,7 @@ class MenuPick<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final strong = color ?? Brand.strong(context);
     final text = label ?? items[value] ?? '';
-    return MacosTooltip(
+    return NearTooltip(
       message: tooltip,
       child: MacosPulldownButton(
         icon: icon,

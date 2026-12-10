@@ -84,7 +84,7 @@ def audio16k(video: Path, start: float, dur: float, track: int) -> "np.ndarray":
 
 
 def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series: str, audio_track: int | None,
-                      subtitles_only: bool) -> tuple[Path, dict]:
+                      subtitles_only: bool, language: str | None = None, force: bool = False) -> tuple[Path, dict]:
     """M6b: where the English script comes from (source.probe's plan). Returns the subtitle file (absolute
     episode times) and the job's `source_info` {mode, language, audio_track, note}."""
     from . import source  # noqa: PLC0415
@@ -92,7 +92,8 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
     known = sorted(glossary.load_series(series).get("names") or {})  # the series' spellings for the translation
     print("Looking at the video's tracks (audio language, subtitles)...")
     p = source.probe(video)
-    pl = p["plan"]
+    pl = source.plan(p["audio"], p["subtitles"], audio_track, language, force) \
+        if audio_track is not None or language or force else p["plan"]
     for a in p["audio"]:
         print(f"  audio #{a['index']}: {source.lang_name(a['language'])} (tag {a['tag'] or '-'}, "
               f"detected {a['detected'] or '-'}){' default' if a['default'] else ''}")
@@ -103,9 +104,9 @@ def english_subtitles(video: Path, start: float, dur: float, cdir: Path, series:
     if pl["mode"] is None:
         sys.exit(pl["reason"])
     track = audio_track if audio_track is not None else pl["audio_track"]
-    lang = next((a["language"] for a in p["audio"] if a["index"] == track), pl["language"])
+    lang = pl["language"]
     mode = pl["mode"]
-    if mode == "english" or lang == "en":
+    if mode == "english":
         if not subtitles_only:
             sys.exit(f"{ENGLISH_ONLY} {pl['reason'] or 'This audio track is already English.'}")
         if not pl["can_subtitle"] and mode != "transcribe":
@@ -319,6 +320,8 @@ def main() -> None:
     ap.add_argument("--subs", help="external subtitle file (overrides auto-discovery)")
     ap.add_argument("--series", help="the series this video belongs to (default: recognised from the file name)")
     ap.add_argument("--audio-track", type=int, help="ffprobe stream index of the audio to dub (default: detected)")
+    ap.add_argument("--source-language", help="the spoken language the user chose (two letters; wins over detection)")
+    ap.add_argument("--dub-anyway", action="store_true", help="dub even when the speech sounds English")
     ap.add_argument("--subtitles-only", action="store_true",
                     help="only make an English subtitle track (no dub, no GPU): output/<clip>_subtitled.mkv")
     args = ap.parse_args()
@@ -366,7 +369,8 @@ def main() -> None:
         sub_path = subtitles.extract_track(video, tracks[args.sub_track], WORK)
     else:
         sub_path, source_info = english_subtitles(video, start, dur, cdir, glossary.load(video.stem)["series"],
-                                                  args.audio_track, args.subtitles_only)
+                                                  args.audio_track, args.subtitles_only, args.source_language,
+                                                  args.dub_anyway)
     if args.subtitles_only:
         subtitles_only(video, sub_path, start, dur, args.full, cid, source_info, cdir)
         return

@@ -109,7 +109,7 @@ def test_partial_when_gpu_quota_is_short(home, data, job):
     # whole-video work first (600 s), then 0.2 s per video second + 4 s per line started:
     # at 440 s: 600 + 88 + 8 lines * 4 = 720 -> fits; at 450 s: 722 -> does not
     assert e.can_dub_minutes == round(440 / 60, 1)
-    assert e.summary.startswith("About 7 of 10 min can be dubbed today; the rest continues automatically after ")
+    assert e.summary.startswith("About 7 of 10 min can be dubbed today (~") and "; the rest continues automatically after " in e.summary
     assert e.gpu_hours_left == 0.2 and e.limited_by == "gpu" and e.resume_at > time.time()
     assert any("the 1st of the month" in n for n in e.notes)
 

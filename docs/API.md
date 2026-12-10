@@ -636,6 +636,34 @@ as that character and not another one; at most 40 s per character (the best are 
 - **names**: the series' name pronunciations, as `GET /v1/jobs/{id}/names` but every name of the series (no
   `lines`); PATCH the same body. Errors as there.
 
+### M8b additions (small fixes from testing)
+
+- **Errors** may carry `details`: the technical words (no keys, folders or job ids), for the app's "Details" only.
+  `message` / `action` never hold URLs, paths or command-line flags. New codes: `gpu_upload_failed` ("The upload to
+  Colab did not finish." / "Press Try again: the parts already uploaded are kept."), `other_dub` (`POST …/output`
+  with a file tagged with another job).
+- **`POST /v1/source`** body also takes `audio_track` (stream index), `language` (two letters: the user's
+  correction) and `force` (true: "Dub anyway"); with any of them the plan is made again (no new detection).
+  The answer adds `kodama_job` (null, or `{id, known, state, cache, title, is_output}`: the file is a Kodama dub,
+  tagged with the hidden MKV tag `KODAMA_JOB`; `cache` false → prepare again before Fix), `audio[]` entries add
+  `votes` (language → count over several speech samples), `sure`, `note` ("The track is labelled English, but the
+  speech is Thai.") and `number` (track N as users count them); `plan` adds `other_audio` (["Korean (track 2)"]),
+  `sure` (false: "(?)", never blocks), `track_note`, `can_force` (Kodama decided English: offer "Dub anyway").
+  `plan.mode` is `english` only when the speech is clearly English and `force` is not set.
+- **Job options** add `source_language` (two letters; the user's choice wins over detection) and `dub_anyway`.
+- **Job** adds `output_state`: `ok` | `deleted` (in the Trash, or gone) | `missing` (cannot be found:
+  "Locate file…"); `null` when there is nothing to check. Windows: the engine follows a moved file by its file ID
+  by itself; macOS: the app keeps a bookmark and posts the new path to `POST /v1/jobs/{id}/output` (a path in the
+  Trash makes the job `deleted`).
+- **`POST /v1/jobs/{id}/prepare`** → 202 + the job: a done/partial job whose dub cache was cleared is prepared
+  again on this computer (no GPU), so Watch & review and Fix work again. 409 for other states.
+- **`/lines`** rows add `failed` (the GPU could not dub the line after a retry; it keeps the original audio) with
+  the flag `not_dubbed` and the warning "Couldn't dub this line, so it keeps the original audio."
+- **Pre-flight** adds `parts` (a long video runs as parts of 10–25 min / ~60 MB, in order, each finished part
+  kept; remote names are `<job id>_pNN`) and `colab_units`; the summary says "in N parts" and "about X Colab units".
+- **States**: Try again on a job that failed while uploading or dubbing goes FAILED → WAITING_GPU (no prepare).
+- `DELETE /v1/jobs/{id}` never deletes the dubbed video (the app's tooltip: "Remove from Library (the file stays)").
+
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).
 

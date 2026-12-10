@@ -1,4 +1,5 @@
 import '../../../core/ui/brand.dart';
+import '../../../core/ui/near_tooltip.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,6 +40,7 @@ class JobTile extends ConsumerWidget {
     final t = theme.typography;
     final working = j.state.isActive && j.running;
     final canRemove = !j.running && (j.isFinished || j.state == JobState.paused || (j.state == JobState.queued));
+    final deleted = j.outputDeleted;
     final cancelled = j.isCancelled;
 
     final buttons = <Widget>[
@@ -51,7 +53,9 @@ class JobTile extends ConsumerWidget {
       if (j.state == JobState.paused) _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
         _btn('Cancel', () => q.act(j.id, 'cancel'), key: Key('cancel-${j.id}'), secondary: true),
-      if (j.outputMissing && !j.running) ...[
+      if (deleted && !j.running) ...[
+        // M8b: in the Trash or gone: nothing to locate
+      ] else if (j.outputMissing && !j.running) ...[
         _btn('Locate file…', () => _locate(context, ref, j), key: Key('locate-${j.id}')),
         _btn('Show log', () => showJobLog(context, ref, j), key: Key('log-${j.id}'), secondary: true),
       ] else if (j.output != null && (j.state == JobState.done || j.state == JobState.partial) && !j.running) ...[
@@ -63,7 +67,11 @@ class JobTile extends ConsumerWidget {
       ],
       if (j.state == JobState.failed && !cancelled)
         _btn('Show log', () => showJobLog(context, ref, j), key: Key('log-${j.id}'), secondary: true),
-      if (canRemove) _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
+      if (canRemove)
+        NearTooltip(
+          message: 'Remove from Library (the file stays)',
+          child: _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
+        ),
     ];
 
     return Container(
@@ -89,7 +97,8 @@ class JobTile extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               _StateBadge(j.state,
-                  waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled, missing: j.outputMissing),
+                  waiting: j.isWaiting || j.resumeAt != null, cancelled: cancelled, missing: j.outputMissing,
+                  deleted: deleted),
             ]),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
@@ -124,7 +133,9 @@ class JobTile extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: WarningLine(
-                    j.output == null
+                    deleted
+                        ? 'The dubbed video was deleted. Remove takes it off the Library.'
+                        : j.output == null
                         ? 'The dubbed video was not saved. Show log says why; Try again or Locate file… if you have it.'
                         : 'The dubbed video is no longer where it was saved (moved or deleted). Locate file… finds it again.',
                     key: Key('missing-${j.id}')),
@@ -262,10 +273,11 @@ class _Thumb extends ConsumerWidget {
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge(this.state, {this.waiting = false, this.cancelled = false, this.missing = false});
+  const _StateBadge(this.state,
+      {this.waiting = false, this.cancelled = false, this.missing = false, this.deleted = false});
 
   final JobState state;
-  final bool waiting, cancelled, missing;
+  final bool waiting, cancelled, missing, deleted;
 
   @override
   Widget build(BuildContext context) {
@@ -273,6 +285,7 @@ class _StateBadge extends StatelessWidget {
     // red = failed. Vermilion is the brand's only (never a state).
     final color = switch (state) {
       _ when cancelled => CupertinoColors.systemGrey,
+      _ when deleted => CupertinoColors.systemGrey,
       _ when missing => CupertinoColors.systemOrange,
       JobState.done => CupertinoColors.systemGrey,
       JobState.failed => CupertinoColors.systemRed,
@@ -283,6 +296,7 @@ class _StateBadge extends StatelessWidget {
     };
     final label = switch (state) {
       _ when cancelled => 'Cancelled',
+      _ when deleted => 'Video deleted',
       _ when missing => 'File missing',
       _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
@@ -322,7 +336,10 @@ class _ErrorBox extends StatelessWidget {
     return ErrorPanel(
       message: error.message,
       action: error.action,
-      children: [_ShortText(error.message, id: 'error', style: t.body.copyWith(fontWeight: FontWeight.w600))],
+      children: [
+        _ShortText(error.message, id: 'error', style: t.body.copyWith(fontWeight: FontWeight.w600),
+            more: error.details),
+      ],
     );
   }
 }
@@ -336,11 +353,14 @@ String shortLine(String s, {int max = 90}) {
 }
 
 class _ShortText extends StatefulWidget {
-  const _ShortText(this.text, {required this.id, this.style});
+  const _ShortText(this.text, {required this.id, this.style, this.more});
 
   final String text;
   final String id;
   final TextStyle? style;
+
+  /// M8b: the technical words of an error, only behind "Details".
+  final String? more;
 
   @override
   State<_ShortText> createState() => _ShortTextState();
@@ -352,9 +372,16 @@ class _ShortTextState extends State<_ShortText> {
   @override
   Widget build(BuildContext context) {
     final short = shortLine(widget.text);
-    if (short == widget.text) return Text(widget.text, style: widget.style);
+    final more = widget.more;
+    if (short == widget.text && more == null) return Text(widget.text, style: widget.style);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(_open ? widget.text : short, style: widget.style),
+      if (_open && more != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: SelectableText(more, key: Key('${widget.id}-technical'),
+              style: MacosTheme.of(context).typography.caption1.copyWith(fontFamily: 'Menlo')),
+        ),
       _DetailsLink(open: _open, onTap: () => setState(() => _open = !_open), key: Key('${widget.id}-details')),
     ]);
   }

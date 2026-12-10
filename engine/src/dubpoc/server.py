@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import sys
+import re
 import logging
 import os
 import secrets
@@ -41,6 +43,7 @@ from .core.events import BUS, ErrorInfo, Event, public_error
 from .core.runner import Runner
 from .core.states import InvalidTransition, State
 from .core.store import Store
+from .core import follow
 from .core.usage import Meter
 from .paths import DATA_ROOT
 from .providers import gpu as gpus
@@ -213,6 +216,31 @@ class Engine:
             self.threads[j.id] = t
             t.start()
 
+    def prepare_again(self, jid: str) -> None:
+        """A dub whose cache was cleared: prepare it again (no GPU) so Watch & review and Fix work again."""
+        if self.running(jid):
+            return
+
+        def work() -> None:
+            st = Store(persist_events=False)
+            try:
+                from .core.runner import prepare_args  # noqa: PLC0415
+
+                job = st.get(jid)
+                st.bus.progress(jid, job.state.value, message="Preparing the dub again for Fix")
+                code, _ = Runner(st, echo=False, stop=self.stop).step(job, "prepare", prepare_args(job), job.state)
+                job = st.get(jid)
+                st.update(jid, progress={**job.progress, "prepared_again": {"at": round(time.time()), "ok": not code}})
+                st.bus.progress(jid, job.state.value, message="Ready for Fix" if not code else "Could not prepare it again")
+            except Exception:  # noqa: BLE001 - the job stays as it was
+                log.exception("prepare again %s", jid)
+            finally:
+                st.close()
+
+        t = threading.Thread(target=work, name=f"prepare-{jid}", daemon=True)
+        self.threads[jid] = t
+        t.start()
+
     def heal_outputs(self) -> list[str]:
         """On start: a finished job without its file gets the MKV assemble already wrote (Runner.heal_delivery)."""
         out = []
@@ -348,6 +376,15 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
     move_to = colab_share.move_offer(j, True, eng.store) if j.gpu_provider == "kaggle" else None
     if move_to and not _colab_ready():
         move_to = None
+    ostate = None
+    if j.output and j.state in (S.DONE, S.PARTIAL):
+        ostate, now = follow.state(j.output, j.progress.get("output_id"))
+        if ostate == "moved" and now:  # Windows: found again by its file ID
+            j = eng.store.update(j.id, output=str(now))
+            ostate = "ok"
+        elif ostate == "ok" and sys.platform == "win32" and not j.progress.get("output_id"):
+            if fid := follow.file_id(Path(j.output)):
+                j = eng.store.update(j.id, progress={**j.progress, "output_id": fid})
     out = j.to_dict()
     if out.get("error"):
         out["error"] = public_error(out["error"])
@@ -355,7 +392,7 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "notice": j.progress.get("notice"), "move_to": move_to, "source": j.progress.get("source"),
             "queue": queue_out(eng, j), "run_order": orders.get(j.id),
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
-            "output_exists": Path(j.output).is_file() if j.output and j.state in (S.DONE, S.PARTIAL) else None}
+            "output_exists": ostate == "ok" if ostate else None, "output_state": ostate}
 
 
 async def in_thread(fn, *args):
@@ -451,7 +488,8 @@ async def create_jobs(request: web.Request) -> web.Response:
                     gpu_type=o.get("gpu_type", preflight.DEFAULT_GPU), output_dir=b.get("output_dir"),
                     evaluate=o.get("evaluate", True), tts_quality=o.get("quality", "fast"),
                     gpu_fallback=o.get("gpu_fallback"), series=o.get("series"), mode=o.get("mode", "dub"),
-                    audio_track=o.get("audio_track"), kaggle_parallel=o.get("kaggle_parallel", True))
+                    audio_track=o.get("audio_track"), kaggle_parallel=o.get("kaggle_parallel", True),
+                    source_language=o.get("source_language"), dub_anyway=o.get("dub_anyway") is True)
             finally:
                 st.close()
 
@@ -579,8 +617,22 @@ async def job_locate(request: web.Request) -> web.Response:
     if not isinstance(f, str) or not f.lower().endswith(".mkv") or not Path(f).is_file():
         raise service.BadRequest("bad_request", "That file does not exist or is not an MKV video.",
                                  "Choose the dubbed .mkv file.")
+    tag = await in_thread(follow.job_tag, Path(f))
+    if tag and tag != j.id:
+        raise service.BadRequest("other_dub", "That file is the dub of another video.", "Choose the dub of this video.")
     eng.store.update(j.id, output=str(Path(f)))
     return web.json_response(job_out(eng, j.id))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/prepare")
+async def job_prepare_again(request: web.Request) -> web.Response:
+    """A dub found again whose dub cache was cleared: prepare it again (no GPU), then Fix works."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    if j.state not in (S.DONE, S.PARTIAL):
+        raise InvalidTransition(j.id, j.state, j.state)
+    eng.prepare_again(j.id)
+    return web.json_response(job_out(eng, j.id), status=202)
 
 
 @routes.post(f"/{API}/output/move")
@@ -1021,10 +1073,19 @@ async def source_info(request: web.Request) -> web.Response:
     p = Path(f).expanduser()
     if not p.is_file():
         raise service.BadRequest("video_missing", f"Video not found: {p}", "Check the path; it must be a file on this computer.")
+    track, lang, force = b.get("audio_track"), b.get("language"), bool(b.get("force"))
+    if track is not None and (not isinstance(track, int) or isinstance(track, bool)):
+        raise service.BadRequest("bad_option", "audio_track must be a stream index.", "Use an index from \"audio\".")
+    if lang is not None and not (isinstance(lang, str) and re.fullmatch(r"[a-z]{2}", lang)):
+        raise service.BadRequest("bad_option", "language must be a two-letter code.", "For example \"ja\" or \"th\".")
     try:
-        return web.json_response(await in_thread(source.probe, p))
+        info = await in_thread(source.probe, p)
     except ValueError as e:
         raise service.BadRequest("not_a_video", str(e), "Pick a video file (mkv, mp4, …).") from e
+    if track is not None or lang or force:  # the user's choices on the card: plan again (no new detection)
+        info = {**info, "plan": source.plan(info["audio"], info["subtitles"], track, lang, force)}
+    info["kodama_job"] = await in_thread(service.tagged_job, p)
+    return web.json_response(info)
 
 
 @routes.patch(f"/{API}/series/{{id}}")

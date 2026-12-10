@@ -145,8 +145,8 @@ def test_lines_show_speakers_voices_and_newly_prepared_speakers(api):  # noqa: F
             assert got["characters"][0] == "Itagaki"
             assert got["speakers"] == {"source": "subtitles", "model": None, "unknown": 0, "from_subtitles": 1, "warning": None,
                                        "named_again": None}
-            assert got["voices"] == [{"character": "Itagaki", "lines": 1, "reference": None,
-                                      "warning": "no good voice reference: only 1.0 s of speech; its lines keep their own clip as the voice"}]
+            assert got["voices"] == [{"character": "Itagaki", "lines": 1, "reference": None,  # plain words (M8b)
+                                      "warning": "Only 1 s of this voice was found, so its lines keep their own clip as the voice."}]
 
             # an older job without a speaker check: judged from its lines
             meta.pop("speakers")

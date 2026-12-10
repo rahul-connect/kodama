@@ -303,7 +303,7 @@ def redub_estimate(j, line_ids: list[int], history: list[dict], store=None) -> d
     setup = sp.session_fixed_s  # setup + model loads: once per GPU session
     gpu_s = sp.tts_per_speech_s * speech + sp.per_s.get("mix", 0.12) * video_s \
         + sum(v for k, v in sp.per_s.items() if k != "mix") * video_s * share + 20
-    if cal and cal["setup_s"]:
+    if cal and (cal["setup_s"] or 0) >= 1:  # under a second is no real GPU setup (a fake or an attached run)
         setup = cal["setup_s"]
     if cal and cal["gpu_fixed_s"]:
         per_line = cal["per_line_s"] or (sp.tts_per_speech_s * speech / len(chosen) if chosen else 8.0)

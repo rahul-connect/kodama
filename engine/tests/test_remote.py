@@ -150,7 +150,7 @@ def test_lost_vm_resumes_from_saved_cache(setup):
     j, r = use(prov)
     r.run(j.id)
     j = store.get(j.id)
-    assert j.state == State.FAILED and j.error["code"] == "gpu_run_lost" and "saved progress cache" in j.error["action"]
+    assert j.state == State.FAILED and j.error["code"] == "gpu_run_lost" and "goes on from where it stopped" in j.error["action"]
     store.transition(j.id, State.QUEUED, "started again")
     r.run(j.id)
     assert store.get(j.id).state == State.DONE
@@ -177,7 +177,7 @@ def test_keyless_gpu_gets_rewrites_from_the_mac(setup, monkeypatch):
     assert prov.starts[0]["candidates"] is None
     assert prov.starts[1]["candidates"] == [{"id": 1, "from": "a b c d e f", "to": "a b c", "model": "test"}]
     assert prov.starts[1]["cache"]  # the second pass resumes the first one's cache: only rewritten lines regenerate
-    assert "run2" in j.progress["results_zip"]
+    assert (Path(j.progress["results_zip"]).parent / "run2").is_dir()  # the second pass made the imported results
 
 
 def test_error_mapping():

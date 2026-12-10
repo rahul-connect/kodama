@@ -78,6 +78,8 @@ class Estimate:
     llm_wait_minutes: float = 0.0
     limited_by: str | None = None  # "gpu" | "llm" | None (all of it fits)
     resume_at: float | None = None  # unix time the rest continues automatically (null: nothing waits)
+    parts: int = 1  # long videos go to the GPU in parts (core/parts.py)
+    colab_units: float | None = None  # Colab compute units the GPU time costs (Colab only)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -113,6 +115,8 @@ def _gpu_of(r: dict) -> str | None:
     return s[-1].get("gpu") if s else None
 
 
+AUDIO_BYTES_PER_S = 75_000  # the lossless clip audio in a job package (~4.5 MB per minute)
+PART_LOAD_S = 150  # a further part on the same GPU session: the models are loaded again
 LOADS = ("tts_load", "whisper_load", "separation_model_load")  # once per GPU session
 BENCH = ("separation_benchmark", "tts_benchmark")  # optional extras, not part of a normal run
 STAGES = ("separation", "vad", "speakers", "name_check", "stammer_check", "mix", "voice_similarity", "rewrite")
@@ -265,6 +269,10 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
     dubbed = [l for l in lines if not l.get("skip")]
     speech = sum(float(l.get("target") or 0) for l in dubbed)
     total = gpu_seconds(sp, lines, video_s, video_s)
+    from . import parts as partsmod  # noqa: PLC0415
+
+    n_parts = partsmod.count_for(video_s, int(video_s * AUDIO_BYTES_PER_S))
+    total += (n_parts - 1) * min(sp.session_fixed_s, PART_LOAD_S)  # each further part loads the models again
     cached = gpu_seconds(sp, lines, video_s, video_s, only=regen) - sum(sp.whole_per_s.values()) * video_s \
         if has_prev else None  # separation is cached too
     left_h = meter.gpu_left_hours(provider, gpu, now)
@@ -304,16 +312,19 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
         notes.append(f"{caps[0]['label']}'s per-minute limit adds about {wait_s / 60:.0f} min of waiting.")
     mins, total_min = can_s / 60, video_s / 60
     at = quota.when(resume_at, now_ts) if resume_at else None
+    units = round(total / 3600 * meter.units_per_hour(provider, gpu), 1) if provider == "colab" else None
+    cost = f"~{total / 60:.0f} GPU min on {gpu}" + (f", about {units:g} Colab units" if units is not None else "")
+    in_parts = f" in {n_parts} parts" if n_parts > 1 else ""
     if can_s >= video_s:
-        summary = f"Can dub all {total_min:.0f} min now (~{total / 60:.0f} GPU min on {gpu}"
+        summary = f"Can dub all {total_min:.0f} min now{in_parts} ({cost}"
         summary += ")" if left_h is None else f"; {meter.quota_text(provider, now)}, ~{left_h:.1f} GPU h left)"
     elif can_s <= 0:
         summary = (f"Nothing can be dubbed today: {why or 'the quota'} is used up. "
                    + (f"It starts automatically after {at}, or sooner with another provider." if at else
                       "It can start with another provider."))
     else:
-        summary = (f"About {mins:.0f} of {total_min:.0f} min can be dubbed today; the rest continues automatically "
-                   f"after {at}." if at else f"About {mins:.0f} of {total_min:.0f} min can be dubbed today.")
+        summary = (f"About {mins:.0f} of {total_min:.0f} min can be dubbed today ({cost}); the rest continues "
+                   f"automatically after {at}." if at else f"About {mins:.0f} of {total_min:.0f} min can be dubbed today ({cost}).")
         notes.append(f"GPU: {total / 60:.0f} GPU min needed, {left_h * 60:.0f} left ({meter.quota_text(provider, now)}; "
                      f"resets {RESETS[meter.quota(provider)['per']]}).")
     if cached is not None:
@@ -323,7 +334,7 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
                     round(total / 60, 1), None if cached is None else round(cached / 60, 1),
                     None if left_h is None else round(left_h, 2), llm_need, done, llm_left, round(mins, 1),
                     summary, notes, llm_tokens, caps, round(wait_s / 60, 1), limited_by,
-                    round(resume_at) if resume_at else None)
+                    round(resume_at) if resume_at else None, n_parts, units)
 
 
 def gpus_name(provider: str | None) -> str:

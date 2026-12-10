@@ -101,7 +101,11 @@ class ReviewLine {
     this.pending = false,
     this.take,
     this.versions = 0,
+    this.failed = false,
   });
+
+  /// M8b: the GPU could not dub this line (after a retry); it keeps the original audio ("Couldn't dub this line").
+  final bool failed;
 
   final int id;
   final double start, end;
@@ -143,6 +147,7 @@ class ReviewLine {
         pending: j['pending'] as bool? ?? false,
         take: j['take'] is Map ? LineTake.fromJson((j['take'] as Map).cast()) : null,
         versions: j['versions'] as int? ?? 0,
+        failed: j['failed'] as bool? ?? false,
       );
 }
 
@@ -481,5 +486,6 @@ String flagText(String f) => switch (f) {
       'loudness' => 'Too loud or quiet',
       'weak_delivery' => 'Flat or wrong emotion',
       'no_voice' => 'No voice heard',
+      'not_dubbed' => "Couldn't dub this line",
       final other => other.replaceAll('_', ' '),
     };

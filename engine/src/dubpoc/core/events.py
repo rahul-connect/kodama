@@ -22,7 +22,23 @@ _CMD = [  # commands the CLI user types → what the app user does instead
 ]
 _SEE_LOG = re.compile(r"\b[Ss]ee (?:the log )?(?:[~/]|[A-Za-z]:\\)[^,;\n]*?\.log\b")
 _PATH = re.compile(r"""(?<![\w.])(?:~?/(?:[^\s/,;:'"`()]+(?: [^\s/,;:'"`()]+)*/)+|[A-Za-z]:\\(?:[^\s\\,;:'"`()]+(?: [^\s\\,;:'"`()]+)*\\)+)([^\s/\\,;:\'"`()]*)""")
-_JOB_ID = re.compile(r"\b(?:[Jj]ob )?j_[0-9a-f]{6}\b")
+_JOB_ID = re.compile(r"\b(?:[Jj]ob )?j_[0-9a-f]{6}(?:_p\d+)?\b")
+_URL = re.compile(r"\b(?:https?|wss?|file):/{1,3}[^\s'\"`<>)]*", re.I)
+_FLAG = re.compile(r"`[^`]*(?:--|\s-[a-zA-Z]\b)[^`]*`|(?<![\w-])--[a-z][\w-]*(?:[ =](?!-)[\w.:-]+)?")
+_SECRET = re.compile(r"([?&](?:[\w-]*token|key|auth\w*|sig\w*)=)[^&\s'\"]+", re.I)
+
+
+def technical(text: str) -> str:
+    """The `details` of an error (behind "Details" in the app): the full technical words, minus secrets in URLs,
+    the user's folders (only file names stay) and job ids."""
+    if not text:
+        return text
+    t = _SECRET.sub(r"\1…", text)
+    t = _URL.sub(lambda m: (re.match(r"[a-z]+:/{1,3}([^/?#\s]*)", m.group(0), re.I) or [None, "a web address"])[1]
+                 or "a web address", t)
+    t = _PATH.sub(lambda m: m.group(1) or "", t)
+    t = _JOB_ID.sub("this job", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def plain(text: str) -> str:
@@ -35,9 +51,13 @@ def plain(text: str) -> str:
         t = pat.sub(words, t)
     t = _SEE_LOG.sub("Show log has the details", t)
     t = re.sub(r"`[^`]*\buv run\b[^`]*`", "", t)
+    t = _URL.sub("", t)  # web addresses (and the tokens in them) never reach the app's message
+    t = _FLAG.sub("", t)  # command-line flags (`--gpu manual`) are not the app's words
+    t = re.sub(r"\s*\bfor url:?\s*(?=[.;,]|$)", "", t)
     t = _PATH.sub(lambda m: m.group(1).rstrip(".") or "the folder", t)
     t = _JOB_ID.sub("this job", t)
-    t = re.sub(r"\(\s*\)", "", t)
+    t = re.sub(r"\(\s*(?:or|and|e\.g\.)?\s*\)", "", t)
+    t = re.sub(r"\b(?:or|use|with|start the job with|try)\s*([.;,)]|$)", r"\1", t)
     t = re.sub(r"\s+([.,;:])", r"\1", t)
     t = re.sub(r"([.;,])\1+", r"\1", t)
     return re.sub(r"\s{2,}", " ", t).strip()
@@ -95,10 +115,15 @@ def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
 def public_error(e: dict) -> dict:
     """An error for the app: the common failures in plain words, the rest without paths, ids or commands."""
     msg, act = str(e.get("message") or ""), str(e.get("action") or "")
+    raw = " ".join(x for x in (msg, act) if x)
     w = _app_words(str(e.get("code") or ""), msg, act)
     if w:
         msg, act = w
-    return {**e, "message": plain(msg), "action": plain(act)}
+    out = {**e, "message": plain(msg), "action": plain(act)}
+    det = technical(str(e.get("details") or raw))
+    if det and det not in (out["message"], f"{out['message']} {out['action']}".strip()):
+        out["details"] = det
+    return out
 
 
 @dataclass
@@ -107,9 +132,13 @@ class ErrorInfo:
     code: str
     message: str
     action: str
+    details: str = ""  # the technical words (shown behind "Details", secrets and folders removed)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        if not d["details"]:
+            d.pop("details")
+        return d
 
     def public(self) -> dict:
         """For the app: plain words only (see `plain`)."""

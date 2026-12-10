@@ -36,7 +36,12 @@ RES=$ROOT/$CLIP
 mkdir -p "$RES"
 for c in "$OUT/../cache.tgz" /content/cache.tgz; do  # a progress cache saved from an earlier (lost) VM
   if [ -f "$c" ] && [ ! -f "$RES/report.json" ]; then
-    tar xzf "$c" -C "$ROOT" && echo "resuming from the saved progress cache $(basename "$c")"
+    X=$(mktemp -d "$ROOT/.x.XXXX")
+    # one folder inside (named by the clip / job id it was saved under): it becomes this run's cache, whatever its name
+    if tar xzf "$c" -C "$X" && [ "$(ls "$X" | wc -l)" = 1 ]; then
+      rm -rf "$RES" && mv "$X/$(ls "$X")" "$RES" && echo "resuming from the saved progress cache $(basename "$c")"
+    fi
+    rm -rf "$X"
     break
   fi
 done

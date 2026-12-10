@@ -117,7 +117,11 @@ abstract class EngineApi {
   Future<SeriesGuess> guessSeries(String file);
 
   /// M6b: the video's tracks and how its English is made (no GPU).
-  Future<SourceInfo> sourceInfo(String file);
+  /// M8b: [audioTrack] / [language] / [force] are the user's choices on the add-video card (planned again).
+  Future<SourceInfo> sourceInfo(String file, {int? audioTrack, String? language, bool force = false});
+
+  /// M8b: prepare a finished job again (its dub cache was cleared), so Watch & review and Fix work.
+  Future<Job> prepareAgain(String id);
   Future<SeriesInfo> setSeriesKeep(String id, bool keep);
 
   /// Deletes the voice library only (the name pronunciations stay) → bytes freed.
@@ -352,9 +356,19 @@ class HttpEngineApi implements EngineApi {
       _call(() => _dio.post('/series/guess', data: {'file': file}), (d) => SeriesGuess.fromJson(_map(d)));
 
   @override
-  Future<SourceInfo> sourceInfo(String file) =>
-      _call(() => _dio.post('/source', data: {'file': file}, options: Options(receiveTimeout: const Duration(minutes: 5))),
-          (d) => SourceInfo.fromJson(_map(d)));
+  Future<SourceInfo> sourceInfo(String file, {int? audioTrack, String? language, bool force = false}) => _call(
+      () => _dio.post('/source',
+          data: {
+            'file': file,
+            'audio_track': ?audioTrack,
+            'language': ?language,
+            if (force) 'force': true,
+          },
+          options: Options(receiveTimeout: const Duration(minutes: 5))),
+      (d) => SourceInfo.fromJson(_map(d)));
+
+  @override
+  Future<Job> prepareAgain(String id) => _call(() => _dio.post('/jobs/$id/prepare'), (d) => Job.fromJson(_map(d)));
 
   @override
   Future<SeriesInfo> setSeriesKeep(String id, bool keep) =>
