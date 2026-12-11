@@ -10,13 +10,13 @@ from pathlib import Path
 from test_api import H, TOKEN, api, client, run, wait_state  # noqa: F401  (fixture)
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import server
-from dubpoc.core import progress, storage
-from dubpoc.core import setup as provsetup
-from dubpoc.core.events import ErrorInfo
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.providers import gpu as gpus
+from kodama_engine import server
+from kodama_engine.core import progress, storage
+from kodama_engine.core import setup as provsetup
+from kodama_engine.core.events import ErrorInfo
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.providers import gpu as gpus
 
 
 def test_remove_job_thumbnail_and_eta(api):  # noqa: F811
@@ -64,7 +64,7 @@ def test_eta_moves_through_the_stages():
 
 def test_storage_usage_and_cleanup_keep_unfinished_work(setup):  # noqa: F811
     store, use = setup
-    data = Path(os.environ["DUBPOC_DATA_ROOT"])
+    data = Path(os.environ["KODAMA_DATA_ROOT"])
     done = store.create("/v/a.mkv", {"full": True}, None, "manual", "a_full")
     store.transition(done.id, State.FAILED, "x")
     store.transition(done.id, State.QUEUED, "x")
@@ -113,7 +113,7 @@ def test_colab_signin_with_a_fake_cli(tmp_path, monkeypatch, home):
                     "if [ \"$code\" = good ]; then touch \"$0.ok\"; exit 0; fi\n"
                     "echo 'invalid_grant'; exit 1\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    from dubpoc.providers import remote
+    from kodama_engine.providers import remote
 
     monkeypatch.setattr(remote.ColabGPU, "exe", lambda self: str(fake))
     s = provsetup.ColabSignIn()
@@ -155,7 +155,7 @@ def test_gpu_fallback_to_the_next_provider(setup):  # noqa: F811
 
 def test_colab_account_and_sign_out_with_a_fake_python(tmp_path, monkeypatch):
     """Settings → Colab: who is signed in (the CLI's own Python prints only the email), and sign out."""
-    from dubpoc.core import colab_account
+    from kodama_engine.core import colab_account
 
     state = tmp_path / "signed_in"
     state.write_text("1")

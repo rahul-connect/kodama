@@ -27,7 +27,7 @@ class MediaInfo {
   final List<MediaTrack> audio;
   final List<MediaTrack> subtitles;
 
-  /// The first audio track that is not the AI dub (the original voices).
+  /// The first audio track that is not the dub (the original voices).
   MediaTrack? get originalAudio =>
       audio.where((t) => !t.dub && t.language == 'jpn').firstOrNull ?? audio.where((t) => !t.dub).firstOrNull;
   MediaTrack? get dubAudio => audio.where((t) => t.dub).firstOrNull;

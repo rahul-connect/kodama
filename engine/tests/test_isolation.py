@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from dubpoc.core import appdata
-from dubpoc.core.store import Store
+from kodama_engine.core import appdata
+from kodama_engine.core.store import Store
 
 
 def test_every_test_has_its_own_app_data_folder(home, tmp_path):
@@ -27,6 +27,6 @@ def test_the_real_app_data_folder_is_refused_in_tests(monkeypatch):
 
 def test_step_subprocesses_refuse_it_too(monkeypatch):
     env = {k: v for k, v in os.environ.items() if k not in ("KODAMA_HOME", "PYTEST_CURRENT_TEST")}
-    r = subprocess.run([sys.executable, "-c", "from dubpoc.core import appdata; appdata.app_dir()"], env=env,
+    r = subprocess.run([sys.executable, "-c", "from kodama_engine.core import appdata; appdata.app_dir()"], env=env,
                        capture_output=True, text=True)
     assert r.returncode != 0 and "RealDataInTest" in r.stderr

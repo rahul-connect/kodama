@@ -5,7 +5,7 @@ emotion. Monorepo:
 
 | Folder | What |
 |---|---|
-| `engine/` | Python engine (package `dubpoc`): prepare, assemble, remix, evaluate, speakers + the GPU worker (`engine/colab/`). Docs: [engine/README.md](engine/README.md) |
+| `engine/` | Python engine (package `kodama_engine`): prepare, assemble, remix, evaluate, speakers + the GPU worker (`engine/colab/`). Docs: [engine/README.md](engine/README.md) |
 | `app/` | Flutter desktop app, Kodama (macOS; Windows experimental). Docs: [app/CLAUDE.md](app/CLAUDE.md) |
 | `docs/` | [Product spec](docs/PRODUCT_SPEC.md), [engine ↔ app API](docs/API.md), [PoC spec](docs/POC_SPEC.md) |
 | `input/ work/ output/ glossary/ settings/` | your data (not in git) |

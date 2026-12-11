@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from dubpoc.providers.remote import ColabGPU
+from kodama_engine.providers.remote import ColabGPU
 
 SESSION = "kodama-smoke"
 

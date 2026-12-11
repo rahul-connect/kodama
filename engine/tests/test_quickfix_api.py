@@ -11,10 +11,10 @@ import soundfile as sf
 from test_api import H, TOKEN, api, client, run, wait_state  # noqa: F401  (fixture)
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import glossary, server
-from dubpoc.core import quickfix, review
-from dubpoc.core import versions as lineversions
-from dubpoc.providers import gpu as gpus
+from kodama_engine import glossary, server
+from kodama_engine.core import quickfix, review
+from kodama_engine.core import versions as lineversions
+from kodama_engine.providers import gpu as gpus
 
 
 def test_quick_fixes_describe_and_versions(api):  # noqa: F811
@@ -145,7 +145,7 @@ def test_worker_take_fixes_change_only_the_fixed_lines_keys():
     a new seed / wider emotion reference / more room gives the fixed line a new key."""
     import sys
 
-    from dubpoc.paths import COLAB_DIR
+    from kodama_engine.paths import COLAB_DIR
 
     sys.path.insert(0, str(COLAB_DIR))
     import colab_worker as w

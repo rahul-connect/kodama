@@ -2,7 +2,7 @@
 
     python fake_llm_run.py prepare --full --video clip.mkv
 
-Replaces dubpoc.llm.ask (the one entry point every LLM step goes through) with answers
+Replaces kodama_engine.llm.ask (the one entry point every LLM step goes through) with answers
 built from the request itself: the dub script repeats the subtitle, short interjections are
 skipped, names come from a fixed list, and speakers alternate between two characters.
 """
@@ -38,7 +38,7 @@ def fake_ask(step, items, render, schema, list_field="lines", **_):
         out = [{"id": it["id"], "character": NAMES[it["id"] % 2], "confidence": "high"} for it in items]
     else:
         raise RuntimeError(f"fake LLM: no answer for {kind} ({step})")
-    from dubpoc import llm  # noqa: PLC0415
+    from kodama_engine import llm  # noqa: PLC0415
 
     llm.LOG.append({"step": step, "provider": "fake/test-llm", "requests": 1})
     return schema.model_validate({list_field: out}), "fake/test-llm"
@@ -49,7 +49,7 @@ def fake_source() -> None:
     "transcription" gives one Japanese segment per speech chunk."""
     import os  # noqa: PLC0415
 
-    from dubpoc import source  # noqa: PLC0415
+    from kodama_engine import source  # noqa: PLC0415
 
     source.DETECT = lambda x: os.environ.get("FAKE_SPOKEN") or None
     source.speech_chunks = lambda x, **_: [(a, min(a + 2.5, len(x) / 16000)) for a in range(0, int(len(x) / 16000) - 1, 3)]
@@ -58,12 +58,12 @@ def fake_source() -> None:
 
 def main() -> None:
     cmd, args = sys.argv[1], sys.argv[2:]
-    from dubpoc import llm  # noqa: PLC0415
+    from kodama_engine import llm  # noqa: PLC0415
 
     llm.ask = fake_ask
     fake_source()
     sys.argv = [cmd, *args]
-    importlib.import_module(f"dubpoc.{cmd}").main()
+    importlib.import_module(f"kodama_engine.{cmd}").main()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Engine ↔ App API — v1
 
-**Status:** implemented in milestone M3 (`engine/src/dubpoc/server.py`, tests in
+**Status:** implemented in milestone M3 (`engine/src/kodama_engine/server.py`, tests in
 `engine/tests/test_api.py`). This file is the **only** interface between `engine/` and `app/`:
 the app uses nothing that is not written here, and the engine never assumes anything about
 the UI. To change the contract, update this file first, then both sides (PRODUCT_SPEC §1.6, §6).
@@ -75,7 +75,7 @@ Job errors (in `job.error` and in `error` events) also use these codes:
 
 `queued → preparing → waiting_gpu → dubbing → assembling → evaluating → done`, plus `paused`,
 `failed` and `partial`. `partial` means a watchable file exists that is dubbed up to `dub_end`.
-The allowed moves are in `engine/src/dubpoc/core/states.py`. In short:
+The allowed moves are in `engine/src/kodama_engine/core/states.py`. In short:
 - Pause from any unfinished state; resume returns to the state the job was paused in.
 - Cancel goes to `failed` with error code `cancelled`. `failed → queued` restarts a job.
 - `done` and `partial` go back to `queued` only for a re-dub.
@@ -88,7 +88,7 @@ Hardware scan, installed components and provider status.
 ```json
 {"os": "macOS 15.6.1", "chip": "Apple M1", "ram_gb": 8, "disk_free_gb": 13,
  "gpu": {"kind": "apple", "name": "Apple M1", "vram_gb": null},
- "components": {"ffmpeg": "7.0", "engine": "0.1.0", "local_tts": false, "python": "3.12.13"},
+ "components": {"ffmpeg": "7.0", "engine": "1.0.0", "local_tts": false, "python": "3.12.13"},
  "providers": {
    "gpu": [{"id": "colab", "status": "ready", "label": "Colab (automatic, your Colab account)",
             "message": "Colab CLI installed (login: `colab sessions` once).",
@@ -294,13 +294,6 @@ and the engine continues it by itself after the reset (checked every minute).
 `{"file": "/Users/me/Movies/Old/Ep 1 [EN dub].mkv"}`: the dubbed video of a `done` / `partial` job was moved; the
 job points at the new place. → the job. `400 bad_request` when the file does not exist or is not an `.mkv`;
 `409 invalid_transition` for other states.
-
-### `POST /v1/output/move` (M7d fixes): move the dubbed videos to another folder
-`{"from": "/Users/me/Movies/AI Dub Studio", "to": "/Users/me/Movies/Kodama"}`: moves every file in `from` into
-`to` (created if needed; a name that exists there gets " (2)"), points the jobs whose `output` / `output_dir` were
-in `from` at `to`, then removes `from` if it is empty (a lone `.DS_Store` counts as empty).
-→ `{"moved": 3, "jobs": 3, "removed": true}`. A missing `from` → `{"moved": 0, "jobs": <n>, "removed": false}`
-(jobs are still re-pointed). The app calls it once, when the user's output folder was the old default.
 
 ### `POST /v1/jobs/{id}/move` (M6b)
 `{"gpu": "colab"}`: a job waiting for its GPU (not yet dubbing) leaves its provider's queue (the Kaggle run is

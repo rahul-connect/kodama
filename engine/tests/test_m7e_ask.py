@@ -9,11 +9,11 @@ import sys
 
 import pytest
 
-from dubpoc import glossary, llm, server
-from dubpoc.core import ask, review, service, voicelib
-from dubpoc.core import versions as lineversions
-from dubpoc.core.states import State
-from dubpoc.paths import COLAB_DIR
+from kodama_engine import glossary, llm, server
+from kodama_engine.core import ask, review, service, voicelib
+from kodama_engine.core import versions as lineversions
+from kodama_engine.core.states import State
+from kodama_engine.paths import COLAB_DIR
 from test_m7e import TOKEN, H, api, eng, working_job  # noqa: F401
 from test_series import VOICES, fake_embed, lib_env, make_clip, voice  # noqa: F401
 
@@ -262,7 +262,7 @@ def test_a_speaker_correction_becomes_a_speaker_change(ep, monkeypatch):
 
 
 def test_ask_uses_the_whole_chain_and_names_the_real_reasons(ep, monkeypatch):
-    from dubpoc.core import service  # noqa: PLC0415
+    from kodama_engine.core import service  # noqa: PLC0415
 
     def down(*a, **kw):
         raise llm.AllFailed("ask kodama: no provider answered", ["Google Gemini's free daily limit is used up",

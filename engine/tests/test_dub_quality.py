@@ -12,11 +12,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from dubpoc import adapt, clarity, glossary, llm
-from dubpoc.core import preflight, review, service
-from dubpoc.core import versions as lineversions
-from dubpoc.core.states import State
-from dubpoc.paths import COLAB_DIR
+from kodama_engine import adapt, clarity, glossary, llm
+from kodama_engine.core import preflight, review, service
+from kodama_engine.core import versions as lineversions
+from kodama_engine.core.states import State
+from kodama_engine.paths import COLAB_DIR
 from test_m7e import H, api, eng, working_job  # noqa: F401
 
 sys.path.insert(0, str(COLAB_DIR))

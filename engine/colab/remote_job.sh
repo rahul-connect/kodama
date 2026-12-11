@@ -9,7 +9,7 @@
 # The results zip goes to <out dir>/<clip>_results.zip.
 #
 # State for whoever polls: <out dir>/remote_state = setup | dubbing | done | failed <reason>.
-# Keys: GEMINI_API_KEY / GROQ_API_KEY are read from /content/.dubpoc_keys if that file exists
+# Keys: GEMINI_API_KEY / GROQ_API_KEY are read from /content/.kodama_keys if that file exists
 # (uploaded on its own by the Mac, never part of the job zip) and the file is deleted at once.
 set -uo pipefail
 SRC=$1; OUT=$2; shift 2
@@ -18,7 +18,7 @@ STATE="$OUT/remote_state"
 cd /content
 state() { echo "$*" > "$STATE"; echo "== remote_state: $*"; }
 
-KEYS=/content/.dubpoc_keys
+KEYS=/content/.kodama_keys
 if [ -f "$KEYS" ]; then  # read now, before anything else can see the file; never echoed
   GEMINI_API_KEY=$(sed -n 's/^GEMINI_API_KEY=//p' "$KEYS"); GROQ_API_KEY=$(sed -n 's/^GROQ_API_KEY=//p' "$KEYS")
   rm -f "$KEYS"

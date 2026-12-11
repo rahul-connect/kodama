@@ -1,9 +1,9 @@
 """Regression test: prepare -> fake-TTS worker -> assemble on a generated 12 s clip.
 
 No GPU and no LLM requests: the LLM is replaced by tests/fake_llm_run.py and the Colab worker
-by tests/fake_worker.py. Everything is written to a temporary data root (DUBPOC_DATA_ROOT),
+by tests/fake_worker.py. Everything is written to a temporary data root (KODAMA_DATA_ROOT),
 so the real input/, work/, output/ and glossary/ are never touched.
-Needs ffmpeg/ffprobe, and the Silero VAD model (downloaded once to ~/.cache/dubpoc/models).
+Needs ffmpeg/ffprobe, and the Silero VAD model (downloaded once to ~/.cache/kodama/models).
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def make_clip(d: Path) -> Path:
 
 def run(cmd: list[str], data: Path) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GROQ_API_KEY")}
-    env.update(DUBPOC_DATA_ROOT=str(data), DRIVE_DIR=str(data / "drive"), PYTHONUNBUFFERED="1")
+    env.update(KODAMA_DATA_ROOT=str(data), DRIVE_DIR=str(data / "drive"), PYTHONUNBUFFERED="1")
     r = subprocess.run([sys.executable, *cmd], cwd=data, env=env, capture_output=True, text=True)
     assert r.returncode == 0, f"{' '.join(cmd[:2])} failed:\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}"
     return r.stdout
@@ -118,13 +118,13 @@ def test_output_tracks(pipeline):
     # video copied, not re-encoded
     assert [s["codec_name"] for s in by(out, "video")] == [s["codec_name"] for s in by(src, "video")]
 
-    # audio: AI dub first and default, then every original track unchanged
+    # audio: dub first and default, then every original track unchanged
     a = by(out, "audio")
     assert len(a) == len(by(src, "audio")) + 1
     assert tag(a[0], "title") == DUB and tag(a[0], "language") == "eng" and a[0]["disposition"]["default"] == 1
     assert tag(a[1], "title") == "Japanese" and tag(a[1], "language") == "jpn" and a[1]["disposition"]["default"] == 0
 
-    # subtitles: AI dub first and default, then the original track
+    # subtitles: dub first and default, then the original track
     s = by(out, "subtitle")
     assert len(s) == len(by(src, "subtitle")) + 1
     assert tag(s[0], "title") == DUB and s[0]["disposition"]["default"] == 1

@@ -15,10 +15,10 @@ import pytest
 import soundfile as sf
 from test_api import H, TOKEN, client, run  # noqa: F401
 
-from dubpoc import glossary, server
-from dubpoc.core import series as seriesmod
-from dubpoc.core import voicelib
-from dubpoc.paths import COLAB_DIR
+from kodama_engine import glossary, server
+from kodama_engine.core import series as seriesmod
+from kodama_engine.core import voicelib
+from kodama_engine.paths import COLAB_DIR
 
 SR = 16000
 VOICES = {"Takamura": 140.0, "Ippo": 260.0, "Aoki": 520.0, "Announcer": 900.0}
@@ -110,16 +110,20 @@ def test_glossary_merge_keeps_the_better_tested_spelling():
     assert m["aliases"] == ["Hajime no Ippo New Challenger"]
 
 
-def test_repo_glossary_is_one_series():
-    from dubpoc.paths import DATA_ROOT
-
-    g = DATA_ROOT / "glossary"
-    if not (g / "hajime-no-ippo.json").exists():
-        pytest.skip("no repo glossary in this data root")
-    assert not (g / "hajime-no-ippo-new-challenger.json").exists()
-    data = json.loads((g / "hajime-no-ippo.json").read_text())
-    assert "Hajime no Ippo New Challenger" in data["aliases"]
-    assert data["names"]["Aoki"]["tts"] == "Aohki" and data["names"]["Itagaki"]
+def test_an_empty_or_missing_glossary_folder_works(tmp_path, monkeypatch):
+    """glossary/ holds the user's own files (gitignored): a fresh clone has only its README, a release build none."""
+    for gdir in (tmp_path / "empty", tmp_path / "missing"):
+        if gdir.name == "empty":
+            gdir.mkdir()
+            (gdir / "README.md").write_text("Your own glossaries go here.")
+        monkeypatch.setattr(glossary, "GLOSSARY_DIR", gdir)
+        assert glossary.known_series() == []
+        assert glossary.series_for("Hajime_no_Ippo_S03E02") == "Hajime no Ippo"  # a new series, from the name
+        g = glossary.load("Hajime_no_Ippo_S03E02")
+        assert g["names"] == {} and g["extracted"] == []
+        p = glossary.save("Hajime_no_Ippo_S03E02", g)
+        assert p.parent == gdir and p.exists()
+        assert [s["name"] for s in glossary.known_series()] == [g["series"]]
 
 
 def test_guess_file_name_then_llm(lib_env, monkeypatch):
@@ -297,8 +301,8 @@ def test_series_and_voices_api(lib_env):
 
 
 def test_job_option_series_goes_to_prepare():
-    from dubpoc.core import runner
-    from dubpoc.core.store import Job
+    from kodama_engine.core import runner
+    from kodama_engine.core.store import Job
 
     j = Job.__new__(Job)
     j.file, j.options = "/v/Fighting_Spirit_03.mkv", {"full": True, "series": "Hajime no Ippo"}
@@ -325,7 +329,7 @@ def test_rename_character_for_the_series_shows_everywhere(lib_env, monkeypatch):
     """v1 final, Fix → Wrong voice → Rename character: series-wide, also a character with no saved voice yet."""
     from types import SimpleNamespace
 
-    from dubpoc.core import review, service
+    from kodama_engine.core import review, service
 
     monkeypatch.setattr(review, "series", lambda j: {"id": "s_x", "name": "Hajime no Ippo"})
     voicelib.rename("Hajime no Ippo", "Announcer", "Opponent's coach", create=True)  # no clips of him yet

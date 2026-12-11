@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PickedDesktop extends Desktop {
@@ -37,8 +38,9 @@ Future<void> waitFor(WidgetTester t, bool Function() ok, Duration max, {String w
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const video = String.fromEnvironment('KODAMA_E2E_VIDEO',
-      defaultValue: '/Users/someone/Desktop/anime-dub-poc/input/Hajime_no_Ippo_sample.mkv');
+  // the 1330 test clip in the repo's input/ (run from app/), or --dart-define=KODAMA_E2E_VIDEO=<path>
+  const given = String.fromEnvironment('KODAMA_E2E_VIDEO');
+  final video = given.isNotEmpty ? given : p.join(Directory.current.parent.path, 'input', 'Hajime_no_Ippo_sample.mkv');
 
   testWidgets('dub the 1330 clip from the app on Colab', (t) async {
     expect(File(video).existsSync(), isTrue, reason: 'no test video at $video');
@@ -46,7 +48,7 @@ void main() {
     final sp = await SharedPreferences.getInstance();
     final c = ProviderContainer(overrides: [
       sharedPrefsProvider.overrideWithValue(sp),
-      desktopProvider.overrideWithValue(const PickedDesktop(video)),
+      desktopProvider.overrideWithValue(PickedDesktop(video)),
     ]);
     await c.read(prefsProvider.notifier).setGpu('colab');
     final sup = c.read(engineSupervisorProvider);

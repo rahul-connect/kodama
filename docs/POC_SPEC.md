@@ -1,7 +1,7 @@
-# Anime AI Dub — Proof of Concept (SPEC)
+# Kodama — the original proof of concept (SPEC)
 
 ## Goal
-Take a downloaded Japanese anime episode (e.g. Hajime no Ippo S3) and produce a short test clip (3–5 min) with an **English AI dub track** where each line:
+Take a downloaded Japanese anime episode (e.g. Hajime no Ippo S3) and produce a short test clip (3–5 min) with an **English dub track** where each line:
 - sounds like the **original Japanese voice actor** (zero-shot voice cloning),
 - carries the **same emotion** as the original line (shouting, crying, whispering…),
 - **fits the same time slot** as the original line,
@@ -31,7 +31,7 @@ anime-dub-poc/
   .env                      # GEMINI_API_KEY=... (I create this)
   pyproject.toml
   input/                    # I put the episode here (+ .srt/.ass if subs are external)
-  src/dubpoc/
+  src/kodama_engine/
     prepare.py
     subtitles.py
     adapt.py                # Gemini dub-script adaptation
@@ -90,7 +90,7 @@ CLI: `uv run prepare --start 00:05:00 --duration 240 [--video input/x.mkv] [--su
 CLI: `uv run assemble [--results output/results.zip]`
 - Unzip results; mux with ffmpeg into `output/<name>_dubbed.mkv`:
   - video from `clip_video.mp4` (copy, no re-encode),
-  - audio track 1: English AI dub (default, language `eng`, title "English (AI dub)"),
+  - audio track 1: English dub (default, language `eng`, title "English (AI dub)"),
   - audio track 2: original Japanese (language `jpn`),
   - English subtitle track (clip-relative).
 - Print a short quality report from `report.json`: lines over-stretched, lines with short references, skipped lines.

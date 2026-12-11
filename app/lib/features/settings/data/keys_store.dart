@@ -11,17 +11,11 @@ part 'keys_store.g.dart';
 /// Windows Credential Manager, the encrypted values in the app's folder). Nowhere else. Names match `PUT /v1/keys`.
 ///
 /// M8b: every key is in ONE Keychain item ("keys", a JSON map), read once per run and kept in memory, so macOS asks
-/// at most once (it asks per item). The per-key items of earlier versions ("key.gemini", …, also the old
-/// "AIDubStudio" ones) are moved into it on the first read and deleted once the new item reads back.
+/// at most once (it asks per item). The per-key items of earlier versions ("key.gemini", …) are moved into it on the
+/// first read and deleted once the new item reads back.
 class KeysStore {
-  KeysStore([FlutterSecureStorage? storage, FlutterSecureStorage? legacy])
-    : _s = storage ?? FlutterSecureStorage(mOptions: optionsFor(Platform.environment)),
-      // The old items exist only on macOS (the Keychain service name changed). Elsewhere both would be the same
-      // store, and the migration would delete what it just read. Never with $KODAMA_HOME (a separate set of items).
-      _legacy = legacy ??
-          (storage == null && Platform.isMacOS && homeAccount(Platform.environment) == null
-              ? const FlutterSecureStorage(mOptions: _oldOptions)
-              : null);
+  KeysStore([FlutterSecureStorage? storage])
+    : _s = storage ?? FlutterSecureStorage(mOptions: optionsFor(Platform.environment));
 
   /// `$KODAMA_HOME` isolates the keys too: their own Keychain items ("Kodama (home 1a2b3c4d)"), never the real ones.
   static String? homeAccount(Map<String, String> env) {
@@ -41,10 +35,7 @@ class KeysStore {
 
   // The login keychain: no keychain-access-groups entitlement or provisioning profile needed.
   static const _options = MacOsOptions(usesDataProtectionKeychain: false, accountName: 'Kodama');
-  // Before the M7a rename the items were under "AIDubStudio": moved to "Kodama" on the first read.
-  static const _oldOptions = MacOsOptions(usesDataProtectionKeychain: false, accountName: 'AIDubStudio');
   static const item = 'keys';
-  final FlutterSecureStorage? _legacy;
 
   /// Language-model keys (M7d) and the Kaggle token. Names match `PUT /v1/keys`.
   static const llmNames = ['gemini', 'groq', 'openai', 'anthropic', 'openrouter', 'custom'];
@@ -100,25 +91,23 @@ class KeysStore {
   Future<Map<String, String>> _load() async {
     if (_cache != null) return _cache!;
     final keys = _decode(await _s.read(key: item));
-    final moved = <(FlutterSecureStorage, String)>[];
-    for (final st in [_s, ?_legacy]) {
-      for (final n in names) {
-        try {
-          final v = await st.read(key: 'key.$n');
-          if (v == null) continue;
-          if (!keys.containsKey(n) && v.trim().isNotEmpty) keys[n] = v.trim(); // the newest store wins: read first
-          moved.add((st, n));
-        } catch (_) {
-          // an old item that cannot be read (e.g. access denied): the user can enter the key again in Settings
-        }
+    final moved = <String>[];
+    for (final n in names) {
+      try {
+        final v = await _s.read(key: 'key.$n');
+        if (v == null) continue;
+        if (!keys.containsKey(n) && v.trim().isNotEmpty) keys[n] = v.trim(); // the combined item wins
+        moved.add(n);
+      } catch (_) {
+        // an old item that cannot be read (e.g. access denied): the user can enter the key again in Settings
       }
     }
     if (moved.isNotEmpty) {
       try {
         await _save(keys);
         final back = _decode(await _s.read(key: item));
-        for (final (st, n) in moved) {
-          if (keys[n] == null || back[n] == keys[n]) await st.delete(key: 'key.$n');
+        for (final n in moved) {
+          if (keys[n] == null || back[n] == keys[n]) await _s.delete(key: 'key.$n');
         }
       } catch (_) {
         // the combined item could not be written / read back: the old items stay, nothing is lost
@@ -137,16 +126,14 @@ class KeysStore {
     }
   }
 
-  /// Uninstall: every item of this app (and the old per-key / "AIDubStudio" ones). Never throws.
+  /// Uninstall: every item of this app (also the old per-key ones). Never throws.
   Future<void> deleteAll() async {
     _cache = null;
-    for (final st in [_s, ?_legacy]) {
-      for (final k in [item, for (final n in names) 'key.$n']) {
-        try {
-          await st.delete(key: k);
-        } catch (_) {
-          // gone already, or access refused: nothing more the app can do
-        }
+    for (final k in [item, for (final n in names) 'key.$n']) {
+      try {
+        await _s.delete(key: k);
+      } catch (_) {
+        // gone already, or access refused: nothing more the app can do
       }
     }
   }

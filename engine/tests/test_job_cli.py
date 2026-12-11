@@ -22,13 +22,13 @@ def env(tmp_path):
     data = tmp_path / "data"
     (data / "input").mkdir(parents=True)
     e = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GROQ_API_KEY")}
-    e.update(DUBPOC_DATA_ROOT=str(data), KODAMA_HOME=str(tmp_path / "appdata"), DRIVE_DIR=str(tmp_path / "drive"),
-             DUBPOC_STEP_RUNNER=str(HERE / "fake_llm_run.py"))
+    e.update(KODAMA_DATA_ROOT=str(data), KODAMA_HOME=str(tmp_path / "appdata"), DRIVE_DIR=str(tmp_path / "drive"),
+             KODAMA_STEP_RUNNER=str(HERE / "fake_llm_run.py"))
     return {"data": data, "env": e, "tmp": tmp_path}
 
 
 def job(env, *args, ok=True):
-    r = subprocess.run([sys.executable, "-m", "dubpoc.jobcli", *args], cwd=env["data"], env=env["env"],
+    r = subprocess.run([sys.executable, "-m", "kodama_engine.jobcli", *args], cwd=env["data"], env=env["env"],
                        capture_output=True, text=True)
     assert (r.returncode == 0) == ok, r.stdout[-3000:] + r.stderr[-3000:]
     return r.stdout + r.stderr

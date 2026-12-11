@@ -9,10 +9,10 @@ import re
 from test_api import H, TOKEN, api, client, run, wait_state  # noqa: F401  (fixture)
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import glossary, server
-from dubpoc.core import progress, review, timings
-from dubpoc.core.states import State
-from dubpoc.providers import gpu as gpus
+from kodama_engine import glossary, server
+from kodama_engine.core import progress, review, timings
+from kodama_engine.core.states import State
+from kodama_engine.providers import gpu as gpus
 
 
 def test_review_flow(api):  # noqa: F811

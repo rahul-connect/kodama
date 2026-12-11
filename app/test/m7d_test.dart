@@ -368,8 +368,7 @@ void main() {
       final support = p.join(tmp.path, 'Application Support', 'Kodama');
       File(p.join(support, 'runtime', 'venv', 'x')).createSync(recursive: true);
       File(p.join(support, 'jobs.db')).writeAsBytesSync(List.filled(1000, 1));
-      Link(p.join(tmp.path, 'Application Support', 'AIDubStudio')).createSync(support);
-      File(p.join(tmp.path, 'home', '.cache', 'dubpoc', 'models', 'silero_vad.onnx')).createSync(recursive: true);
+      File(p.join(tmp.path, 'home', '.cache', 'kodama', 'models', 'silero_vad.onnx')).createSync(recursive: true);
       final movies = File(p.join(tmp.path, 'home', 'Movies', 'Kodama', 'ep [EN dub].mkv'))..createSync(recursive: true);
       SharedPreferences.setMockInitialValues({'output_dir': '/x', 'setup_done': true});
       final prefs = await SharedPreferences.getInstance();
@@ -386,8 +385,7 @@ void main() {
       expect(stopped, isTrue);
       expect(api.calls, contains('env cache kaggle delete'));
       expect(Directory(support).existsSync(), isFalse);
-      expect(Link(p.join(tmp.path, 'Application Support', 'AIDubStudio')).existsSync(), isFalse);
-      expect(Directory(p.join(tmp.path, 'home', '.cache', 'dubpoc')).existsSync(), isFalse);
+      expect(Directory(p.join(tmp.path, 'home', '.cache', 'kodama')).existsSync(), isFalse);
       expect(keys.deleted, isTrue);
       expect(prefs.getKeys(), isEmpty);
       expect(movies.existsSync(), isTrue);

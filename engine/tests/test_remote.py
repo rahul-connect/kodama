@@ -14,11 +14,11 @@ import fake_worker
 import pytest
 from test_pipeline import make_clip
 
-from dubpoc.core import runner as runner_mod
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers import remote
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers import remote
 
 HERE = Path(__file__).resolve().parent
 
@@ -82,8 +82,8 @@ def setup(tmp_path, monkeypatch):
     data = tmp_path / "data"
     (data / "input").mkdir(parents=True)
     monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
-    monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(data))
+    monkeypatch.setenv("KODAMA_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(runner_mod, "DATA_ROOT", data)
@@ -163,7 +163,7 @@ def test_keyless_gpu_gets_rewrites_from_the_mac(setup, monkeypatch):
             "spoken_now_s": 2.0, "min_words": 1, "max_words": 3, "ideal_words": 3, "previous": "", "next": ""}]
     prov = FakeRemote("kaggle", [["setup", "dubbing", "done"], ["setup", "dubbing", "done"]], keys_on_gpu=False,
                       requests=req)
-    from dubpoc import rewrite_requests
+    from kodama_engine import rewrite_requests
 
     asked = []
     monkeypatch.setattr(rewrite_requests, "answer",
@@ -242,7 +242,7 @@ def test_step_output_after_non_ascii_log(setup):
 
 def test_colab_units_measured_from_balance(setup, monkeypatch):
     """Colab's own balance before/after a run is what counts; units/hour is only the fallback."""
-    from dubpoc.core.usage import Meter
+    from kodama_engine.core.usage import Meter
 
     store, use = setup
     prov = FakeRemote("colab", [["setup", "dubbing", "done"], ["setup", "dubbing", "done"]])

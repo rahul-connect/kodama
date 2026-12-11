@@ -4,7 +4,6 @@ import UserNotifications
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
-    PrefsMigration.run()  // before any plugin reads the settings
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
     // Same limits as lib/app/window.dart (AppWindow.minSize / startSize).
@@ -194,31 +193,6 @@ final class MenuTarget: NSObject {
 
   @objc func quit() { Background.send("quit") }
 }
-/// M7a rename (AI Dub Studio → Kodama): the bundle id changed, so macOS keeps the old settings under the old id.
-/// Copy them over once, before Flutter reads them. The output folder is left at the new default (~/Movies/Kodama)
-/// when it was the old default; files already in ~/Movies/AI Dub Studio stay where they are.
-enum PrefsMigration {
-  // Newest first: the M7a build used a placeholder id before the GitHub user name was set.
-  static let oldDomains = ["io.github.your-username.kodama", "com.aidubstudio.aidubStudio"]
-  static let doneKey = "flutter.migrated_from_ai_dub_studio"
-
-  static func run() {
-    if KodamaHome.dir != nil { return }  // $KODAMA_HOME: the settings live in its own file, nothing to copy
-    let d = UserDefaults.standard
-    if d.object(forKey: doneKey) != nil { return }
-    let oldOutput = NSHomeDirectory() + "/Movies/AI Dub Studio"
-    for name in oldDomains {
-      guard let old = d.persistentDomain(forName: name), !old.isEmpty else { continue }
-      for (k, v) in old where k.hasPrefix("flutter.") && k != doneKey && d.object(forKey: k) == nil {
-        if k == "flutter.output_dir", (v as? String) == oldOutput { continue }
-        d.set(v, forKey: k)
-      }
-      break
-    }
-    d.set(true, forKey: doneKey)
-  }
-}
-
 /// M7d: local notifications ("continues now", "dub finished") through UserNotifications, no plugin.
 /// Channel "kodama/notify": status → "granted" | "denied" | "not_asked"; request → Bool (macOS asks once; the app
 /// shows its own explainer first, docs/PERMISSIONS.md); show {title, body}. A refusal only turns notifications off.

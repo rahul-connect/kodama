@@ -227,16 +227,6 @@ class FakeEngineApi implements EngineApi {
     return Job.fromJson(j);
   }
 
-  /// (from, to) of every POST /v1/output/move.
-  final List<(String, String)> outputMoves = [];
-  int movedFiles = 0;
-
-  @override
-  Future<int> moveOutputs(String from, String to) async {
-    outputMoves.add((from, to));
-    return movedFiles;
-  }
-
   @override
   Future<String> jobLog(String id) async {
     calls.add('log $id');

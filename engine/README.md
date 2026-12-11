@@ -4,7 +4,7 @@ The Python engine of the monorepo (see `../CLAUDE.md`). Run every command from t
 repository root; data folders (`input/`, `work/`, `output/`, `glossary/`, `settings/`, `.env`)
 live there too.
 
-Takes a Japanese anime episode and makes a short clip with an **English AI dub track**.
+Takes a Japanese anime episode and makes a short clip with an **English dub track**.
 Each line is voice-cloned from the original actor (IndexTTS2), carries the original
 emotion, is fitted to the original timing, and sits on the original music/SFX.
 
@@ -323,7 +323,7 @@ Options:
 
 Models used:
 - Whisper (about 1.6 GB) downloads once, to `~/.cache/huggingface`.
-- The VAD and speaker models (28 MB together) download to `~/.cache/dubpoc/models`.
+- The VAD and speaker models (28 MB together) download to `~/.cache/kodama/models`.
 - Nothing installs PyTorch. mlx-whisper's unused torch dependency is excluded in
   the root `pyproject.toml` (uv workspace overrides only work there).
 
@@ -568,14 +568,14 @@ on full episodes with `--judge --window ...`.
 ## Layout
 
 ```
-engine/src/dubpoc/prepare.py      # step 1 CLI (per-clip folder + <clip>_job.zip)
-engine/src/dubpoc/subtitles.py    # find / extract / clean / split subtitles
-engine/src/dubpoc/adapt.py        # Gemini dub script (word budget from Japanese speech) + overrides
-engine/src/dubpoc/glossary.py     # per-series name glossary (Gemini extraction, merge of Colab checks)
-engine/src/dubpoc/paths.py        # where code (ENGINE_ROOT, COLAB_DIR) and data (DATA_ROOT) live
-engine/src/dubpoc/clips.py        # clip ids, folders, file names
-engine/src/dubpoc/assemble.py     # step 3 CLI
-engine/src/dubpoc/evaluate.py     # step 4 CLI (+ evalaudio.py, evaljudge.py)
+engine/src/kodama_engine/prepare.py      # step 1 CLI (per-clip folder + <clip>_job.zip)
+engine/src/kodama_engine/subtitles.py    # find / extract / clean / split subtitles
+engine/src/kodama_engine/adapt.py        # Gemini dub script (word budget from Japanese speech) + overrides
+engine/src/kodama_engine/glossary.py     # per-series name glossary (Gemini extraction, merge of Colab checks)
+engine/src/kodama_engine/paths.py        # where code (ENGINE_ROOT, COLAB_DIR) and data (DATA_ROOT) live
+engine/src/kodama_engine/clips.py        # clip ids, folders, file names
+engine/src/kodama_engine/assemble.py     # step 3 CLI
+engine/src/kodama_engine/evaluate.py     # step 4 CLI (+ evalaudio.py, evaljudge.py)
 engine/colab/colab_worker.py      # all GPU logic (copied into each job zip)
 engine/colab/vad.py               # Silero VAD, shared by prepare / worker / evaluator
 engine/colab/speaker_embed.py     # WeSpeaker embeddings + speaker clustering, shared by worker / evaluator

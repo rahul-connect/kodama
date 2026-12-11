@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from dubpoc.core.events import EventBus
-from dubpoc.core.states import STAGES, TRANSITIONS, InvalidTransition, State
-from dubpoc.core.store import Store
-from dubpoc.core.usage import Meter, period_start
-from dubpoc.providers import gpu as gpus
+from kodama_engine.core.events import EventBus
+from kodama_engine.core.states import STAGES, TRANSITIONS, InvalidTransition, State
+from kodama_engine.core.store import Store
+from kodama_engine.core.usage import Meter, period_start
+from kodama_engine.providers import gpu as gpus
 
 S = State
 

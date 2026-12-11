@@ -1,6 +1,6 @@
 # Kodama — monorepo
 
-Turns a user's video into an English AI dub (voice and emotion of each character kept).
+Turns a user's video into an English dub (voice and emotion of each character kept).
 The product spec is `docs/PRODUCT_SPEC.md`. Work on **one milestone per session** (§7) and read
 the relevant spec section first.
 
@@ -8,13 +8,16 @@ the relevant spec section first.
 
 | Path | What it is |
 |---|---|
-| `engine/` | Python engine, package `dubpoc` (uv workspace member). The Mac-side CLI: `prepare`, `assemble`, `remix`, `evaluate`, `speakers`, `gemini-check`, `job`, and the API server `engine serve`. Also the GPU worker in `engine/colab/`. See `engine/CLAUDE.md`. |
+| `engine/` | Python engine, package `kodama_engine` (uv workspace member). The Mac-side CLI: `prepare`, `assemble`, `remix`, `evaluate`, `speakers`, `gemini-check`, `job`, and the API server `engine serve`. Also the GPU worker in `engine/colab/`. See `engine/CLAUDE.md`. |
 | `app/` | Flutter macOS app (M4): starts the engine, keys in the Keychain, library/queue with live progress. No dubbing logic. See `app/CLAUDE.md`. |
-| `docs/PRODUCT_SPEC.md` | What we build, principles, milestones. |
+| `docs/PRODUCT_SPEC.md` | What we build (v1 = 1.0.0, as it is), principles, milestone status. |
+| `docs/HISTORY.md` | Every finished milestone in detail (moved out of the spec). |
+| `docs/ACKNOWLEDGEMENTS.md` | Every model and tool, its licence and link; licence flags; weights are only downloaded at runtime. |
+| `LICENSE` | MIT (Kodama's own code). |
 | `docs/API.md` | The engine ↔ app contract (v1, implemented in M3). |
 | `docs/PERMISSIONS.md` | M7d: every system / Google prompt, when and how often, the Kodama screen before it, what happens on a refusal; the Keychain signing trade-off. |
 | `docs/POC_SPEC.md` | The original proof-of-concept spec (history). |
-| `input/ work/ output/ glossary/ settings/ .env` | User data at the repo root (gitignored, except `glossary/`). **Never delete or rewrite these** as part of code changes. |
+| `input/ work/ output/ glossary/*.json settings/ .env` | User data at the repo root (all gitignored; `glossary/README.md` is the only tracked file there). **Never delete or rewrite these** as part of code changes. |
 
 ## The one rule between engine and app
 

@@ -24,7 +24,7 @@ Not a prompt, but a privacy rule. The language model gets subtitle lines for the
 the user presses "What happened?"** on a failed job, the last step's relevant log lines (≤ 40) and the job's plain
 error. Before sending, the engine removes every key set in it and known key / token shapes (Bearer, `AIza…`, `gsk_…`,
 `sk-…`, `ya29.…`, `token=…`), emails, file paths, web addresses, long ids and the video's and user's names
-(`engine/src/dubpoc/core/explain.py`, tests in `engine/tests/test_m7e.py`). The sheet says it was explained by the
+(`engine/src/kodama_engine/core/explain.py`, tests in `engine/tests/test_m7e.py`). The sheet says it was explained by the
 user's language model and "What was sent" shows exactly those lines. Without a language model nothing is sent and the
 plain message is shown.
 

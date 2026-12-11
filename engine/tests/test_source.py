@@ -20,7 +20,7 @@ import pytest
 import fake_worker
 from test_pipeline import CLIP_S, SUBS, decode, probe, srt_time
 
-from dubpoc import source
+from kodama_engine import source
 
 HERE = Path(__file__).resolve().parent
 pytestmark = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg")
@@ -54,7 +54,7 @@ def make(d: Path, name: str, audio: list[str | None], subs: list[tuple[str | Non
 
 def run(cmd: list[str], data: Path, spoken: str | None = None, ok: bool = True) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GROQ_API_KEY", "FAKE_SPOKEN")}
-    env.update(DUBPOC_DATA_ROOT=str(data), DRIVE_DIR=str(data / "drive"), PYTHONUNBUFFERED="1")
+    env.update(KODAMA_DATA_ROOT=str(data), DRIVE_DIR=str(data / "drive"), PYTHONUNBUFFERED="1")
     if spoken:
         env["FAKE_SPOKEN"] = spoken
     r = subprocess.run([sys.executable, str(HERE / "fake_llm_run.py"), *cmd], cwd=data, env=env, capture_output=True,
@@ -77,7 +77,7 @@ def subtitle_text(mkv: Path, n: int) -> str:
 def data(tmp_path, monkeypatch):
     d = tmp_path / "data"
     (d / "input").mkdir(parents=True)
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(d))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(d))
     monkeypatch.setattr(source, "SPEECH", lambda x: [(0.0, len(x) / source.SR)])  # the test audio is noise: all "speech"
     return d
 
@@ -249,14 +249,14 @@ def test_subtitles_only_for_english_speech(data):
 def test_source_api_and_a_subtitles_only_job(tmp_path, monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
 
-    from dubpoc import server
-    from dubpoc.core import runner as runner_mod
-    from dubpoc.core import service
+    from kodama_engine import server
+    from kodama_engine.core import runner as runner_mod
+    from kodama_engine.core import service
 
     data = tmp_path / "data"
     monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
-    monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(data))
+    monkeypatch.setenv("KODAMA_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     for m in (runner_mod, service, server):
         monkeypatch.setattr(m, "DATA_ROOT", data)
@@ -302,14 +302,14 @@ def test_source_api_and_a_subtitles_only_job(tmp_path, monkeypatch):
 
 
 def test_english_only_job_fails_with_a_plain_reason(tmp_path, monkeypatch):
-    from dubpoc.core import runner as runner_mod
-    from dubpoc.core.states import State
-    from dubpoc.core.store import Store
+    from kodama_engine.core import runner as runner_mod
+    from kodama_engine.core.states import State
+    from kodama_engine.core.store import Store
 
     data = tmp_path / "data"
     monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
-    monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(data))
+    monkeypatch.setenv("KODAMA_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.setenv("FAKE_SPOKEN", "en")
     monkeypatch.setattr(runner_mod, "DATA_ROOT", data)
     v = make(data / "input", "Eng_show", ["eng"], [])

@@ -1,12 +1,12 @@
-# Kodama monorepo. uv workspace: the Python engine lives in engine/ (package `dubpoc`);
+# Kodama monorepo. uv workspace: the Python engine lives in engine/ (package `kodama_engine`);
 # app/ is the Flutter UI (not a Python project). Run everything from this folder:
 #   uv run prepare | assemble | remix | evaluate | speakers | gemini-check
 #   uv run pytest
 [project]
 name = "kodama"
-version = "0.1.0"
+version = "1.0.0"
 requires-python = ">=3.11"
-dependencies = ["dubpoc"]
+dependencies = ["kodama-engine"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -19,7 +19,7 @@ package = false
 override-dependencies = ["torch; sys_platform == 'never'"]
 
 [tool.uv.sources]
-dubpoc = { workspace = true }
+kodama-engine = { workspace = true }
 
 [tool.uv.workspace]
 members = ["engine"]

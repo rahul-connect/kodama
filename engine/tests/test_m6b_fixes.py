@@ -11,10 +11,10 @@ import numpy as np
 import pytest
 from test_series import lib_env  # noqa: F401
 
-from dubpoc import assemble, characters, glossary, llm, source
-from dubpoc.core import service
-from dubpoc.core.states import State as S
-from dubpoc.core.store import Store
+from kodama_engine import assemble, characters, glossary, llm, source
+from kodama_engine.core import service
+from kodama_engine.core.states import State as S
+from kodama_engine.core.store import Store
 
 
 def _wav(path: Path, seconds: float, value: int) -> None:

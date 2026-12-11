@@ -9,11 +9,11 @@ import json
 from test_api import H, TOKEN, api, client, run, wait_state  # noqa: F401  (fixture)
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import adapt, glossary, server
-from dubpoc.core import review, service
-from dubpoc.core.runner import prepare_args
-from dubpoc.core.store import Job
-from dubpoc.providers import gpu as gpus
+from kodama_engine import adapt, glossary, server
+from kodama_engine.core import review, service
+from kodama_engine.core.runner import prepare_args
+from kodama_engine.core.store import Job
+from kodama_engine.providers import gpu as gpus
 
 KEYS = ("dub_text", "tts_text", "skip", "character", "borrow_s", "emotion_hint")
 
@@ -45,7 +45,7 @@ def test_kept_lines_never_reach_the_language_model(tmp_path, monkeypatch):
 
 
 def test_a_fix_redub_keeps_the_script_and_improve_writes_again():
-    from dubpoc.core.states import State
+    from kodama_engine.core.states import State
 
     j = Job(id="j_x", file="/v.mkv", state=State.QUEUED, clip_id="c", options={"full": True}, progress={"fixes": True})
     assert "--keep-script" in prepare_args(j) and "--redo-weak" not in prepare_args(j)
@@ -124,8 +124,8 @@ def test_applying_fixes_with_the_best_model_busy_changes_only_the_fixed_lines(ap
 
 
 def test_a_failed_redub_leaves_the_queued_fixes_for_apply(tmp_path):
-    from dubpoc.core.states import State
-    from dubpoc.core.store import Store
+    from kodama_engine.core.states import State
+    from kodama_engine.core.store import Store
 
     st = Store()
     from test_m7e import working_job

@@ -15,8 +15,6 @@ import 'app/router.dart';
 import 'core/engine/engine_providers.dart';
 import 'core/platform/background.dart';
 import 'core/prefs/app_prefs.dart';
-import 'core/prefs/output_move.dart';
-import 'features/queue/application/queue_controller.dart';
 import 'core/uninstall.dart';
 import 'core/prefs/file_prefs.dart';
 import 'features/settings/data/keys_store.dart';
@@ -40,9 +38,6 @@ Future<void> main(List<String> args) async {
   unawaited(container.read(engineSupervisorProvider).start());
   container.listen(keyHandoverProvider, (_, _) {}); // keys go to every engine that comes up
   container.read(backgroundControllerProvider); // M8c: menu bar / tray, keep running when the window closes
-  container.listen(outputMoveProvider, (_, next) {
-    if ((next.value ?? 0) > 0) container.invalidate(queueProvider); // the jobs point at the new paths
-  }); // once: dubs from the old default folder into ~/Movies/Kodama
   runApp(UncontrolledProviderScope(container: container, child: const KodamaApp()));
 }
 

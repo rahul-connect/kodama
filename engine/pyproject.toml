@@ -1,5 +1,5 @@
 [project]
-name = "dubpoc"
+name = "kodama-engine"
 version = "1.0.0"
 description = "Kodama engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
 readme = "README.md"
@@ -12,25 +12,25 @@ dependencies = [
     "numpy>=2.0",
     "soundfile>=0.12",
     "onnxruntime>=1.20",
-    # speech-to-text on this computer (dubpoc.stt): mlx-whisper on Apple Silicon, faster-whisper (CPU) elsewhere
+    # speech-to-text on this computer (kodama_engine.stt): mlx-whisper on Apple Silicon, faster-whisper (CPU) elsewhere
     "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "faster-whisper>=1.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "aiohttp>=3.9",
 ]
 
 [project.scripts]
-prepare = "dubpoc.prepare:main"
-assemble = "dubpoc.assemble:main"
-gemini-check = "dubpoc.adapt:check_main"
-evaluate = "dubpoc.evaluate:main"
-remix = "dubpoc.remix:main"
-speakers = "dubpoc.speakers:main"
-job = "dubpoc.jobcli:main"
-engine = "dubpoc.enginecli:main"
+prepare = "kodama_engine.prepare:main"
+assemble = "kodama_engine.assemble:main"
+gemini-check = "kodama_engine.adapt:check_main"
+evaluate = "kodama_engine.evaluate:main"
+remix = "kodama_engine.remix:main"
+speakers = "kodama_engine.speakers:main"
+job = "kodama_engine.jobcli:main"
+engine = "kodama_engine.enginecli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/dubpoc"]
+packages = ["src/kodama_engine"]

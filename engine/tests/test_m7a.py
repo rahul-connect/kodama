@@ -8,12 +8,12 @@ from collections import namedtuple
 from test_api import H, TOKEN, api, client  # noqa: F401  (fixture)
 from test_remote import setup  # noqa: F401  (fixture)
 
-from dubpoc import server
-from dubpoc.core import runner as runner_mod
-from dubpoc.core.appdata import logs_dir
-from dubpoc.core.events import ErrorInfo, plain, public_error
-from dubpoc.core.runner import KNOWN
-from dubpoc.core.store import Store
+from kodama_engine import server
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core.appdata import logs_dir
+from kodama_engine.core.events import ErrorInfo, plain, public_error
+from kodama_engine.core.runner import KNOWN
+from kodama_engine.core.store import Store
 
 
 def test_plain_removes_paths_ids_and_commands():
@@ -88,15 +88,3 @@ def test_errors_and_the_job_log_over_the_api(api):  # noqa: F811
 
     asyncio.run(go())
 
-
-def test_the_old_app_data_folder_moves_to_kodama(tmp_path):
-    from dubpoc.core import appdata
-    old = tmp_path / "AIDubStudio"
-    (old / "voices" / "hajime-no-ippo").mkdir(parents=True)
-    (old / "jobs.db").write_bytes(b"db")
-    appdata.migrate(tmp_path)
-    new = tmp_path / "Kodama"
-    assert (new / "jobs.db").read_bytes() == b"db" and (new / "voices" / "hajime-no-ippo").is_dir()
-    assert old.is_symlink() and (old / "jobs.db").read_bytes() == b"db"  # old paths still work
-    appdata.migrate(tmp_path)  # once only
-    assert (new / "jobs.db").exists()

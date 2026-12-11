@@ -7,10 +7,10 @@ import time
 
 import pytest
 
-from dubpoc.core import preflight
-from dubpoc.core.events import EventBus
-from dubpoc.core.store import Store
-from dubpoc.core.usage import Meter
+from kodama_engine.core import preflight
+from kodama_engine.core.events import EventBus
+from kodama_engine.core.store import Store
+from kodama_engine.core.usage import Meter
 
 VIDEO_S, N = 600.0, 10  # 10 one-second lines, one per minute
 

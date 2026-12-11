@@ -1,14 +1,31 @@
+# The user's own data (never committed)
 .env
+.env.*
 /input/
 /output/
 /work/
+/settings/
+/glossary/*.json
+
+# Python
 .venv/
 __pycache__/
-.DS_Store
-.pytest_cache/
-app/build/
-app/.dart_tool/
-/settings/
+*.py[cod]
 *.egg-info/
+.pytest_cache/
 .ruff_cache/
 .mypy_cache/
+/build/
+/dist/
+
+# Flutter / app build outputs
+app/build/
+app/.dart_tool/
+app/coverage/
+*.dmg
+*.app/
+
+# Editors and OS
+.DS_Store
+.idea/
+*.iml

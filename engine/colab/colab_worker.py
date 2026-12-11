@@ -72,9 +72,9 @@ DUCK_PAD_S = 0.05  # original vocals muted this much around each dubbed line's s
 BLEED_PAD_S, BLEED_GAIN = 0.15, 0.5  # Japanese heard under the dub: wider mute, background stem -6 dB in that range
 BLEED_SHARE = 0.3  # the background stem holds speech in this share of a dubbed line's Japanese span -> duck_extra
 TOKENS_PER_SEC = 50  # semantic codes ~50 Hz (mel frames = codes * 1.72 at 22050/256)
-# M7d: the device of this run ($DUBPOC_DEVICE: cuda on Colab/Kaggle/NVIDIA, mps on Apple silicon). The ONNX
+# M7d: the device of this run ($KODAMA_DEVICE: cuda on Colab/Kaggle/NVIDIA, mps on Apple silicon). The ONNX
 # speaker embeddings use CUDA or the CPU only.
-EMB_DEVICE = "cuda" if os.environ.get("DUBPOC_DEVICE", "cuda") == "cuda" else "cpu"
+EMB_DEVICE = "cuda" if os.environ.get("KODAMA_DEVICE", "cuda") == "cuda" else "cpu"
 _BS = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 # audio-separator ignores batch size for RoFormer models (it runs one chunk at a time),
 # so precision and window overlap (model default 4) are the real speed levers.
@@ -104,7 +104,7 @@ VOICE_SETTINGS = {
 TIMINGS: dict[str, float] = {}
 DEVICES: dict[str, str] = {}
 GPU: dict[str, str] = {}
-TMP = Path(tempfile.mkdtemp(prefix="dubpoc_"))  # scratch files stay off Google Drive
+TMP = Path(tempfile.mkdtemp(prefix="kodama_"))  # scratch files stay off Google Drive
 PIECE_S, MARGIN_S = 180.0, 4.0  # separation pieces and their overlap
 CHUNK_S = 180.0  # dub chunks, cut in pauses between lines
 BENCH_S = 60.0  # separation benchmark excerpt

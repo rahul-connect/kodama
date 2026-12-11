@@ -56,15 +56,15 @@ if [ $EC = 1 ]; then
   K_EC=$(python3 $JOB/env_cache.py key "$PYV" "$TORCHV" "${CUDAV:-none}" "${EC_REV:-unknown}" "$EC_REQS")
   echo "environment cache: key $K_EC (python $PYV, torch $TORCHV, CUDA ${CUDAV:-none}, IndexTTS2 ${EC_REV:-unknown})"
   python3 $JOB/env_cache.py sys-before
-  if [ -n "$EC_REV" ] && [ -n "${ENV_CACHE_IN:-}" ] && [ ! -f $TTS/.venv/.dubpoc_ok ]; then
+  if [ -n "$EC_REV" ] && [ -n "${ENV_CACHE_IN:-}" ] && [ ! -f $TTS/.venv/.kodama_ok ]; then
     part env_restore "stored environment (zstd)" python3 $JOB/env_cache.py restore "$K_EC" & EC_RESTORE_PID=$!
   fi
 fi
 
 # ---------------------------------------------------------------- weights (optional Drive cache)
 w_ok() { [ -f $CKPT/config.yaml ] && [ -f /content/sep-models/model_bs_roformer_ep_317_sdr_12.9755.ckpt ] \
-         && ls /root/.cache/whisper/*turbo*.pt >/dev/null 2>&1 && [ -f /root/.cache/dubpoc/models/voxceleb_resnet34_LM.onnx ]; }
-W_PATHS="$CKPT /content/sep-models /root/.cache/whisper /root/.cache/dubpoc/models"
+         && ls /root/.cache/whisper/*turbo*.pt >/dev/null 2>&1 && [ -f /root/.cache/kodama/models/voxceleb_resnet34_LM.onnx ]; }
+W_PATHS="$CKPT /content/sep-models /root/.cache/whisper /root/.cache/kodama/models"
 if [ "$MODE" != off ]; then
   HFREV=$(python3 -c "from huggingface_hub import HfApi; print(HfApi().model_info('IndexTeam/IndexTTS-2').sha[:12])" 2>/dev/null || echo unknown)
   K_W=$(key "weights $FORMAT $HFREV bs_roformer_ep_317 whisper-turbo wespeaker-voxceleb-resnet34-LM")
@@ -86,7 +86,7 @@ if [ ! -f $CKPT/config.yaml ]; then
       && { [ -n "$EC_RESTORE_PID" ] || part indextts2_helper_weights "download (next to the venv)" helpers_sys; }; } &
   PIDS+=($!)
 fi
-[ -f /root/.cache/dubpoc/models/voxceleb_resnet34_LM.onnx ] && skip speaker_model "already here" || {
+[ -f /root/.cache/kodama/models/voxceleb_resnet34_LM.onnx ] && skip speaker_model "already here" || {
   part speaker_model "download" python3 -c "import sys; sys.path.insert(0, '$JOB'); import speaker_embed as s; s.model_path()" & PIDS+=($!); }
 
 # ---------------------------------------------------------------- system packages (in parallel with the venv)
@@ -133,7 +133,7 @@ else
 fi
 
 # ---------------------------------------------------------------- IndexTTS2 venv
-tts_ok() { [ -f $TTS/.venv/.dubpoc_ok ] && PYTHONPATH=$TTS $TTS/.venv/bin/python -c "import torch, indextts; assert torch.cuda.is_available()" 2>/dev/null; }
+tts_ok() { [ -f $TTS/.venv/.kodama_ok ] && PYTHONPATH=$TTS $TTS/.venv/bin/python -c "import torch, indextts; assert torch.cuda.is_available()" 2>/dev/null; }
 REUSE=0
 [[ "$PYV" =~ ^3\.1[01]$ && "$TORCHV" == 2.8.* ]] && REUSE=1
 # 1: try IndexTTS2 on Colab's own torch first. Off: measured 2026-12-04 it saves only ~20 s (the venv still installs
@@ -165,16 +165,16 @@ install_tts() {
   cd $TTS || return 1
   rm -rf .venv
   if [ $REUSE = 0 ] && [ "$COLAB_TORCH" = 1 ] && part indextts_env "uv pip, Colab torch $TORCHV (python $PYV)" venv_colab_torch \
-       && tts_import_ok && touch .venv/.dubpoc_ok; then
+       && tts_import_ok && touch .venv/.kodama_ok; then
     return 0
   fi
   [ $REUSE = 0 ] && [ "$COLAB_TORCH" = 1 ] && { echo "IndexTTS2 on Colab's torch did not work ($(tail -1 $LOGS/tts_import.log 2>/dev/null)); its own torch instead."; rm -rf .venv; }
-  if [ $REUSE = 1 ] && part indextts_env "uv sync, Colab torch $TORCHV reused" venv_reuse && touch .venv/.dubpoc_ok && tts_ok; then
+  if [ $REUSE = 1 ] && part indextts_env "uv sync, Colab torch $TORCHV reused" venv_reuse && touch .venv/.kodama_ok && tts_ok; then
     return 0
   fi
   [ $REUSE = 1 ] && echo "Reusing Colab's torch did not work; installing IndexTTS2's own torch."
   rm -rf .venv
-  part indextts_env "uv sync (own torch 2.8: Colab has python $PYV / torch $TORCHV)" uv sync && touch .venv/.dubpoc_ok
+  part indextts_env "uv sync (own torch 2.8: Colab has python $PYV / torch $TORCHV)" uv sync && touch .venv/.kodama_ok
 }
 TTS_SAVE=0
 if tts_ok; then

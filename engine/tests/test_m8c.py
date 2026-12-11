@@ -13,14 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from dubpoc import server
-from dubpoc.core import lifecycle, parts
-from dubpoc.core import runner as runner_mod
-from dubpoc.core.events import BUS, ErrorInfo
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers import remote
+from kodama_engine import server
+from kodama_engine.core import lifecycle, parts
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core.events import BUS, ErrorInfo
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers import remote
 from test_m8b import ExecOnly, FakeJupyter, PartsRemote, fake_results, fake_transfer, long_job  # noqa: F401
 
 S = State
@@ -403,8 +403,8 @@ def test_colab_session_list_is_parsed_for_our_names_only(monkeypatch):
     g = remote.ColabGPU()
     monkeypatch.setattr(g, "exe", lambda: "colab")
     monkeypatch.setattr(g, "colab", lambda *a, **k: (0, "NAME  STATE\nkodama-j-1a2b3c  running\nmine  running\nkodama-warm idle\n"
-                                                         "aidub-j-old  running\n"))
-    assert g.sessions() == ["aidub-j-old", "kodama-j-1a2b3c", "kodama-warm"]  # one from before the rename too
+                                                         "other-j-old  running\n"))
+    assert g.sessions() == ["kodama-j-1a2b3c", "kodama-warm"]
     monkeypatch.setattr(g, "colab", lambda *a, **k: (0, "Please authorize colab-cli: https://…"))
     assert g.sessions() == []
 

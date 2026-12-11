@@ -9,13 +9,13 @@ import time
 
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc.core import colab_share
-from dubpoc.core import runner as runner_mod
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers.gpu import GPUProviderError
-from dubpoc.core.events import ErrorInfo
+from kodama_engine.core import colab_share
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers.gpu import GPUProviderError
+from kodama_engine.core.events import ErrorInfo
 
 
 class FakeColab(FakeRemote):
@@ -144,7 +144,7 @@ def _waiting(store, path, since, gpu="colab", **opts):
 
 
 def test_places_and_run_order_follow_the_colab_line(setup):  # noqa: F811
-    from dubpoc import server  # noqa: PLC0415
+    from kodama_engine import server  # noqa: PLC0415
 
     store, _ = setup
     now = time.time()
@@ -225,7 +225,7 @@ def test_a_long_wait_runs_the_next_job_on_kaggle_at_the_same_time(setup, monkeyp
 
 # ------------------------------------------------------------------ M6c: keep the GPU after a job, warm-up
 def test_gpu_settings_default_off_and_validated(setup):  # noqa: F811
-    from dubpoc import server  # noqa: PLC0415
+    from kodama_engine import server  # noqa: PLC0415
 
     assert colab_share.settings() == {"keep_after_min": 0, "warmup_on_fix": False}
     g = server._gpu_settings()
@@ -256,7 +256,7 @@ def test_keep_after_a_job_then_the_next_job_reuses_the_session(setup, monkeypatc
 
 
 def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  # noqa: F811
-    from dubpoc import server  # noqa: PLC0415
+    from kodama_engine import server  # noqa: PLC0415
 
     store, use = setup
     monkeypatch.setattr(colab_share, "WAIT_S", 0.05)
@@ -286,7 +286,7 @@ def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  #
 
 def test_queue_says_when_each_job_starts_and_is_ready(setup, monkeypatch):  # noqa: F811
     """v1 final: the job setting up the session has place 0 + setup_s; a waiting one wait_s + ready_s (> wait_s)."""
-    from dubpoc import server  # noqa: PLC0415
+    from kodama_engine import server  # noqa: PLC0415
 
     store, _ = setup
     now = time.time()

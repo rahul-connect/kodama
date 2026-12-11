@@ -29,7 +29,7 @@ MIN_SECONDS = 0.5  # shorter clips give unreliable embeddings
 
 
 def model_path() -> Path:
-    d = Path(os.environ.get("DUBPOC_MODELS", Path.home() / ".cache" / "dubpoc" / "models"))
+    d = Path(os.environ.get("KODAMA_MODELS", Path.home() / ".cache" / "kodama" / "models"))
     d.mkdir(parents=True, exist_ok=True)
     p = d / "voxceleb_resnet34_LM.onnx"
     if not p.exists():

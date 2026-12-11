@@ -37,7 +37,7 @@ class Uninstaller {
   final String support;
   final String home;
 
-  String get _models => p.join(home, '.cache', 'dubpoc');
+  String get _models => p.join(home, '.cache', 'kodama');
 
   /// The speech-to-text model downloads (Hugging Face cache) that Kodama uses.
   List<String> get _whisper => [
@@ -149,8 +149,6 @@ class Uninstaller {
 
     if (ids.contains('app_data')) {
       await rm(support, 'Kodama\'s folder');
-      // the link M7a left at the old name
-      await rm(p.join(p.dirname(support), 'AIDubStudio'), 'An old link');
       await prefs.clear();
     }
     if (ids.contains('models')) await rm(_models, 'The helper models');

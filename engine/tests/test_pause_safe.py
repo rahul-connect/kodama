@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from dubpoc import server
-from dubpoc.core import lifecycle, service
-from dubpoc.core.events import ErrorInfo, public_error
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
+from kodama_engine import server
+from kodama_engine.core import lifecycle, service
+from kodama_engine.core.events import ErrorInfo, public_error
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
 from test_m8c import TOKEN, eng, working_job  # noqa: F401  (fixture)
 
 S = State
@@ -68,7 +68,7 @@ def test_an_unexpected_error_is_plain_words_with_the_details_behind(eng, tmp_pat
 
 def test_warnings_end_with_their_state(eng, tmp_path):  # noqa: F811
     j = working_job(eng.store, tmp_path)
-    from dubpoc.core.runner import Runner
+    from kodama_engine.core.runner import Runner
 
     Runner(eng.store, echo=False).wait_for(j.id, "internet")
     assert eng.store.get(j.id).progress["notice"]["message"].startswith("Waiting for internet")
@@ -191,7 +191,7 @@ def test_try_again_continues_from_the_last_finished_step(eng, tmp_path, monkeypa
 def test_transcription_goes_on_from_the_last_finished_chunk(tmp_path, monkeypatch):
     import numpy as np
 
-    from dubpoc import source
+    from kodama_engine import source
 
     chunks = [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
     monkeypatch.setattr(source, "speech_chunks", lambda x: chunks)

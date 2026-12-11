@@ -9,17 +9,17 @@ from pathlib import Path
 from test_api import H, TOKEN, client, run  # noqa: F401
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import server
-from dubpoc.core import runner as runner_mod
-from dubpoc.core import service
-from dubpoc.core.states import State
+from kodama_engine import server
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core import service
+from kodama_engine.core.states import State
 
 ODD = "[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] 'quoted' \"q\" 日本語"
 
 
 def test_wrote_reads_paths_with_any_character():
     out = (f"…\nWrote output/{ODD}_0301_job.zip (7.1 MB): 30 lines to dub, 2 kept original.\n"
-           f"Wrote output/{ODD}_0301_dubbed.mkv  (AI dub subtitles: 30 spoken + 2 original)\n")
+           f"Wrote output/{ODD}_0301_dubbed.mkv  (dub subtitles: 30 spoken + 2 original)\n")
     assert runner_mod.wrote(out, "_job.zip") == f"output/{ODD}_0301_job.zip"
     assert runner_mod.wrote(out, ".mkv") == f"output/{ODD}_0301_dubbed.mkv"
     assert runner_mod.wrote("Wrote output/a b_subtitled.mkv  (subtitles only)", "_subtitled.mkv") == "output/a b_subtitled.mkv"
@@ -81,18 +81,11 @@ def test_a_finished_job_without_its_file_is_delivered(setup, tmp_path):  # noqa:
     assert eng.heal_outputs() == []  # nothing to do the second time
 
 
-def test_missing_file_locate_and_move_the_old_folder(setup, tmp_path):  # noqa: F811
+def test_missing_file_and_locate(setup, tmp_path):  # noqa: F811
     store, j, out_dir = odd_job(setup, tmp_path)
     runner_mod.Runner(store, echo=False).run(j.id)
     j = store.get(j.id)
-    old = tmp_path / "Movies" / "AI Dub Studio"
-    old.mkdir()
-    a = old / "Ep 1 [EN dub].mkv"
-    a.write_bytes(b"x")
-    (old / ".DS_Store").write_bytes(b"")
-    (out_dir / "Ep 1 [EN dub].mkv").write_bytes(b"other")  # a name that is taken in the new folder
-    j2 = store.create(str(a), {}, str(old), "colab", "ep1_full")
-    store.update(j2.id, output=str(a))
+    j2 = store.create(str(tmp_path / "ep1.mkv"), {}, str(out_dir), "colab", "ep1_full")
 
     async def go():
         eng = server.Engine(token=TOKEN)
@@ -110,15 +103,6 @@ def test_missing_file_locate_and_move_the_old_folder(setup, tmp_path):  # noqa: 
             d = await (await c.post(f"/v1/jobs/{j.id}/output", headers=H, json={"file": str(moved)})).json()
             assert d["output"] == str(moved) and d["output_exists"] is True
             assert (await (await c.get(f"/v1/jobs/{j2.id}", headers=H)).json())["output_exists"] is None  # queued
-
-            r = await (await c.post("/v1/output/move", headers=H, json={"from": str(old), "to": str(out_dir)})).json()
-            assert r == {"moved": 1, "jobs": 1, "removed": True}
-            assert not old.exists()
-            j2b = store.get(j2.id)
-            assert j2b.output_dir == str(out_dir) and Path(j2b.output) == out_dir / "Ep 1 [EN dub] (2).mkv"
-            assert Path(j2b.output).read_bytes() == b"x" and (out_dir / "Ep 1 [EN dub].mkv").read_bytes() == b"other"
-            r = await (await c.post("/v1/output/move", headers=H, json={"from": str(old), "to": str(out_dir)})).json()
-            assert r == {"moved": 0, "jobs": 0, "removed": False}
         finally:
             await c.close()
 
@@ -126,7 +110,7 @@ def test_missing_file_locate_and_move_the_old_folder(setup, tmp_path):  # noqa: 
 
 
 def test_never_globs_a_user_file_name(tmp_path, monkeypatch):
-    from dubpoc import prepare  # noqa: PLC0415
+    from kodama_engine import prepare  # noqa: PLC0415
 
     clips = tmp_path / "clips"
     (clips / "[Trix] Show [AB]_0100" / "job").mkdir(parents=True)

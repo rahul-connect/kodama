@@ -8,9 +8,7 @@
 PRODUCT_NAME = Kodama
 
 // The application's bundle identifier
-// io.github.<GitHub username>.kodama (also in Runner.xcodeproj for RunnerTests). Settings and keys of the
-// old builds (com.aidubstudio.aidubStudio, io.github.your-username.kodama) are copied over on the first
-// start (MainFlutterWindow.swift PrefsMigration, keys_store.dart).
+// io.github.<GitHub username>.kodama (also in Runner.xcodeproj for RunnerTests).
 PRODUCT_BUNDLE_IDENTIFIER = io.github.rahul-connect.kodama
 
 // The copyright displayed in application information

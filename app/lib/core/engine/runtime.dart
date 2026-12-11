@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 import '../app_version.dart';
 
 /// Where Kodama keeps its own files: `~/Library/Application Support/Kodama` (macOS), `%APPDATA%\Kodama` (Windows).
-/// The engine uses the same folder (engine/src/dubpoc/core/appdata.py); `$KODAMA_HOME` overrides both.
+/// The engine uses the same folder (engine/src/kodama_engine/core/appdata.py); `$KODAMA_HOME` overrides both.
 String appSupportDir() {
   final env = Platform.environment;
   final home = env['KODAMA_HOME'];
@@ -122,7 +122,7 @@ class RuntimePaths {
     final path = Platform.environment['PATH'] ?? (Platform.isWindows ? '' : '/usr/bin:/bin:/usr/sbin:/sbin');
     return {
       'PATH': [bin, if (!Platform.isWindows) ...['/opt/homebrew/bin', '/usr/local/bin'], path].join(sep),
-      'DUBPOC_DATA_ROOT': dataRoot,
+      'KODAMA_DATA_ROOT': dataRoot,
       'KODAMA_TOOLS_BIN': bin,
       'PYTHONUNBUFFERED': '1',
     };
@@ -243,8 +243,8 @@ class RuntimeInstaller {
       // 3. The engine's packages, exactly as locked (uv.lock).
       await step(3, 'Installing speech and audio tools (the longest step)',
           ['sync', '--frozen', '--no-dev', '--python', pythonVersion]);
-      // 4. ffmpeg + ffprobe for this platform (pinned, checksum-checked: dubpoc.runtime_setup).
-      await step(4, 'Downloading ffmpeg (video tools)', ['-m', 'dubpoc.runtime_setup', 'ffmpeg', paths.bin],
+      // 4. ffmpeg + ffprobe for this platform (pinned, checksum-checked: kodama_engine.runtime_setup).
+      await step(4, 'Downloading ffmpeg (video tools)', ['-m', 'kodama_engine.runtime_setup', 'ffmpeg', paths.bin],
           exe: paths.python);
       // 5. The Colab and Kaggle command-line tools (optional: Manual always works without them). M7d: an installed
       //    tool is kept as it is (no --force): the Colab sign-in lives in a Keychain item that macOS ties to the

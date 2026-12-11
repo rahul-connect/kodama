@@ -11,10 +11,10 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import server
-from dubpoc.core import service
-from dubpoc.core.store import Store
-from dubpoc.providers import gpu as gpus
+from kodama_engine import server
+from kodama_engine.core import service
+from kodama_engine.core.store import Store
+from kodama_engine.providers import gpu as gpus
 
 TOKEN = "test-token"
 H = {"Authorization": f"Bearer {TOKEN}"}
@@ -23,11 +23,11 @@ H = {"Authorization": f"Bearer {TOKEN}"}
 @pytest.fixture
 def api(setup, monkeypatch, tmp_path):  # noqa: F811
     store, _use = setup
-    from dubpoc.core import runner as runner_mod
+    from kodama_engine.core import runner as runner_mod
 
     monkeypatch.setattr(service, "DATA_ROOT", runner_mod.DATA_ROOT)
     monkeypatch.setattr(server, "DATA_ROOT", runner_mod.DATA_ROOT)
-    from dubpoc.core import preflight
+    from kodama_engine.core import preflight
 
     monkeypatch.setattr(preflight, "DATA_ROOT", runner_mod.DATA_ROOT)
     video = next((runner_mod.DATA_ROOT / "input").glob("*.mkv"))
@@ -242,7 +242,7 @@ def test_restart_reattaches_remote_runs(api):
 def test_keys_in_memory_only(api, tmp_path):
     import os
 
-    from dubpoc.core import keys as appkeys
+    from kodama_engine.core import keys as appkeys
 
     mp = api["monkeypatch"]
     for env in appkeys.NAMES.values():
@@ -274,7 +274,7 @@ def test_keys_in_memory_only(api, tmp_path):
             eng.shutdown(1)
 
     run(go())
-    from dubpoc.core.appdata import app_dir
+    from kodama_engine.core.appdata import app_dir
 
     for p in app_dir().rglob("*"):  # nothing in the app-data folder holds the key
         if p.is_file():

@@ -10,10 +10,10 @@ import sys
 import numpy as np
 import pytest
 
-from dubpoc import server
-from dubpoc.core import service, voicelib
-from dubpoc.core.states import State
-from dubpoc.paths import COLAB_DIR
+from kodama_engine import server
+from kodama_engine.core import service, voicelib
+from kodama_engine.core.states import State
+from kodama_engine.paths import COLAB_DIR
 from test_dub_quality import ep  # noqa: F401
 from test_m7e import TOKEN, H, api, eng, working_job  # noqa: F401
 from test_m7e_ask import two_episodes

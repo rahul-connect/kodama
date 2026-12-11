@@ -96,9 +96,9 @@ void main() {
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('kodama-rt');
       final bundle = Directory(p.join(tmp.path, 'Resources'))..createSync();
-      Directory(p.join(bundle.path, 'engine', 'engine', 'src', 'dubpoc', '__pycache__')).createSync(recursive: true);
+      Directory(p.join(bundle.path, 'engine', 'engine', 'src', 'kodama_engine', '__pycache__')).createSync(recursive: true);
       File(p.join(bundle.path, 'engine', 'pyproject.toml')).writeAsStringSync('[project]');
-      File(p.join(bundle.path, 'engine', 'engine', 'src', 'dubpoc', 'x.py')).writeAsStringSync('x = 1');
+      File(p.join(bundle.path, 'engine', 'engine', 'src', 'kodama_engine', 'x.py')).writeAsStringSync('x = 1');
       File(p.join(bundle.path, 'engine', 'BUILD')).writeAsStringSync('abc123');
       paths = RuntimePaths(bundle: bundle.path, support: p.join(tmp.path, 'Kodama'));
     });
@@ -123,14 +123,14 @@ void main() {
       expect(calls, [
         'uv python install 3.12',
         'uv sync --frozen --no-dev --python 3.12',
-        'python -m dubpoc.runtime_setup ffmpeg ${paths.bin}',
+        'python -m kodama_engine.runtime_setup ffmpeg ${paths.bin}',
         'uv tool install google-colab-cli',
         'uv tool install kaggle>=1.8 --with six',
       ]);
       expect(steps.map((s) => s.step).toSet(), {1, 2, 3, 4, 5});
       expect(steps.firstWhere((s) => s.fraction == 0.5).step, 4); // the ffmpeg download reports a fraction
-      expect(File(p.join(paths.engineSrc, 'engine', 'src', 'dubpoc', 'x.py')).existsSync(), isTrue);
-      expect(Directory(p.join(paths.engineSrc, 'engine', 'src', 'dubpoc', '__pycache__')).existsSync(), isFalse);
+      expect(File(p.join(paths.engineSrc, 'engine', 'src', 'kodama_engine', 'x.py')).existsSync(), isTrue);
+      expect(Directory(p.join(paths.engineSrc, 'engine', 'src', 'kodama_engine', '__pycache__')).existsSync(), isFalse);
       expect(paths.installedVersion?['app'], appVersion);
       expect(paths.installedVersion?['build'], 'abc123');
       expect(paths.ready, isTrue);
@@ -138,7 +138,7 @@ void main() {
       File(p.join(paths.bundledEngine, 'BUILD')).writeAsStringSync('def456');
       expect(paths.ready, isFalse);
       expect(paths.outdated, isTrue);
-      expect(paths.environment()['DUBPOC_DATA_ROOT'], paths.dataRoot);
+      expect(paths.environment()['KODAMA_DATA_ROOT'], paths.dataRoot);
       expect(paths.environment()['PATH'], startsWith(paths.bin));
     });
 

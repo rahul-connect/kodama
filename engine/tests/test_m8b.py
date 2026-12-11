@@ -15,14 +15,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from dubpoc.core import events, follow, parts
-from dubpoc.core import runner as runner_mod
-from dubpoc.core.events import ErrorInfo, public_error
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.paths import COLAB_DIR
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers import remote
+from kodama_engine.core import events, follow, parts
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core.events import ErrorInfo, public_error
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.paths import COLAB_DIR
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers import remote
 
 HERE = Path(__file__).resolve().parent
 SR = 44100
@@ -169,7 +169,7 @@ def long_job(tmp_path, monkeypatch):
     data = tmp_path / "data"
     (data / "output").mkdir(parents=True)
     zp = fake_package(data / "output")
-    from dubpoc.core import service
+    from kodama_engine.core import service
 
     monkeypatch.setattr(runner_mod, "DATA_ROOT", data)
     monkeypatch.setattr(service, "DATA_ROOT", data)
@@ -245,7 +245,7 @@ def test_redub_runs_only_the_part_that_changed(long_job, monkeypatch):
 
 
 def test_preflight_names_parts_and_colab_units(tmp_path, monkeypatch):
-    from dubpoc.core import preflight
+    from kodama_engine.core import preflight
 
     store = Store()
     j = store.create(str(tmp_path / "movie.mkv"), {"full": True, "duration": TWO_HOURS}, None, "colab", "movie_full")
@@ -477,9 +477,9 @@ def make_audio_video(d: Path, name: str, tracks: list[tuple[str | None, bool]], 
 
 @pytest.fixture
 def voter(monkeypatch, tmp_path):
-    from dubpoc import source
+    from kodama_engine import source
 
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setattr(source, "SPEECH", lambda x: [(0.0, len(x) / source.SR)])
     answers: dict[int, list] = {}
 
@@ -549,7 +549,7 @@ def test_several_audio_tracks_pick_the_original_and_keep_the_others(voter, tmp_p
 
 
 def test_sample_times_skip_opening_and_ending():
-    from dubpoc import source
+    from kodama_engine import source
 
     ts = source.sample_times(1440.0)
     assert len(ts) == 7 and ts[0] >= 90 and ts[-1] + 20 <= 1440 - 120
@@ -686,7 +686,7 @@ def test_prepare_and_assemble_survive_nasty_subtitles(tmp_path):
 
 # ------------------------------------------------------------------ old speaker warnings, the job tag, moved dubs
 def test_old_technical_speaker_warning_becomes_friendly():
-    from dubpoc import characters
+    from kodama_engine import characters
 
     old = {"message": "Speaker attribution failed for 31 of 40 lines: 429 RESOURCE_EXHAUSTED {'error': {'code': 429}}",
            "action": "Set the right character with Refine → Wrong voice."}
@@ -703,7 +703,7 @@ def test_old_technical_speaker_warning_becomes_friendly():
 
 
 def test_dubbed_mkv_carries_its_job_and_finds_it_again(tmp_path):
-    from dubpoc.core import service
+    from kodama_engine.core import service
 
     v = tmp_path / "moved dub.mkv"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000", "-t", "1",
@@ -737,7 +737,7 @@ def test_output_state_ok_deleted_missing(tmp_path, monkeypatch):
 
 def test_try_again_after_a_failed_upload_does_not_prepare_again(long_job, monkeypatch):
     """The Digimon case: prepared, then the upload failed. Try again goes straight to the GPU, in parts."""
-    from dubpoc.core import service
+    from kodama_engine.core import service
 
     store, r, j, zp, imported = long_job
     store.transition(j.id, State.FAILED, "upload failed")
@@ -753,8 +753,8 @@ def test_try_again_after_a_failed_upload_does_not_prepare_again(long_job, monkey
 # ------------------------------------------------------------------ follow-up: safety and wording
 def test_a_job_whose_video_is_gone_never_starts(tmp_path, monkeypatch):
     """No prepare and no GPU run for a video that is not there: plain words, nothing started."""
-    from dubpoc.core import service
-    from dubpoc.core.runner import Runner
+    from kodama_engine.core import service
+    from kodama_engine.core.runner import Runner
 
     store = Store()
     gone = store.create(str(tmp_path / "deleted.mkv"), {"full": True}, None, "kaggle", "deleted_full")
@@ -784,7 +784,7 @@ def test_no_unfinished_sentence_when_a_command_is_removed():
 
 
 def test_old_notebook_hints_are_not_in_the_apps_log():
-    from dubpoc.server import OLD_ENDING
+    from kodama_engine.server import OLD_ENDING
 
     old = ("Wrote output/x_job.zip (17.1 MB): 45 lines to dub, 0 kept original.\n"
            "No Google Drive for desktop found: upload x_job.zip to 'My Drive/anime-dub/' for USE_DRIVE,\n"

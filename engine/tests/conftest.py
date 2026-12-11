@@ -12,7 +12,7 @@ def session_home(tmp_path_factory):
     app-data folder of their own, never the user's real one."""
     mp = pytest.MonkeyPatch()
     mp.setenv("KODAMA_HOME", str(tmp_path_factory.mktemp("appdata-session")))
-    mp.setenv("DUBPOC_TESTING", "1")
+    mp.setenv("KODAMA_TESTING", "1")
     yield
     mp.undo()
 
@@ -20,20 +20,20 @@ def session_home(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     """A private app-data folder (job store, usage meter, limits.json) for EVERY test (autouse: a test that forgets
-    it must never reach the user's real Library). DUBPOC_TESTING makes `appdata.app_dir` refuse the real folder
+    it must never reach the user's real Library). KODAMA_TESTING makes `appdata.app_dir` refuse the real folder
     also in step subprocesses, where PYTEST_CURRENT_TEST is not always set."""
     d = tmp_path / "appdata"
     monkeypatch.setenv("KODAMA_HOME", str(d))
-    monkeypatch.setenv("DUBPOC_TESTING", "1")
+    monkeypatch.setenv("KODAMA_TESTING", "1")
     return d
 
 
 def _real_app_data() -> list[Path]:
     """The user's real app-data folders (checked, never written)."""
-    from dubpoc.core import appdata
+    from kodama_engine.core import appdata
 
     base = appdata._base()
-    return [base / n for n in (appdata.APP, *appdata.OLD_APPS)]
+    return [base / appdata.APP]
 
 
 def _stamp() -> dict[str, tuple[int, int]]:
@@ -89,7 +89,7 @@ class FakeAwake:
 @pytest.fixture(autouse=True)
 def calm_computer(monkeypatch):
     """M8c probes: online, plenty of disk, no battery, no real keep-awake (tests change them as needed)."""
-    from dubpoc.core import lifecycle
+    from kodama_engine.core import lifecycle
 
     monkeypatch.setattr(lifecycle, "ONLINE", lambda: True)
     monkeypatch.setattr(lifecycle, "DISK_FREE", lambda p: int(500e9))

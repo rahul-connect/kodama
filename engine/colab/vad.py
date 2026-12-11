@@ -25,7 +25,7 @@ SILERO_URL = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/d
 
 
 def models_dir() -> Path:
-    return Path(os.environ.get("DUBPOC_MODELS", Path.home() / ".cache" / "dubpoc" / "models"))
+    return Path(os.environ.get("KODAMA_MODELS", Path.home() / ".cache" / "kodama" / "models"))
 
 
 def load16k(path: str | Path) -> np.ndarray:

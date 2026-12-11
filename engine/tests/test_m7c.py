@@ -15,11 +15,11 @@ from pathlib import Path
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from dubpoc import server
-from dubpoc.core import gpu_cache
-from dubpoc.paths import COLAB_DIR
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers import remote
+from kodama_engine import server
+from kodama_engine.core import gpu_cache
+from kodama_engine.paths import COLAB_DIR
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers import remote
 
 TOKEN = "t" * 32
 H = {"Authorization": f"Bearer {TOKEN}"}
@@ -60,7 +60,7 @@ def make_env(root: Path) -> Path:
     tts = root / "index-tts"
     (tts / ".venv" / "lib").mkdir(parents=True)
     (tts / ".venv" / "lib" / "mod.py").write_text("x = 1\n" * 1000)
-    (tts / ".venv" / ".dubpoc_ok").write_text("")
+    (tts / ".venv" / ".kodama_ok").write_text("")
     (tts / "pkg" / "tests").mkdir(parents=True)
     (tts / "pkg" / "tests" / "t.py").write_text("test")
     (tts / "pkg" / "testing").mkdir()
@@ -296,7 +296,7 @@ def test_kaggle_fetch_records_the_stored_copy(monkeypatch, tmp_path):
 
 # ------------------------------------------------------------------ estimates
 def test_estimate_counts_a_shorter_setup_with_a_stored_copy(tmp_path):
-    from dubpoc.core import preflight
+    from kodama_engine.core import preflight
 
     base = preflight.speed_for(preflight.DEFAULT_GPU, tmp_path, "kaggle").session_fixed_s
     gpu_cache.update("kaggle", status="on")  # on, nothing stored yet: the next run still installs

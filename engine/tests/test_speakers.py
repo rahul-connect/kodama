@@ -12,9 +12,9 @@ import pysubs2
 from test_api import H, TOKEN, api, client, run, wait_state  # noqa: F401  (fixture)
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
-from dubpoc import characters, server, subtitles
-from dubpoc.paths import COLAB_DIR
-from dubpoc.providers import gpu as gpus
+from kodama_engine import characters, server, subtitles
+from kodama_engine.paths import COLAB_DIR
+from kodama_engine.providers import gpu as gpus
 
 
 def test_ass_names_are_the_speakers(tmp_path: Path):
@@ -34,7 +34,7 @@ def test_ass_names_are_the_speakers(tmp_path: Path):
 
 
 def test_attribution_uses_the_subtitle_names_without_asking(tmp_path: Path, monkeypatch):
-    from dubpoc import llm
+    from kodama_engine import llm
 
     def no_llm(*a, **k):
         raise AssertionError("no LLM request when the subtitles name every speaker")

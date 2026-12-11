@@ -11,18 +11,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dubpoc import runtime_setup, stt
+from kodama_engine import runtime_setup, stt
 
 
 @pytest.mark.parametrize("plat,machine,want", [
     ("darwin", "arm64", "mlx"), ("darwin", "x86_64", "faster"), ("win32", "AMD64", "faster"), ("linux", "x86_64", "faster"),
 ])
 def test_the_backend_is_picked_by_platform(monkeypatch, plat, machine, want):
-    monkeypatch.delenv("DUBPOC_STT", raising=False)
+    monkeypatch.delenv("KODAMA_STT", raising=False)
     monkeypatch.setattr(stt.sys, "platform", plat)
     monkeypatch.setattr(stt.platform, "machine", lambda: machine)
     assert stt.backend() == want
-    monkeypatch.setenv("DUBPOC_STT", "faster" if want == "mlx" else "mlx")
+    monkeypatch.setenv("KODAMA_STT", "faster" if want == "mlx" else "mlx")
     assert stt.backend() != want
 
 
@@ -50,7 +50,7 @@ def test_faster_whisper_gives_the_mlx_results_format(monkeypatch):
             return "ja", 0.8, [("ja", 0.8), ("en", 0.2)]
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
-    monkeypatch.setenv("DUBPOC_STT", "faster")
+    monkeypatch.setenv("KODAMA_STT", "faster")
     stt._faster_model.cache_clear()
     r = stt.transcribe(np.zeros(16000, np.float32), "en", word_timestamps=True, initial_prompt="Names: Ippo.")
     assert calls["model"] == ("large-v3-turbo", "cpu", "int8")
@@ -61,7 +61,7 @@ def test_faster_whisper_gives_the_mlx_results_format(monkeypatch):
                   {"word": " there.", "start": 0.5, "end": 1.2, "probability": 0.9}]}]}
     assert stt.language_probs(np.zeros(16000, np.float32)) == {"ja": 0.8, "en": 0.2}
     # the evaluator and the transcription use the same backend
-    from dubpoc import evalaudio, source
+    from kodama_engine import evalaudio, source
     assert evalaudio.transcribe_words(np.zeros(16000, np.float32)) == [
         {"word": "Hello", "start": 0.0, "end": 0.5}, {"word": "there.", "start": 0.5, "end": 1.2}]
     assert source.whisper_segments(np.zeros(16000, np.float32), "ja") == [{"start": 0.0, "end": 1.2, "text": "Hello there."}]

@@ -5,15 +5,11 @@ import 'package:kodama/core/api/models.dart';
 import 'package:kodama/core/engine/engine_supervisor.dart';
 import 'package:kodama/core/engine/runtime.dart';
 import 'package:kodama/core/platform/words.dart';
-import 'package:kodama/core/prefs/app_prefs.dart';
-import 'package:kodama/core/prefs/output_move.dart';
 import 'package:kodama/features/queue/presentation/queue_screen.dart';
 import 'package:kodama/features/settings/presentation/settings_screen.dart';
 import 'package:kodama/features/shell/engine_banner.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 import 'm7d_test.dart' show pumpAt;
@@ -76,40 +72,6 @@ void main() {
     await settle(tester);
     expect(api.calls, contains('log j_none'));
     expect(tester.takeException(), isNull);
-  });
-
-  group('the old output folder moves once', () {
-    Future<(FakeEngineApi, ProviderContainer)> start(Map<String, Object> prefs) async {
-      final api = FakeEngineApi([])..movedFiles = 3;
-      final c = ProviderContainer(overrides: await fakeScope(api: api, prefs: prefs));
-      addTearDown(c.dispose);
-      return (api, c);
-    }
-
-    test('default folder: moved, the job paths follow, never again', () async {
-      final (api, c) = await start({});
-      expect(await c.read(outputMoveProvider.future), 3);
-      expect(api.outputMoves, [(oldOutputDir(), defaultOutputDir())]);
-      final sp = await SharedPreferences.getInstance();
-      expect(sp.getBool(outputsMovedPref), isTrue);
-      c.invalidate(outputMoveProvider);
-      expect(await c.read(outputMoveProvider.future), isNull);
-      expect(api.outputMoves, hasLength(1));
-    });
-
-    test('a saved old default becomes the Kodama folder', () async {
-      final (api, c) = await start({'output_dir': oldOutputDir()});
-      await c.read(outputMoveProvider.future);
-      expect(api.outputMoves, hasLength(1));
-      expect(c.read(prefsProvider).outputDir, defaultOutputDir());
-    });
-
-    test('a folder the user chose is left alone', () async {
-      final (api, c) = await start({'output_dir': '/Volumes/Media/Dubs'});
-      expect(await c.read(outputMoveProvider.future), isNull);
-      expect(api.outputMoves, isEmpty);
-      expect(c.read(prefsProvider).outputDir, '/Volumes/Media/Dubs');
-    });
   });
 
   for (final (phase, label, restart) in [

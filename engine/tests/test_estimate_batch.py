@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import asyncio
 
-from dubpoc import server, source
-from dubpoc.core import preflight
+from kodama_engine import server, source
+from kodama_engine.core import preflight
 
 
 def fake_probe(monkeypatch, lengths: dict[str, float]):
@@ -140,7 +140,7 @@ def test_a_cached_probe_gets_todays_wording(tmp_path, monkeypatch):
     """An unsure language reads "Japanese audio (probably)", also for videos probed before the wording changed."""
     import json
 
-    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("KODAMA_DATA_ROOT", str(tmp_path))
     v = tmp_path / "Ep 1.mkv"
     v.write_bytes(b"x")
     audio = [{"index": 1, "language": "ja", "tag": None, "detected": "ja", "votes": {}, "sure": False, "note": None,

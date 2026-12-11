@@ -15,6 +15,10 @@ export '../../core/app_version.dart';
 /// What Kodama is built on and under which licence (checked 2026-12-04 on each project's own page).
 const credits = [
   ('IndexTTS2', 'bilibili Index team', 'Makes the English voices', 'bilibili Model Use License Agreement'),
+  ('w2v-BERT 2.0', 'Meta', 'Speech features inside IndexTTS2', 'MIT'),
+  ('MaskGCT semantic codec', 'Amphion', 'Speech tokens inside IndexTTS2', 'CC BY-NC 4.0 (non-commercial)'),
+  ('CAM++ speaker model', 'FunASR', 'Speaker features inside IndexTTS2', 'Apache-2.0'),
+  ('BigVGAN v2', 'NVIDIA', 'Turns IndexTTS2\'s output into sound', 'MIT'),
   ('Whisper', 'OpenAI', 'Checks the English speech (on the GPU)', 'MIT'),
   ('mlx-whisper', 'Apple MLX', 'Listens to videos without subtitles (Apple silicon Macs)', 'MIT'),
   ('faster-whisper', 'SYSTRAN', 'Listens to videos without subtitles (Intel Macs and Windows)', 'MIT'),
@@ -27,7 +31,8 @@ const credits = [
       'GPL-3.0'),
   ('Python and uv', 'Python Software Foundation, Astral', 'Run Kodama\'s engine (installed during setup)',
       'PSF License / MIT or Apache-2.0'),
-  ('mpv and media_kit', 'mpv developers, media_kit', 'The player', 'LGPL 2.1+ / MIT'),
+  ('mpv and media_kit', 'mpv developers, FFmpeg developers, media_kit', 'The player (bundled; LGPL builds)',
+      'LGPL 2.1+ / LGPL 3+ / MIT'),
   ('Flutter and macos_ui', 'Google, macos_ui', 'The app', 'BSD-3-Clause / MIT'),
   ('Language-model services', 'Google Gemini, Groq, OpenAI, Anthropic, OpenRouter',
       'Translation and line adaptation (your own keys, the one you choose)', 'their terms of service'),

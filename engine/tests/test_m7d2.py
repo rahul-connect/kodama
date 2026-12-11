@@ -12,14 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from dubpoc import server
-from dubpoc.core import local_gpu, preflight, quota
-from dubpoc.core.events import ErrorInfo
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
-from dubpoc.core.usage import Meter
-from dubpoc.providers import gpu as gpus
-from dubpoc.providers import local
+from kodama_engine import server
+from kodama_engine.core import local_gpu, preflight, quota
+from kodama_engine.core.events import ErrorInfo
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
+from kodama_engine.core.usage import Meter
+from kodama_engine.providers import gpu as gpus
+from kodama_engine.providers import local
 from test_api import H, TOKEN, client, run  # noqa: F401
 from test_remote import setup  # noqa: F401  (fixture)
 

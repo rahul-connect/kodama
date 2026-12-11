@@ -101,7 +101,7 @@ def chat_json(system: str | None, user: str, schema: dict, key: str, name: str =
             raise RuntimeError("out of time")
         req = urllib.request.Request(URL, data=body, method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}",
-                                              "User-Agent": "dubpoc"})
+                                              "User-Agent": "kodama"})
         _sent.append((time.time(), min(need, TPM_SAFE)))
         try:
             timeout = 120 if not deadline else max(5.0, min(120, deadline - time.time()))

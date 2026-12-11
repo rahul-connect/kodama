@@ -90,6 +90,8 @@ class _Counting extends MemStorage {
 }
 
 class _NoWrite extends MemStorage {
+  _NoWrite([super.v]);
+
   @override
   Future<void> write({
     required String key,
@@ -278,23 +280,9 @@ void main() {
     expect(api.calls, isNot(contains('delete series s_naruto'))); // nothing saved there
   });
 
-  test('keys saved before the rename move to the Kodama Keychain items once', () async {
-    final now = MemStorage(), old = MemStorage({'key.gemini': 'g-old', 'key.kaggle': 'k-old'});
-    final store = KeysStore(now, old);
-    expect(await store.readAll(), {
-      'gemini': 'g-old', 'groq': null, 'openai': null, 'anthropic': null, 'openrouter': null, 'custom': null,
-      'kaggle': 'k-old',
-    });
-    expect(old.values, isEmpty);
-    await store.write('gemini', 'g-new');
-    final stale = MemStorage({'key.gemini': 'stale'});
-    expect((await KeysStore(now, stale).readAll())['gemini'], 'g-new'); // new wins
-    expect(stale.values, isEmpty); // the old item goes once the new one reads back
-  });
-
   test('M8b: all keys live in ONE Keychain item (macOS asks once); the three old items move into it', () async {
     final now = _Counting({'key.gemini': 'g', 'key.groq': 'q', 'key.kaggle': 'k'});
-    final store = KeysStore(now, MemStorage());
+    final store = KeysStore(now);
     final got = await store.readAll();
     expect([got['gemini'], got['groq'], got['kaggle']], ['g', 'q', 'k']);
     expect(now.values.keys, ['keys']); // the per-key items are gone once the combined one reads back
@@ -303,16 +291,16 @@ void main() {
     await store.readAll();
     await store.write('openai', 'o');
     expect(now.reads, reads); // read once per run, then kept in memory: no further Keychain prompts
-    expect((await KeysStore(now, MemStorage()).readAll())['openai'], 'o');
+    expect((await KeysStore(now).readAll())['openai'], 'o');
     await store.write('groq', null);
     expect(jsonDecode(now.values['keys']!), {'gemini': 'g', 'kaggle': 'k', 'openai': 'o'});
     await store.deleteAll();
     expect(now.values, isEmpty);
   });
 
-  test('an old Keychain item stays when the new one cannot be read back', () async {
-    final now = _NoWrite(), old = MemStorage({'key.groq': 'q-old'});
-    await KeysStore(now, old).readAll();
-    expect(old.values, {'key.groq': 'q-old'});
+  test('an old per-key item stays when the combined one cannot be written', () async {
+    final now = _NoWrite({'key.groq': 'q-old'});
+    await KeysStore(now).readAll();
+    expect(now.values, {'key.groq': 'q-old'});
   });
 }

@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from dubpoc import adapt, evaljudge, glossary, llm
-from dubpoc import llm_providers as lp
+from kodama_engine import adapt, evaljudge, glossary, llm
+from kodama_engine import llm_providers as lp
 
 
 class Lines(BaseModel):
@@ -108,7 +108,7 @@ def test_ai_judge_skips_models_out_of_quota(fake, tmp_path, monkeypatch):
 
 
 def test_speaker_warning_for_gemini_quota_has_reset_time_and_details(fake):
-    from dubpoc import characters
+    from kodama_engine import characters
 
     for m in [llm.model_name(), *adapt.FALLBACK_MODELS]:
         llm.mark_gemini_out(m)
@@ -122,11 +122,11 @@ def test_speaker_warning_for_gemini_quota_has_reset_time_and_details(fake):
 def test_engine_names_speakers_again_after_the_reset(tmp_path, monkeypatch):
     """A finished job with a quota speaker warning is prepared again once after `retry_at`; lines whose speaker
     changed come back pending, and `named_again` lists them."""
-    from dubpoc import server
-    from dubpoc.core import runner as runner_mod
-    from dubpoc.core import service
-    from dubpoc.core.states import State
-    from dubpoc.core.store import Store
+    from kodama_engine import server
+    from kodama_engine.core import runner as runner_mod
+    from kodama_engine.core import service
+    from kodama_engine.core.states import State
+    from kodama_engine.core.store import Store
 
     data = tmp_path / "data"
     monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))

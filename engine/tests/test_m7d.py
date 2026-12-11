@@ -11,11 +11,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from pydantic import BaseModel
 
-from dubpoc import llm, llm_providers as lp, server
-from dubpoc.core import health, usage
-from dubpoc.core.events import ErrorInfo, public_error
-from dubpoc.core.states import State
-from dubpoc.providers import gpu as gpus
+from kodama_engine import llm, llm_providers as lp, server
+from kodama_engine.core import health, usage
+from kodama_engine.core.events import ErrorInfo, public_error
+from kodama_engine.core.states import State
+from kodama_engine.providers import gpu as gpus
 from test_api import H, TOKEN, client, run  # noqa: F401
 from test_remote import FakeRemote, setup  # noqa: F401  (fixture)
 
@@ -28,7 +28,7 @@ def clean(tmp_path, monkeypatch):
     monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))
     for k in KEYS:
         monkeypatch.delenv(k, raising=False)
-    from dubpoc.providers import remote
+    from kodama_engine.providers import remote
 
     monkeypatch.setattr(remote, "DATA_ROOT", tmp_path / "nodata", raising=False)
     monkeypatch.setattr(llm, "DATA_ROOT", tmp_path / "nodata")
@@ -216,7 +216,7 @@ def test_llm_api_and_quality_note(monkeypatch):
 def test_no_language_model_is_explained_plainly():
     e = public_error({"code": "llm_key_missing", "message": "x", "action": "y"})
     assert "No language model is set up" in e["message"] and "Language models" in e["action"]
-    from dubpoc.core.runner import KNOWN
+    from kodama_engine.core.runner import KNOWN
     import re
 
     hit = next(k for k in KNOWN if re.search(k[0], "dub script: no language model is set up (LLM_NONE)"))
@@ -224,7 +224,7 @@ def test_no_language_model_is_explained_plainly():
 
 
 def test_mac_rewrites_use_the_users_providers(monkeypatch):
-    from dubpoc import rewrite_requests
+    from kodama_engine import rewrite_requests
 
     def ask(step, items, render, schema, **kw):
         return schema(lines=[{"id": 3, "dub_text": "Go now."}]), "openai/gpt-5-mini"

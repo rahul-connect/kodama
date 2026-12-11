@@ -12,14 +12,14 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from dubpoc import adapt, glossary, llm, server
-from dubpoc import llm_providers as lp
-from dubpoc.core import explain, improve, review, service, style
-from dubpoc.core import runner as runner_mod
-from dubpoc.core import versions as lineversions
-from dubpoc.core.events import ErrorInfo, public_error
-from dubpoc.core.states import State
-from dubpoc.core.store import Store
+from kodama_engine import adapt, glossary, llm, server
+from kodama_engine import llm_providers as lp
+from kodama_engine.core import explain, improve, review, service, style
+from kodama_engine.core import runner as runner_mod
+from kodama_engine.core import versions as lineversions
+from kodama_engine.core.events import ErrorInfo, public_error
+from kodama_engine.core.states import State
+from kodama_engine.core.store import Store
 
 S = State
 TOKEN = "t" * 32
@@ -42,7 +42,7 @@ def llms(tmp_path, monkeypatch):
     """Gemini (3 models) + Groq, both fake. `bad`: Gemini models that answer 429. Returns who was asked."""
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaFAKEFAKEFAKEFAKEFAKEFAKE12345")
     monkeypatch.setenv("GROQ_API_KEY", "gsk_fakefakefakefakefake")
-    for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "DUBPOC_LLM_POLICY", "DUBPOC_LLM_FIRST"):
+    for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "KODAMA_LLM_POLICY", "KODAMA_LLM_FIRST"):
         monkeypatch.delenv(k, raising=False)
     adapt.EXHAUSTED.clear()
     st = SimpleNamespace(bad=set(), asked=[])
@@ -115,10 +115,10 @@ def test_continue_setting_and_a_picked_provider_go_on_unattended(llms, monkeypat
     lp.put_settings({"fallback": "continue"})
     assert llm.ask("dub script", ["a"], lambda p: "x", Lines)[1].startswith("groq/")
     lp.put_settings({"fallback": "ask"})
-    monkeypatch.setenv("DUBPOC_LLM_FIRST", "groq")  # the user picked Groq for this job
+    monkeypatch.setenv("KODAMA_LLM_FIRST", "groq")  # the user picked Groq for this job
     assert llm.ask("dub script", ["a"], lambda p: "x", Lines)[1].startswith("groq/")
-    monkeypatch.delenv("DUBPOC_LLM_FIRST")
-    monkeypatch.setenv("DUBPOC_LLM_POLICY", "continue")  # "Continue with Groq" for this job
+    monkeypatch.delenv("KODAMA_LLM_FIRST")
+    monkeypatch.setenv("KODAMA_LLM_POLICY", "continue")  # "Continue with Groq" for this job
     assert llm.ask("translate subtitles", ["a"], lambda p: "x", Lines)[1].startswith("groq/")
 
 
@@ -181,7 +181,7 @@ def test_the_wait_setting_pauses_without_asking(eng, tmp_path):
 
 def test_the_jobs_choice_reaches_its_steps():
     j = SimpleNamespace(options={"llm_policy": "continue", "llm_first": "groq"})
-    assert runner_mod.llm_env(j) == {"DUBPOC_LLM_POLICY": "continue", "DUBPOC_LLM_FIRST": "groq"}
+    assert runner_mod.llm_env(j) == {"KODAMA_LLM_POLICY": "continue", "KODAMA_LLM_FIRST": "groq"}
     assert runner_mod.llm_env(SimpleNamespace(options={})) == {}
 
 
