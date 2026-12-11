@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
@@ -9,84 +10,100 @@ import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../application/queue_controller.dart';
 
+/// Reads providers from a widget or from a controller (`ref.read` of a WidgetRef or a Ref).
+typedef Reader = T Function<T>(ProviderListenable<T> provider);
+
 /// M7e "Ask me": the best language model isn't available for the script. Continue with the next model, wait for
-/// the best one, or use another set-up provider (docs/API.md `POST /v1/jobs/{id}/llm-choice`).
-Future<void> showLlmChoice(BuildContext context, WidgetRef ref, Job j) async {
+/// the best one, or use another set-up provider (docs/API.md `POST /v1/jobs/{id}/llm-choice`). A small sheet sized
+/// to its content; models by their friendly names. The answer clears the question everywhere at once.
+Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
   final c = j.llmChoice;
   if (c == null) return;
-  final api = ref.read(engineApiProvider);
+  final api = read(engineApiProvider);
   Future<void> pick(BuildContext ctx, String choice, {String? provider}) async {
     Navigator.of(ctx).pop();
     if (api == null) return;
     try {
-      await api.llmChoice(j.id, choice, provider: provider);
+      read(queueProvider.notifier).answered(await api.llmChoice(j.id, choice, provider: provider));
     } on ApiError {
       // the job moved on meanwhile (e.g. continued by itself): the list shows it
     }
-    await ref.read(queueProvider.notifier).refresh();
+    await read(queueProvider.notifier).refresh();
   }
 
-  String grade(String? g) => g == null ? '' : ' (${gradeLabel(g)})';
-  await showMacosSheet<void>(
+  String grade(String? g) => g == null || gradeLabel(g).isEmpty ? '' : ' (${gradeLabel(g)})';
+  await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (ctx) {
-      final t = MacosTheme.of(ctx).typography;
-      return MacosSheet(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: SingleChildScrollView(
+    barrierLabel: 'Close',
+    barrierColor: const Color(0x55000000),
+    pageBuilder: (ctx, _, _) {
+      final theme = MacosTheme.of(ctx);
+      final t = theme.typography;
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Container(
+            key: const Key('llm-choice'),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: theme.canvasColor,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.dividerColor),
+              boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 24, offset: Offset(0, 8))],
+            ),
             child: Column(
-              key: const Key('llm-choice'),
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text("The best language model isn't available", style: t.title2),
-                const SizedBox(height: 8),
+                Text('The best language model is busy', style: t.title3),
+                const SizedBox(height: 6),
                 Text(
-                  '${c.best} writes the best dub scripts, but it is busy or out of free requests right now. '
+                  '${modelName(c.best)} writes the best dub scripts, but it is busy or out of free requests right now. '
                   'Lines written by another model can be improved later.',
                   style: t.body,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 AppButton(
                   key: const Key('choice-continue'),
-                  controlSize: ControlSize.large,
+                  controlSize: ControlSize.regular,
                   onPressed: () => pick(ctx, 'continue'),
-                  child: Text('Continue with ${c.next.label}${grade(c.next.grade)}'),
+                  child: Text('Continue with ${modelName(c.next.label)}${grade(c.next.grade)}'),
                 ),
-                const SizedBox(height: 8),
-                if (c.resetAt != null)
+                if (c.resetAt != null) ...[
+                  const SizedBox(height: 6),
                   AppButton(
                     key: const Key('choice-wait'),
-                    controlSize: ControlSize.large,
+                    controlSize: ControlSize.regular,
                     secondary: true,
                     onPressed: () => pick(ctx, 'wait'),
-                    child: Text('Wait until ${whenText(c.resetAt!)}'),
-                  ),
-                for (final o in c.others) ...[
-                  const SizedBox(height: 8),
-                  AppButton(
-                    key: Key('choice-provider-${o.provider}'),
-                    controlSize: ControlSize.large,
-                    secondary: true,
-                    onPressed: () => pick(ctx, 'provider', provider: o.provider),
-                    child: Text('Use ${o.label}${grade(o.grade)}'),
+                    child: Text('Wait for ${modelName(c.best)} until ${whenText(c.resetAt!)}'),
                   ),
                 ],
-                const SizedBox(height: 14),
-                Text(
-                  'Settings → AI services can make this choice for every dub ("When the best model isn\'t available").',
-                  style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
-                ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextBtn(
+                for (final o in c.others) ...[
+                  const SizedBox(height: 6),
+                  AppButton(
+                    key: Key('choice-provider-${o.provider}'),
+                    controlSize: ControlSize.regular,
+                    secondary: true,
+                    onPressed: () => pick(ctx, 'provider', provider: o.provider),
+                    child: Text('Use ${modelName(o.label)}${grade(o.grade)}'),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(
+                    child: Text(
+                      'Settings → AI services can decide this for every dub.',
+                      style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+                    ),
+                  ),
+                  TextBtn(
                     key: const Key('choice-later'),
                     onPressed: () => Navigator.of(ctx).pop(),
                     label: 'Decide later',
                   ),
-                ),
+                ]),
               ],
             ),
           ),

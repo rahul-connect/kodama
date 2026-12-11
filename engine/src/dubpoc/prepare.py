@@ -19,7 +19,7 @@ from . import glossary, mux, songs, stt, subtitles
 from .clips import clip_dir, clip_id
 from .drive import drive_dir
 from . import characters, llm, speaker_resolve
-from .adapt import adapt_lines, apply_overrides, apply_rewrites, mark_chants, budget_problem, pending_batches, word_budget, word_count
+from .adapt import adapt_lines, load_script, save_script, apply_overrides, apply_rewrites, mark_chants, budget_problem, pending_batches, word_budget, word_count
 
 sys.path.insert(0, str(COLAB_DIR))
 import vad  # noqa: E402  (shared Silero VAD, also used by the Colab worker)
@@ -311,6 +311,9 @@ def main() -> None:
     ap.add_argument("--keep-original", action="append", default=[], metavar="MM:SS-MM:SS",
                     help="episode time range to leave undubbed; repeatable. Replaces a detected OP/ED it overlaps, "
                          "otherwise adds one. 'none' clears the detected ranges")
+    ap.add_argument("--keep-script", action="store_true",
+                    help="applying fixes: every line keeps its script from the last prepare; only lines without one "
+                         "are written by the language model (no other line's text or voice changes)")
     ap.add_argument("--redo-weak", action="store_true",
                     help="ask again for cached Gemini answers that only the weak fallback model (flash-lite) gave")
     ap.add_argument("--use-clip-overrides", action=argparse.BooleanOptionalAction, default=None,
@@ -420,14 +423,16 @@ def main() -> None:
             ctx.append([l["sub_text"] for l in subtitles.load_clean_lines(sub_path, a, b)[0]] if b > 0 else [])
     known = glossary.load(video.stem)
     style = known.get("style")  # M7e: the series' translation style
-    n_script = pending_batches(lines, WORK / "cache", args.redo_weak, style)
+    keep = load_script(cdir) if args.keep_script else None
+    n_script = pending_batches(lines, WORK / "cache", args.redo_weak, style, keep)
     n_names = int(glossary.needs_extraction(video.stem, sub_path))
     n_char = characters.pending(lines, (ctx[0], ctx[1]), known["series"], known["names"], WORK / "cache", args.redo_weak) or n_names
     lo = n_script + n_names + n_char
     print(f"\nGemini requests this run: {lo} to {lo + n_script}  = {n_script} dub-script batch(es) + up to {n_script} "
           f"word-range fix(es) + {n_char} speaker attribution + {n_names} name list  (everything else is cached)")
     print("  A model that is overloaded or out of quota costs one extra failed request before the next one is tried.")
-    lines = adapt_lines(lines, WORK / "cache", args.redo_weak, style, list(known["names"]))
+    lines = adapt_lines(lines, WORK / "cache", args.redo_weak, style, list(known["names"]), keep)
+    save_script(cdir, lines)
     restore_lost_voices(lines)
     lines = apply_rewrites(lines, cdir / "rewrites.json")
     if args.use_clip_overrides:
@@ -446,8 +451,22 @@ def main() -> None:
     if prev:
         print(f"Stammers: {glossary.pin_stammers(lines, prev, g)} line(s) keep the form they were spoken with last time")
     glossary.apply(lines, g)
-    model = characters.attribute(lines, (ctx[0], ctx[1]), g["series"], g["names"], WORK / "cache", args.redo_weak)
-    trust = not characters.is_weak(model)
+    prev_job = job / "lines.json"
+    prev_meta = json.loads(prev_job.read_text()) if args.keep_script and prev_job.exists() else {}
+    if prev_meta.get("lines") and characters.pending(lines, (ctx[0], ctx[1]), g["series"], g["names"], WORK / "cache",
+                                                      args.redo_weak):
+        # applying fixes: the speakers as they were (a new attribution request would change other lines' voices)
+        old = {x["id"]: x for x in prev_meta["lines"]}
+        for l in lines:
+            if (m := old.get(l["id"])) and m.get("sub_text") == l["sub_text"]:
+                l["character"], l["character_confidence"] = m.get("character") or "unknown", m.get("character_confidence") or "low"
+            else:
+                l.setdefault("character", "unknown")
+                l.setdefault("character_confidence", "low")
+        model, trust = "the previous attribution (applying fixes)", bool(prev_meta.get("character_trust", True))
+    else:
+        model = characters.attribute(lines, (ctx[0], ctx[1]), g["series"], g["names"], WORK / "cache", args.redo_weak)
+        trust = not characters.is_weak(model)
     full = clip_dir(f"{video.stem}_full") / "job" / "lines.json"
     if not trust and not args.full and full.exists() and (ep := json.loads(full.read_text())).get("character_trust"):
         for l in lines:

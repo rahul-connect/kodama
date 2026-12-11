@@ -114,6 +114,8 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--dub-anyway"]
     if (getattr(job, "progress", None) or {}).get("improve"):  # M7e "Improve n lines": lines written by a lower-grade model are written again
         a += ["--redo-weak"]
+    elif (getattr(job, "progress", None) or {}).get("fixes"):  # applying fixes: no other line's script is written again
+        a += ["--keep-script"]
     if o.get("mode") == "subtitles":
         a += ["--subtitles-only"]
     return a
@@ -281,11 +283,9 @@ class Runner:
         if not info or not can(j.state, S.PAUSED):
             return None
         at = float(info.get("reset_at") or time.time() + 900)
-        best = info.get("best") or "the best model"
         ask = info.get("policy", "ask") == "ask"
-        msg = (f"The best language model ({best}) isn't available. Choose how to go on, or this continues by itself "
-               f"after {quota.when(at)}." if ask else
-               f"Waiting for the best language model ({best}); this continues by itself after {quota.when(at)}.")
+        msg = (f"Waiting for your choice: the best language model is busy. Continues by itself {quota.at_when(at)}."
+               if ask else f"Waiting for the best language model. Continues by itself {quota.at_when(at)}.")
         p = {**{k: v for k, v in j.progress.items() if k != "activity"}, "resume_at": round(at),
              "resume_reason": "llm_choice" if ask else "llm_best", "notice": {"message": msg, "details": None}}
         if not ask:
@@ -975,7 +975,7 @@ class Runner:
         done, total = len(report["chunks"]), report.get("chunks_total") or len(report["chunks"])
         prog = {"stage": "dubbing", "chunk": done, "chunks": total, "results_zip": str(zip_path.resolve()),
                 "dub_end": report.get("dub_end"), "gpu_hours_added": round(hours, 2)}
-        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source", "improve"):
+        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source", "improve", "fixes", "previous_output"):
             if j.progress.get(k):
                 prog[k] = j.progress[k]
         if j.state != S.DUBBING:

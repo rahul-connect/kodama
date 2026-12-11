@@ -13,6 +13,7 @@ import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/app_button.dart';
 import '../../queue/application/queue_controller.dart';
 import '../../queue/presentation/job_tile.dart' show timeLeft;
+import '../../shell/choice_banner.dart';
 import '../application/marks.dart';
 import '../application/review_controller.dart';
 import '../data/dub_player.dart';
@@ -331,12 +332,16 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     final t = MacosTheme.of(context).typography;
     final async = ref.watch(reviewProvider(widget.jobId));
     final jv = ref.watch(queueProvider.select((q) => q.jobs.where((v) => v.job.id == widget.jobId).firstOrNull));
-    // a re-dub finished: read the new lines and video
-    ref.listen(queueProvider.select((q) => q.jobs.where((v) => v.job.id == widget.jobId).firstOrNull?.job.state),
-        (prev, next) {
-      if (prev != null && prev.isActive && (next == JobState.done || next == JobState.partial)) {
-        ref.invalidate(reviewProvider(widget.jobId));
-      }
+    // a re-dub finished, or the next batch of fixes started by itself: read the new lines, video and fixes
+    ref.listen(
+        queueProvider.select((q) => switch (q.jobs.where((v) => v.job.id == widget.jobId).firstOrNull?.job) {
+              final j? => (j.state, j.fixesQueued),
+              null => null,
+            }), (prev, next) {
+      if (prev == null || next == null) return;
+      final finished = prev.$1.isActive && (next.$1 == JobState.done || next.$1 == JobState.partial);
+      final nextBatch = prev.$2 && !next.$2;
+      if (finished || nextBatch) ref.invalidate(reviewProvider(widget.jobId));
     });
     final s = async.value;
     if (s == null) {
@@ -392,6 +397,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       state: s,
       current: _current,
       busy: busy,
+      redubbing: job?.redubbing ?? false,
       onJump: _jump,
       onPlayLine: _playLine,
       atS: () => _player.positionNow.inMilliseconds / 1000,
@@ -428,7 +434,10 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (busy && job.running) _RedubBanner(view: jv!),
+            if (job != null && job.needsChoice)
+              ChoiceBanner(job)
+            else if (busy && job.running)
+              _RedubBanner(view: jv!),
             Expanded(
               child: LayoutBuilder(builder: (context, c) {
                 if (!panelOn) return player;
@@ -503,7 +512,7 @@ class _RedubBanner extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
           [
-            'Re-dubbing your fixes: ${j.statusLabel}',
+            j.redubFixes != null ? j.redubText : 'Re-dubbing: ${j.statusLabel}',
             if (pct != null) '$pct %',
             if (eta != null) eta < 60 ? 'less than a minute left' : 'about ${timeLeft(eta)} left',
           ].join('  ·  '),

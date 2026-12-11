@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../core/ui/brand.dart';
+import '../features/shell/choice_banner.dart';
 import '../features/shell/engine_banner.dart';
 
 /// The window: a sidebar (Kodama header, Library, Settings, engine status) and the current page.
@@ -36,7 +37,10 @@ class AppShell extends StatelessWidget {
         ),
         bottom: const EngineStatusLine(),
       ),
-      child: child,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        NeedsChoiceBanners(location: location),
+        Expanded(child: child),
+      ]),
     );
   }
 }

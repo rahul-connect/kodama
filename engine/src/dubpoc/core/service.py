@@ -305,6 +305,7 @@ def suggest_fix(checks: list[str], row: dict, overlap: bool = False) -> dict | N
 
 
 REVIEW_KEYS = {"fixes": dict, "names": dict, "marks": list, "drafts": dict, "clarity_dismissed": bool}
+ENGINE_KEYS = ("running", "queued")  # kept by the engine: the fixes being re-dubbed, the next batch
 REVIEW_MAX_BYTES = 2_000_000
 
 
@@ -313,6 +314,7 @@ def review_work(store, job_id: str) -> dict:
     d = store.review(job_id)
     return {"fixes": d.get("fixes") or {}, "names": d.get("names") or {}, "marks": d.get("marks") or [],
             "drafts": d.get("drafts") or {}, "clarity_dismissed": bool(d.get("clarity_dismissed")),
+            "running": d.get("running"), "queued": d.get("queued"),
             "fixes_waiting": fixes_waiting(d), "updated_at": d.get("updated_at")}
 
 
@@ -335,7 +337,7 @@ def save_review_work(store, job_id: str, b: dict) -> dict:
     if "drafts" in b and not all(isinstance(v, str) for v in b["drafts"].values()):
         raise BadRequest("bad_request", "\"drafts\" values must be text.", "See docs/API.md for the fields.")
     d = {**store.review(job_id), **b}
-    d = {k: v for k, v in d.items() if k in REVIEW_KEYS and v}  # empty ones are not kept
+    d = {k: v for k, v in d.items() if (k in REVIEW_KEYS or k in ENGINE_KEYS) and v}  # empty ones are not kept
     if len(json.dumps(d)) > REVIEW_MAX_BYTES:
         raise BadRequest("bad_request", "Too much review work to save.", "Apply or remove some fixes first.")
     if d:
@@ -344,12 +346,24 @@ def save_review_work(store, job_id: str, b: dict) -> dict:
     return review_work(store, job_id)
 
 
-def applied_review_work(store, job_id: str) -> None:
-    """A re-dub applied the fixes: they leave the list (marks and the dismissed offer stay)."""
+def applied_review_work(store, job_id: str, line_ids: list[int] | None = None) -> None:
+    """A re-dub applied the fixes: they move to "running" (shown as "Re-dubbing…" with their own labels, locked)
+    until the re-dub ends (`Engine.next_batch`); marks and the dismissed offer stay."""
     d = store.review(job_id)
-    if d.get("fixes") or d.get("names") or d.get("drafts"):
-        keep = {k: d[k] for k in ("marks", "clarity_dismissed") if d.get(k)}
-        store.put_review(job_id, {**keep, "updated_at": iso_now()} if keep else {})
+    keep = {k: d[k] for k in ("marks", "clarity_dismissed") if d.get(k)}
+    run = {"fixes": d.get("fixes") or {}, "names": d.get("names") or {}, "line_ids": sorted(line_ids or [])}
+    if run["fixes"] or run["names"] or run["line_ids"]:
+        keep["running"] = run
+    store.put_review(job_id, {**keep, "updated_at": iso_now()} if keep else {})
+
+
+def queue_review_work(store, job_id: str, line_ids: list[int]) -> dict:
+    """"Apply when this finishes": the saved fixes (still editable) start by themselves after the running re-dub."""
+    d = store.review(job_id)
+    old = (d.get("queued") or {}).get("line_ids") or []
+    d["queued"] = {"line_ids": sorted({*old, *line_ids}), "at": iso_now()}
+    store.put_review(job_id, d)
+    return d["queued"]
 
 
 def iso_now() -> str:

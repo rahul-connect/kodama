@@ -161,7 +161,8 @@ def test_a_quality_step_without_the_best_model_pauses_with_the_choice(eng, tmp_p
     assert j.state == S.PAUSED
     assert j.progress["resume_reason"] == "llm_choice" and j.progress["resume_at"] == CHOICE["reset_at"]
     assert j.progress["llm_choice"]["next"]["grade"] == "good"
-    assert "Choose how to go on" in j.progress["notice"]["message"]
+    assert j.progress["notice"]["message"].startswith("Waiting for your choice: the best language model is busy. "
+                                                      "Continues by itself at ")
     # nobody answers (unattended): after the reset it continues by itself
     assert eng.auto_resume(now=CHOICE["reset_at"] + 1) == [j.id]
     assert "llm_choice" not in eng.store.get(j.id).progress

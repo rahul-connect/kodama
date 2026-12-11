@@ -32,8 +32,9 @@ class JobView {
   int? get chunk => live?.chunk ?? job.chunk;
   int? get chunks => live?.chunks ?? job.chunks;
 
-  JobView copyWith({Job? job, LiveProgress? live, String? warning, bool clearLive = false}) =>
-      JobView(job ?? this.job, live: clearLive ? null : (live ?? this.live), warning: warning ?? this.warning);
+  JobView copyWith({Job? job, LiveProgress? live, String? warning, bool clearLive = false, bool clearWarning = false}) =>
+      JobView(job ?? this.job,
+          live: clearLive ? null : (live ?? this.live), warning: clearWarning ? null : (warning ?? this.warning));
 }
 
 class QueueState {
@@ -160,13 +161,18 @@ class Queue extends _$Queue {
   /// A job the engine just returned elsewhere (e.g. a re-dub from the review screen).
   void put(Job j) => _put(j, clearLive: true);
 
-  void _put(Job j, {bool clearLive = false}) {
+  /// The best-model question was answered: its orange warning goes at once (card, Watch & review, banners).
+  void answered(Job j) => _put(j, clearLive: true, clearWarning: true);
+
+  void _put(Job j, {bool clearLive = false, bool clearWarning = false}) {
     final i = state.jobs.indexWhere((v) => v.job.id == j.id);
     final list = [...state.jobs];
     if (i < 0) {
       list.insert(0, JobView(j));
     } else {
-      list[i] = list[i].copyWith(job: j, clearLive: clearLive);
+      // a job that waited (paused) and goes on again: the warning that paused it is over
+      final over = list[i].job.state == JobState.paused && j.state != JobState.paused;
+      list[i] = list[i].copyWith(job: j, clearLive: clearLive, clearWarning: clearWarning || over);
     }
     state = state.copyWith(jobs: list);
   }
@@ -198,6 +204,7 @@ class Queue extends _$Queue {
       case 'warning' when id != null:
         _update(id, (v) => v.copyWith(warning: e.message));
       case 'resumed' when id != null: // M7d: a quota reset: the job goes on by itself
+        _update(id, (v) => v.copyWith(clearWarning: true));
         _refreshJob(id);
         ref.read(notificationsProvider).show('Kodama', e.message ?? 'A dub continues now.');
       case 'finished' when id != null:

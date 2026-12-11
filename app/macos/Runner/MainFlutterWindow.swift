@@ -194,12 +194,16 @@ enum Notify {
         }
       case "request":
         center.requestAuthorization(options: [.alert, .sound]) { ok, _ in DispatchQueue.main.async { result(ok) } }
+      case "bounce":  // asks for attention in the Dock; never brings the window to the front by itself
+        NSApp.requestUserAttention(.informationalRequest)
+        result(nil)
       case "show":
         let a = call.arguments as? [String: Any] ?? [:]
         let c = UNMutableNotificationContent()
         c.title = a["title"] as? String ?? "Kodama"
         c.body = a["body"] as? String ?? ""
         c.sound = .default
+        if let act = a["action"] as? String { c.userInfo = ["action": act] }
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { _ in
           DispatchQueue.main.async { result(nil) }
         }
@@ -208,6 +212,28 @@ enum Notify {
       }
     }
     channel = ch
+    UNUserNotificationCenter.current().delegate = NotifyDelegate.shared
+  }
+}
+
+/// A click on a notification: the window comes back (the user asked for it) and the app gets the action
+/// ("choice:<job>" opens the best-model choice).
+final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = NotifyDelegate()
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                              withCompletionHandler done: @escaping () -> Void) {
+    let act = response.notification.request.content.userInfo["action"] as? String
+    DispatchQueue.main.async {
+      Background.show()
+      if let act = act { Notify.channel?.invokeMethod("clicked", arguments: act) }
+      done()
+    }
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                              withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done([.banner, .sound])  // shown even while Kodama is open behind other windows
   }
 }
 

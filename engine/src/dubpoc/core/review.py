@@ -20,7 +20,7 @@ def _clip(j) -> Path:
 
 
 def output_file(j) -> Path | None:
-    for p in (j.output, DATA_ROOT / "output" / f"{j.clip_id}_dubbed.mkv" if j.clip_id else None):
+    for p in (j.output, (j.progress or {}).get("previous_output"), DATA_ROOT / "output" / f"{j.clip_id}_dubbed.mkv" if j.clip_id else None):
         if p and Path(p).exists():
             return Path(p)
     return None

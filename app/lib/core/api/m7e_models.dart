@@ -20,6 +20,35 @@ class LlmOption {
   );
 }
 
+/// A model id as people say it: `groq/openai/gpt-oss-120b` → "GPT-OSS 120B on Groq", `gemini-3.8-flash` →
+/// "Gemini 3.8 Flash", `claude-sonnet-5-5` → "Claude Sonnet 5.5". Used wherever the app names a model.
+String modelName(String? id) {
+  if (id == null || id.trim().isEmpty) return 'the best model';
+  if (id.trim().contains(' ')) return id.trim(); // already words ("the best model", a custom server's name)
+  const hosts = {'groq': 'Groq', 'openrouter': 'OpenRouter', 'custom': 'your own server', 'ollama': 'Ollama',
+      'lmstudio': 'LM Studio'};
+  final parts = id.trim().split('/');
+  final host = parts.length > 1 ? hosts[parts.first.toLowerCase()] : null;
+  final words = <String>[];
+  final num = RegExp(r'^\d+(\.\d+)?$');
+  for (final w in parts.last.split(':').first.split(RegExp(r'[-_ ]+'))) { // "…:free" is a variant tag
+    if (w.isEmpty || RegExp(r'^\d{6,}$').hasMatch(w) || w.toLowerCase() == 'latest') continue; // dates, "latest"
+    final low = w.toLowerCase();
+    if (words.isNotEmpty && RegExp(r'^\d+$').hasMatch(w) && num.hasMatch(words.last) && !words.last.contains('.')) {
+      words[words.length - 1] = '${words.last}.$w'; // claude-sonnet-5-5 → 5.5
+      continue;
+    }
+    words.add(switch (low) {
+      'gpt' || 'oss' || 'ai' => low.toUpperCase(),
+      _ when RegExp(r'^\d+(\.\d+)?[bkm]$').hasMatch(low) => low.toUpperCase(), // 120b → 120B
+      _ when RegExp(r'^\d').hasMatch(w) => w,
+      _ => w[0].toUpperCase() + w.substring(1),
+    });
+  }
+  final name = words.join(' ').replaceAll('GPT OSS', 'GPT-OSS').replaceAllMapped(RegExp(r'GPT (\d)'), (m) => 'GPT-${m[1]}');
+  return host == null ? name : '$name on $host';
+}
+
 /// `job.llm_choice`: the best model isn't available for a quality step; the user chooses how to go on.
 class LlmChoice {
   const LlmChoice({required this.best, required this.next, this.others = const [], this.resetAt});

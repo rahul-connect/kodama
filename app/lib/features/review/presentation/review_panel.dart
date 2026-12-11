@@ -31,6 +31,7 @@ class ReviewPanel extends ConsumerStatefulWidget {
     required this.onJump,
     required this.onPlayLine,
     required this.busy,
+    this.redubbing = false,
     this.quickForm,
     this.atS,
     this.ask,
@@ -61,6 +62,9 @@ class ReviewPanel extends ConsumerStatefulWidget {
 
   /// A re-dub is running: fixes can still be collected, not applied.
   final bool busy;
+
+  /// That re-dub applies fixes: new ones can be queued ("Apply when this finishes").
+  final bool redubbing;
 
   /// Height of a collapsed line row.
   static const rowHeight = 30.0;
@@ -217,6 +221,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
             PanelTab.fixes => FixesTab(
                 state: s,
                 busy: widget.busy,
+                redubbing: widget.redubbing,
                 controller: c,
                 onJump: widget.onJump,
                 onPlayLine: widget.onPlayLine,
@@ -617,14 +622,23 @@ class _LineRow extends StatelessWidget {
                     onPressed: () => onPlay(false),
                     child: const Text('Dub'),
                   ),
-                AppButton(
-                  key: Key('fix-${l.id}'),
-                  controlSize: ControlSize.small,
-                  secondary: !(editing || fixMenu),
-                  icon: editing || fixMenu ? CupertinoIcons.xmark : CupertinoIcons.pencil,
-                  onPressed: onFix,
-                  child: Text(editing || fixMenu ? 'Close' : 'Fix'),
-                ),
+                if (state.locked(l.id))  // in the re-dub running now: locked until it is done
+                  AppButton(
+                    key: Key('locked-${l.id}'),
+                    controlSize: ControlSize.small,
+                    secondary: true,
+                    onPressed: null,
+                    child: const Text('Re-dubbing…'),
+                  )
+                else
+                  AppButton(
+                    key: Key('fix-${l.id}'),
+                    controlSize: ControlSize.small,
+                    secondary: !(editing || fixMenu),
+                    icon: editing || fixMenu ? CupertinoIcons.xmark : CupertinoIcons.pencil,
+                    onPressed: onFix,
+                    child: Text(editing || fixMenu ? 'Close' : 'Fix'),
+                  ),
                 IconBtn(
                   key: Key('mark-${l.id}'),
                   controlSize: ControlSize.small,
@@ -803,6 +817,7 @@ class FixesTab extends StatelessWidget {
     super.key,
     required this.state,
     required this.busy,
+    this.redubbing = false,
     required this.controller,
     required this.onJump,
     required this.onPlayLine,
@@ -810,7 +825,7 @@ class FixesTab extends StatelessWidget {
   });
 
   final ReviewState state;
-  final bool busy;
+  final bool busy, redubbing;
   final Review controller;
   final ValueChanged<ReviewLine> onJump;
   final void Function(ReviewLine line, {required bool original}) onPlayLine;
@@ -828,7 +843,8 @@ class FixesTab extends StatelessWidget {
     final failed = [for (final l in s.lines.lines) if (l.failed && !ids.contains(l.id)) l];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
-        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty && s.styleFix == null
+        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty && s.styleFix == null && s.runIds.isEmpty &&
+                s.runNames.isEmpty
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -837,6 +853,24 @@ class FixesTab extends StatelessWidget {
                 ),
               )
             : ListView(key: const Key('fixes'), children: [
+                // the re-dub running now: each fix by its own name, "Re-dubbing…", locked
+                for (final e in s.runNames.entries)
+                  _FixRow(
+                    key: Key('fixrow-run-name-${e.key}'),
+                    what: 'Say "${e.key}" as "${e.value ?? e.key}" (whole series)',
+                    status: 'Re-dubbing…',
+                    onTap: null,
+                  ),
+                for (final id in [...s.runIds]..sort())
+                  if (byId[id] case final l?)
+                    _FixRow(
+                      key: Key('fixrow-run-$id'),
+                      time: clock(l.start),
+                      who: l.character,
+                      what: _what(l, l, s, fix: s.runFixes[id]),
+                      status: 'Re-dubbing…',
+                      onTap: () => onJump(l),
+                    ),
                 if (failed.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
@@ -916,14 +950,14 @@ class FixesTab extends StatelessWidget {
                     ),
               ]),
       ),
-      _ApplyBar(state: s, busy: busy, controller: controller),
+      _ApplyBar(state: s, busy: busy, redubbing: redubbing, controller: controller),
     ]);
   }
 
   /// What will change, by the fix buttons' names: `Re-dub with more time` · `Re-dub in Yujin's voice` ·
   /// `Wrong words → "See you later, Haru."`.
-  static String _what(ReviewLine o, ReviewLine v, ReviewState s) {
-    final f = s.fixes[o.id];
+  static String _what(ReviewLine o, ReviewLine v, ReviewState s, {LineFix? fix}) {
+    final f = fix ?? s.fixes[o.id];
     final take = f == null || !f.hasTake
         ? null
         : f.voiceBank == true
@@ -936,8 +970,8 @@ class FixesTab extends StatelessWidget {
                         ? 'Re-dub (new take)'
                         : null;
     final parts = <String>[
-      if (f?.suggested case final label? when f!.dubText != null) '$label → "${v.dubText}"'
-      else if (f?.dubText != null) 'Wrong words → "${v.dubText}"',
+      if (f?.suggested case final label? when f!.dubText != null) '$label → "${f.dubText ?? v.dubText}"'
+      else if (f?.dubText != null) 'Wrong words → "${f!.dubText ?? v.dubText}"',
       if (f?.character != null || (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
         'Wrong voice → ${v.character ?? 'Unknown'}',
       if (f?.skip == true) f?.suggested ?? 'Keep the original voice',
@@ -947,15 +981,19 @@ class FixesTab extends StatelessWidget {
       if (f?.lowerOriginal == true) 'Lower the original voice',
       if (f?.lowerOriginal == false) 'Original voice back to normal',
     ];
-    if (parts.isEmpty) parts.add(o.pending ? 'saved fix, not re-dubbed yet' : 'a name in this line sounds different');
+    if (parts.isEmpty) parts.add(o.pending || fix != null ? 'Re-dub this line' : 'a name in this line sounds different');
     return parts.join(' · ');
   }
 }
 
 class _FixRow extends StatelessWidget {
-  const _FixRow({super.key, this.time, this.who, required this.what, required this.onTap, this.actions = const []});
+  const _FixRow(
+      {super.key, this.time, this.who, required this.what, required this.onTap, this.actions = const [], this.status});
 
   final String? time, who;
+
+  /// "Re-dubbing…" next to a fix of the re-dub running now.
+  final String? status;
   final String what;
   final VoidCallback? onTap;
 
@@ -994,7 +1032,14 @@ class _FixRow extends StatelessWidget {
                   child: Text(who!, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
                 ),
-              Expanded(child: Text(what, style: t.caption1)),
+              Expanded(
+                child: status == null
+                    ? Text(what, style: t.caption1)
+                    : Text.rich(TextSpan(children: [
+                        TextSpan(text: what),
+                        TextSpan(text: '  $status', style: const TextStyle(color: Brand.working, fontStyle: FontStyle.italic)),
+                      ]), style: t.caption1),
+              ),
             ]),
             if (actions.isNotEmpty)
               Padding(
@@ -1010,10 +1055,13 @@ class _FixRow extends StatelessWidget {
 
 /// "3 fixes waiting · About 9 min …   Apply fixes   Undo   Discard".
 class _ApplyBar extends StatelessWidget {
-  const _ApplyBar({required this.state, required this.busy, required this.controller});
+  const _ApplyBar({required this.state, required this.busy, this.redubbing = false, required this.controller});
 
   final ReviewState state;
   final bool busy;
+
+  /// A re-dub of fixes runs: "Apply when this finishes" queues these.
+  final bool redubbing;
   final Review controller;
 
   @override
@@ -1037,7 +1085,11 @@ class _ApplyBar extends StatelessWidget {
               key: const Key('pending-count'), style: t.headline),
           const SizedBox(height: 2),
           Text(
-            busy
+            redubbing
+                ? state.queuedIds.isNotEmpty
+                    ? 'These start by themselves when the re-dub running now finishes.'
+                    : 'A re-dub is running. Apply these when it finishes, or now: they start by themselves after it.'
+                : busy
                 ? 'A re-dub is running; apply these when it has finished.'
                 : state.estimate?.summary ?? 'Working out how long it takes…',
             key: const Key('estimate'),
@@ -1057,8 +1109,18 @@ class _ApplyBar extends StatelessWidget {
               AppButton(
                 key: const Key('apply'),
                 controlSize: ControlSize.regular,
-                onPressed: busy || state.applying ? null : controller.apply,
-                child: Text(state.applying ? 'Starting…' : 'Apply fixes'),
+                onPressed: state.applying
+                    ? null
+                    : redubbing
+                    ? () => controller.apply(after: true)
+                    : busy
+                    ? null
+                    : controller.apply,
+                child: Text(state.applying
+                    ? 'Starting…'
+                    : redubbing
+                    ? 'Apply when this finishes'
+                    : 'Apply fixes'),
               ),
             if (state.undo.isNotEmpty)
               AppButton(
@@ -1439,7 +1501,7 @@ class _ImproveNoticeState extends ConsumerState<ImproveNotice> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            '$n ${o.count == 1 ? 'was' : 'were'} written by a lower-grade model. Improve $n with ${o.model ?? 'the best model'}?'
+            '$n ${o.count == 1 ? 'was' : 'were'} written by a lower-grade model. Improve $n with ${modelName(o.model)}?'
             '${est == null || est.summary.isEmpty ? '' : ' ${est.summary[0].toUpperCase()}${est.summary.substring(1)}.'}',
             key: const Key('improve-text'),
             style: t.caption1,

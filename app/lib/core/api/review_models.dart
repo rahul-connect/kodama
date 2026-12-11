@@ -501,7 +501,19 @@ class ReviewWork {
     this.marks = const [],
     this.drafts = const {},
     this.clarityDismissed = false,
+    this.running = const {},
+    this.runningNames = const {},
+    this.runningIds = const [],
+    this.queued = const [],
   });
+
+  /// The fixes of the re-dub running now (as saved; shown "Re-dubbing…", locked), its names and lines.
+  final Map<int, Map<String, Object?>> running;
+  final Map<String, String?> runningNames;
+  final List<int> runningIds;
+
+  /// "Apply when this finishes": lines of the next batch (empty: none queued).
+  final List<int> queued;
 
   /// Line id → the fix as the app saved it (the PATCH /lines words).
   final Map<int, Map<String, Object?>> fixes;
@@ -529,7 +541,18 @@ class ReviewWork {
             if (int.tryParse('${e.key}') != null && e.value is String) int.parse('${e.key}'): e.value as String,
         },
         clarityDismissed: j['clarity_dismissed'] as bool? ?? false,
+        running: _fixMap((j['running'] as Map?)?['fixes']),
+        runningNames: {
+          for (final e in (((j['running'] as Map?)?['names'] as Map?) ?? const {}).entries) '${e.key}': e.value as String?,
+        },
+        runningIds: [for (final i in ((j['running'] as Map?)?['line_ids'] as List?) ?? const []) if (i is int) i],
+        queued: [for (final i in ((j['queued'] as Map?)?['line_ids'] as List?) ?? const []) if (i is int) i],
       );
+
+  static Map<int, Map<String, Object?>> _fixMap(Object? raw) => {
+        for (final e in ((raw as Map?) ?? const {}).entries)
+          if (int.tryParse('${e.key}') != null && e.value is Map) int.parse('${e.key}'): (e.value as Map).cast<String, Object?>(),
+      };
 }
 
 /// One entry of `voices` of `GET /v1/jobs/{id}/lines`.

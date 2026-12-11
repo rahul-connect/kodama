@@ -19,6 +19,10 @@ INTERJECTIONS = {"huh", "eh", "ehh", "ah", "oh"}
 
 def fake_ask(step, items, render, schema, list_field="lines", **_):
     kind = schema.__name__
+    import os  # noqa: PLC0415
+
+    if kind == "DubScript" and os.environ.get("FAKE_LLM_SCRIPT_DOWN"):  # the best model is busy (applying fixes test)
+        raise RuntimeError(f"fake LLM: {step}: the best language model is not available")
     if kind == "DubScript":  # dub script and word-range fixes
         out = []
         for it in items:

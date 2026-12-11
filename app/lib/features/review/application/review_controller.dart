@@ -140,7 +140,23 @@ class ReviewState {
     this.clarity,
     this.drafts = const {},
     this.shortened = const {},
+    this.runFixes = const {},
+    this.runNames = const {},
+    this.runIds = const {},
+    this.queuedIds = const [],
   });
+
+  /// The re-dub running now: its fixes (as applied, with their labels), name fixes and lines. Those lines show
+  /// "Re-dubbing…" and are locked until it finishes.
+  final Map<int, LineFix> runFixes;
+  final Map<String, String?> runNames;
+  final Set<int> runIds;
+
+  /// "Apply when this finishes": the next batch's lines (empty: none queued).
+  final List<int> queuedIds;
+
+  /// A line of the running re-dub: no new fix until it is done.
+  bool locked(int id) => runIds.contains(id);
 
   /// Lines the clarity check found shortened too much (kept after the offer is dismissed), with any proposal.
   final Map<int, ClarityLine> shortened;
@@ -195,14 +211,15 @@ class ReviewState {
   List<int> get redubIds {
     final ids = <int>{
       ...fixes.keys,
-      ...lines.lines.where((l) => l.pending).map((l) => l.id),
+      ...lines.lines.where((l) => l.pending && !runIds.contains(l.id)).map((l) => l.id),
       for (final n in names.where((n) => nameFixes.containsKey(n.name))) ...n.lines,
       if (styleFix != null) ...styleLines,
     };
     return ids.toList()..sort();
   }
 
-  int get pendingCount => fixes.length + nameFixes.length + (styleFix == null ? 0 : 1) + lines.lines.where((l) => l.pending && !fixes.containsKey(l.id)).length;
+  int get pendingCount => fixes.length + nameFixes.length + (styleFix == null ? 0 : 1) +
+      lines.lines.where((l) => l.pending && !fixes.containsKey(l.id) && !runIds.contains(l.id)).length;
 
   /// The line as the user will get it (with the local fix applied).
   ReviewLine view(ReviewLine l) {
@@ -254,6 +271,10 @@ class ReviewState {
     bool clearClarity = false,
     Map<int, String>? drafts,
     Map<int, ClarityLine>? shortened,
+    Map<int, LineFix>? runFixes,
+    Map<String, String?>? runNames,
+    Set<int>? runIds,
+    List<int>? queuedIds,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -272,6 +293,10 @@ class ReviewState {
         clarity: clearClarity ? null : (clarity ?? this.clarity),
         drafts: drafts ?? this.drafts,
         shortened: shortened ?? this.shortened,
+        runFixes: runFixes ?? this.runFixes,
+        runNames: runNames ?? this.runNames,
+        runIds: runIds ?? this.runIds,
+        queuedIds: queuedIds ?? this.queuedIds,
       );
 
   /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
@@ -324,7 +349,11 @@ class Review extends _$Review {
         names: names,
         fixes: fixes,
         nameFixes: nameFixes,
-        drafts: {for (final e in work.drafts.entries) if (ids.contains(e.key)) e.key: e.value});
+        drafts: {for (final e in work.drafts.entries) if (ids.contains(e.key)) e.key: e.value},
+        runFixes: {for (final e in work.running.entries) e.key: LineFix.fromChange(e.value)},
+        runNames: work.runningNames,
+        runIds: {...work.runningIds, ...work.running.keys},
+        queuedIds: work.queued);
     listenSelf((prev, next) {
       final p = prev?.value, n = next.value;
       if (p != null && n != null && (!identical(p.fixes, n.fixes) || !identical(p.nameFixes, n.nameFixes))) _saveFixes(n);
@@ -432,6 +461,7 @@ class Review extends _$Review {
   void fix(int id, {String? dubText, String? character, bool? skip}) {
     final s = _s;
     if (s == null) return;
+    if (s.locked(id)) return; // being re-dubbed now
     final l = s.lines.lines.firstWhere((x) => x.id == id);
     final basics = LineFix(
       dubText: dubText == null || dubText.trim() == l.dubText ? null : dubText.trim(),
@@ -452,7 +482,7 @@ class Review extends _$Review {
     final fixes = {...s.fixes};
     for (final e in add.entries) {
       final l = s.lines.lines.where((x) => x.id == e.key).firstOrNull;
-      if (l == null) continue;
+      if (l == null || s.locked(e.key)) continue; // a line being re-dubbed now stays as it is
       var f = (fixes[e.key] ?? const LineFix()).merge(e.value);
       // drop what is the line already
       f = LineFix(
@@ -610,10 +640,25 @@ class Review extends _$Review {
     _estimate();
   }
 
-  /// Send the fixes and start one re-dub of only the affected lines.
-  Future<bool> apply() async {
+  /// Send the fixes and start one re-dub of only the affected lines. [after]: a re-dub of fixes is running —
+  /// "Apply when this finishes" queues them (the engine applies the saved fixes and starts it by itself; they stay
+  /// editable until then).
+  Future<bool> apply({bool after = false}) async {
     final s = _s, api = ref.read(engineApiProvider);
     if (s == null || api == null) return false;
+    if (after) {
+      if (s.redubIds.isEmpty) return false;
+      state = AsyncData(s.copyWith(applying: true, clearError: true));
+      try {
+        final job = await api.redub(jobId, s.redubIds, after: true);
+        ref.read(queueProvider.notifier).put(job);
+        state = AsyncData((_s ?? s).copyWith(applying: false, queuedIds: s.redubIds));
+        return true;
+      } on ApiError catch (e) {
+        state = AsyncData((_s ?? s).copyWith(applying: false, error: e));
+        return false;
+      }
+    }
     if (s.redubIds.isEmpty) {
       // only a style change that alters no line of this episode: save it, nothing to re-dub
       if (s.styleFix == null || s.lines.seriesId == null) return false;
@@ -641,7 +686,8 @@ class Review extends _$Review {
       ref.read(queueProvider.notifier).put(job);
       state = AsyncData(s.copyWith(
           lines: lines, names: names, fixes: const {}, nameFixes: const {}, applying: false, clearEstimate: true,
-          undo: const [], clearStyle: true, drafts: const {}));
+          undo: const [], clearStyle: true, drafts: const {},
+          runFixes: s.fixes, runNames: s.nameFixes, runIds: {...ids}, queuedIds: const []));
       _save({'drafts': const <String, Object?>{}});  // the engine cleared the fixes with the re-dub
       return true;
     } on ApiError catch (e) {

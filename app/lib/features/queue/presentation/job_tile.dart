@@ -50,11 +50,13 @@ class JobTile extends ConsumerWidget {
             key: Key('start-${j.id}')),
       if (j.moveTo == 'colab')
         _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
+      if (j.redubbing && !j.outputMissing)  // a re-dub of fixes: the dub stays watchable meanwhile
+        _btn('Watch & review', () => GoRouter.of(context).go('/review/${j.id}'), key: Key('review-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
       if (j.state == JobState.paused && j.resumeReason == 'disk')
         _btn('Free up space', () => GoRouter.of(context).go('/settings/storage'), key: Key('free-space-${j.id}')),
       if (j.llmChoice != null && j.state == JobState.paused)
-        _btn('Choose…', () => showLlmChoice(context, ref, j), key: Key('choose-model-${j.id}'))
+        _btn('Choose…', () => showLlmChoice(context, ref.read, j), key: Key('choose-model-${j.id}'))
       else if (j.state == JobState.paused)
         _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-${j.id}')),
       if (j.state.isActive || j.state == JobState.paused)
@@ -105,10 +107,11 @@ class JobTile extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               _StateBadge(j.state,
+                  redubbing: j.redubbing && j.state.isActive,
                   waiting: j.isWaiting || j.resumeAt != null || j.waitsForComputer, cancelled: cancelled, missing: j.outputMissing,
                   deleted: deleted),
             ]),
-            if (j.fixesWaiting > 0)
+            if (j.fixesWaiting > 0 && !j.redubbing)
               Text('${j.fixesWaiting} fix${j.fixesWaiting == 1 ? '' : 'es'} waiting',
                   key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
             const SizedBox(height: 4),
@@ -177,11 +180,9 @@ class JobTile extends ConsumerWidget {
     if (j.isCancelled) return 'You cancelled this dub';
     if (j.resumeAt != null && j.state == JobState.paused && (j.resumeReason ?? '').startsWith('llm_')) {
       // M7e: the best language model isn't available for the script
-      final best = j.llmChoice?.best;
       return j.llmChoice != null
-          ? "The best language model${best == null ? '' : ' ($best)'} isn't available: choose how to go on, "
-              'or this continues by itself after ${whenText(j.resumeAt!)}'
-          : 'Waiting for the best language model: continues by itself after ${whenText(j.resumeAt!)}';
+          ? 'Waiting for your choice: the best language model is busy. Continues by itself ${atWhen(j.resumeAt!)}.'
+          : 'Waiting for the best language model. Continues by itself ${atWhen(j.resumeAt!)}.';
     }
     if (j.resumeAt != null && (j.state == JobState.paused || j.state == JobState.partial)) {
       final when = whenText(j.resumeAt!);
@@ -318,10 +319,10 @@ class _Thumb extends ConsumerWidget {
 
 class _StateBadge extends StatelessWidget {
   const _StateBadge(this.state,
-      {this.waiting = false, this.cancelled = false, this.missing = false, this.deleted = false});
+      {this.waiting = false, this.cancelled = false, this.missing = false, this.deleted = false, this.redubbing = false});
 
   final JobState state;
-  final bool waiting, cancelled, missing, deleted;
+  final bool waiting, cancelled, missing, deleted, redubbing;
 
   @override
   Widget build(BuildContext context) {
@@ -331,6 +332,7 @@ class _StateBadge extends StatelessWidget {
       _ when cancelled => CupertinoColors.systemGrey,
       _ when deleted => CupertinoColors.systemGrey,
       _ when missing => CupertinoColors.systemOrange,
+      _ when redubbing => CupertinoColors.systemBlue,
       JobState.done => CupertinoColors.systemGrey,
       JobState.failed => CupertinoColors.systemRed,
       JobState.paused when waiting => CupertinoColors.systemBlue, // M7d: waits for a quota reset by itself
@@ -342,6 +344,7 @@ class _StateBadge extends StatelessWidget {
       _ when cancelled => 'Cancelled',
       _ when deleted => 'Video deleted',
       _ when missing => 'File missing',
+      _ when redubbing => 'Re-dubbing',
       _ when waiting && state.isActive => 'Waiting',
       JobState.done => 'Done',
       JobState.failed => 'Failed',

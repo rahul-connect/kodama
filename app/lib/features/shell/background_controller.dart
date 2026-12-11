@@ -10,6 +10,8 @@ import '../../app/router.dart';
 import '../../core/api/models.dart';
 import '../../core/engine/engine_providers.dart';
 import '../../core/platform/background.dart';
+import '../../core/platform/notify.dart';
+import '../queue/presentation/m7e_dialogs.dart' show showLlmChoice;
 import '../queue/application/queue_controller.dart';
 import '../queue/presentation/job_tile.dart' show timeLeft;
 
@@ -19,7 +21,42 @@ import '../queue/presentation/job_tile.dart' show timeLeft;
 class BackgroundController {
   BackgroundController(this.ref) {
     host.onAction(_onAction);
-    ref.listen<QueueState>(queueProvider, (_, q) => update(q), fireImmediately: true);
+    ref.read(notificationsProvider).onClick(_onNotification);
+    ref.listen<QueueState>(queueProvider, (_, q) {
+      update(q);
+      _askChoices(q);
+    }, fireImmediately: true);
+  }
+
+  /// Jobs already asked about (one notification per question).
+  final Set<String> _asked = {};
+
+  /// Is Kodama's window in front? (Tests set it.)
+  bool Function() inFront =
+      () => WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  /// A job needs the user's choice: in the window the banners ask; with the window closed or behind other apps a
+  /// notification "Kodama needs your choice" (a click opens the choice) and one Dock bounce. Never forces the window
+  /// to the front.
+  void _askChoices(QueueState q) {
+    final need = {for (final v in q.jobs) if (v.job.needsChoice) v.job.id: v.job};
+    _asked.removeWhere((id) => !need.containsKey(id)); // answered: a later question asks again
+    for (final j in need.values) {
+      if (!_asked.add(j.id) || inFront()) continue;
+      final n = ref.read(notificationsProvider);
+      unawaited(n.show('Kodama needs your choice', '${j.title}: the best language model is busy.', action: 'choice:${j.id}'));
+      unawaited(n.bounce());
+    }
+  }
+
+  /// The user clicked the notification (macOS brought the window back): open the choice.
+  void _onNotification(String action) {
+    if (!action.startsWith('choice:')) return;
+    final id = action.substring(7);
+    final j = ref.read(queueProvider).jobs.map((v) => v.job).where((j) => j.id == id).firstOrNull;
+    final ctx = rootNavigatorKey.currentContext;
+    if (j == null || !j.needsChoice || ctx == null || !ctx.mounted) return;
+    unawaited(showLlmChoice(ctx, ref.read, j));
   }
 
   final Ref ref;
@@ -34,6 +71,7 @@ class BackgroundController {
     final j = v.job;
     final what = switch (j) {
       Job(activity: final a?) => a.text,
+      _ when j.needsChoice => 'Needs your choice',
       Job(state: JobState.paused) when j.waitsForComputer => switch (j.resumeReason) {
           'internet' => 'Waiting for internet…',
           'disk' => 'Paused: disk almost full',

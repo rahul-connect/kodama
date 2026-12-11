@@ -100,7 +100,8 @@ abstract class EngineApi {
   /// `say: null` gives the name back to the automatic checks.
   Future<List<NameInfo>> setNames(String id, Map<String, String?> say);
   Future<RedubEstimate> redubEstimate(String id, List<int> lineIds);
-  Future<Job> redub(String id, List<int> lineIds);
+  /// [after]: "Apply when this finishes" — the saved fixes start by themselves after the running re-dub.
+  Future<Job> redub(String id, List<int> lineIds, {bool after = false});
 
   // ---- M5b quick fixes
   /// Who the line's original voice sounds like, best first (at most 3).
@@ -421,8 +422,9 @@ class HttpEngineApi implements EngineApi {
       _call(() => _dio.post('/jobs/$id/lines/$line/versions/$version/revert'), (d) => LinesInfo.fromJson(_map(d)));
 
   @override
-  Future<Job> redub(String id, List<int> lineIds) =>
-      _call(() => _dio.post('/jobs/$id/redub', data: {'line_ids': lineIds}), (d) => Job.fromJson(_map(d)));
+  Future<Job> redub(String id, List<int> lineIds, {bool after = false}) => _call(
+      () => _dio.post('/jobs/$id/redub', data: {'line_ids': lineIds, if (after) 'when': 'after'}),
+      (d) => Job.fromJson(_map(d)));
 
   Future<Uint8List> _bytes(String path) => _call(
       () => _dio.get<List<int>>(path, options: Options(responseType: ResponseType.bytes)),

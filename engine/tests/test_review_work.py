@@ -182,7 +182,7 @@ def test_review_work_is_saved_at_once_and_survives_an_engine_restart(eng, tmp_pa
     async def go(c):
         r = await (await c.get(f"/v1/jobs/{j.id}/review", headers=H)).json()
         assert r == {"fixes": {}, "names": {}, "marks": [], "drafts": {}, "clarity_dismissed": False,
-                     "fixes_waiting": 0, "updated_at": None}
+                     "running": None, "queued": None, "fixes_waiting": 0, "updated_at": None}
         r = await (await c.put(f"/v1/jobs/{j.id}/review", headers=H,
                                json={"fixes": {"12": FIX, "13": {"skip": True}}, "marks": [3, 17]})).json()
         assert r["fixes_waiting"] == 2 and r["marks"] == [3, 17] and r["updated_at"]
@@ -219,6 +219,8 @@ def test_review_work_is_saved_at_once_and_survives_an_engine_restart(eng, tmp_pa
     r = service.review_work(e2.store, j.id)
     assert r["fixes"] == {} and r["names"] == {} and r["drafts"] == {} and r["fixes_waiting"] == 0
     assert r["marks"] == [3, 17] and r["clarity_dismissed"] is True
+    assert r["running"]["fixes"] == {"12": FIX}  # shown as "Re-dubbing…" until the re-dub ends
+    e2.store.put_review(j.id, {k: v for k, v in e2.store.review(j.id).items() if k != "running"})  # it ended
     service.save_review_work(e2.store, j.id, {"marks": [], "clarity_dismissed": False})
     assert e2.store.review(j.id) == {}  # nothing left: no row
     e2.store.put_review(j.id, {"marks": [1]})

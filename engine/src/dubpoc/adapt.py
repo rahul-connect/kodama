@@ -224,9 +224,31 @@ def annotate_time(lines: list[dict[str, Any]]) -> dict[int, dict[str, float]]:
     return avail
 
 
-def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False, style: dict | None = None) -> int:
+def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False, style: dict | None = None,
+                    keep: dict[int, dict] | None = None) -> int:
     annotate_time(lines)
-    return sum(_cached(b, cache_dir, redo, style) is None for b in _batches(lines))
+    old = kept(lines, keep)
+    todo = [ln for ln in lines if ln["id"] not in old]
+    return sum(_cached(b, cache_dir, redo, style) is None for b in _batches(todo)) if todo else 0
+
+
+def load_script(cdir: Path) -> dict[int, dict]:
+    """The script of the last prepare: `script.json` (written before rewrites and overrides), else, for clips prepared
+    before it existed, the job's lines.json."""
+    p = cdir / "script.json"
+    if p.exists():
+        return {int(k): v for k, v in json.loads(p.read_text()).items()}
+    p = cdir / "job" / "lines.json"
+    if not p.exists():
+        return {}
+    return {ln["id"]: {"sub_text": ln.get("sub_text"), **{k: ln[k] for k in SCRIPT_KEYS if k in ln}}
+            for ln in json.loads(p.read_text()).get("lines", [])}
+
+
+def save_script(cdir: Path, lines: list[dict[str, Any]]) -> None:
+    (cdir / "script.json").write_text(json.dumps(
+        {str(ln["id"]): {"sub_text": ln["sub_text"], **{k: ln[k] for k in SCRIPT_KEYS if k in ln}} for ln in lines},
+        ensure_ascii=False, indent=1))
 
 
 def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
@@ -259,20 +281,40 @@ def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
     return bad
 
 
+SCRIPT_KEYS = ("dub_text", "skip", "emotion_hint", "script_by", "borrow_s")
+
+
+def kept(lines: list[dict[str, Any]], keep: dict[int, dict] | None) -> dict[int, dict]:
+    """Applying fixes: each line's script from the last prepare (same id and subtitle), so a re-dub never writes the
+    other lines again (a changed prompt or model would otherwise miss the cache and rewrite the whole episode)."""
+    if not keep:
+        return {}
+    return {ln["id"]: keep[ln["id"]] for ln in lines
+            if ln["id"] in keep and keep[ln["id"]].get("sub_text") == ln["sub_text"] and "dub_text" in keep[ln["id"]]}
+
+
 def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False,
-                style: dict | None = None, known: list[str] | tuple[str, ...] = ()) -> list[dict[str, Any]]:
+                style: dict | None = None, known: list[str] | tuple[str, ...] = (),
+                keep: dict[int, dict] | None = None) -> list[dict[str, Any]]:
     """Return lines with dub_text/skip/emotion_hint filled. Every batch is cached as soon
     as it is answered, so an interrupted run never repeats a paid-for request.
-    M7e: `style` is the series' translation style; each line gets `script_by` (the model that wrote it)."""
+    M7e: `style` is the series' translation style; each line gets `script_by` (the model that wrote it).
+    `keep` (applying fixes): the last prepared script by line id; those lines keep their text exactly and only lines
+    without one are sent to the language model."""
     from .core import style as st  # noqa: PLC0415
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     avail = annotate_time(lines)  # the real time each line has, borrowable silence included (the model is told)
-    results: dict[int, dict[str, Any]] = {}
-    by: dict[int, str] = {}
+    old = kept(lines, keep)
+    results: dict[int, dict[str, Any]] = {i: {"dub_text": r["dub_text"], "skip": bool(r.get("skip")),
+                                              "emotion_hint": r.get("emotion_hint", "")} for i, r in old.items()}
+    by: dict[int, str] = {i: r["script_by"] for i, r in old.items() if r.get("script_by")}
     used: set[str] = set()
     client = None
-    batches = _batches(lines)
+    todo = [ln for ln in lines if ln["id"] not in old]
+    if old:
+        print(f"Applying fixes: {len(old)} line(s) keep their script" + (f"; {len(todo)} new line(s) to write" if todo else ""))
+    batches = _batches(todo) if todo else []
     for n, batch in enumerate(batches, 1):
         cache_file = cache_dir / f"adapt_{_digest(batch, style)}.json"
         raw = _cached(batch, cache_dir, redo, style)
@@ -327,22 +369,29 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
     missing = [l["id"] for l in lines if l["id"] not in results]
     if missing:
         print(f"  WARNING: no Gemini text for ids {missing}; using the subtitle text.")
-    print(f"Dub script written by: {', '.join(sorted(used))}")
+    if used:
+        print(f"Dub script written by: {', '.join(sorted(used))}")
     wrong = misaligned(lines, {i: r["dub_text"] for i, r in results.items() if not r["skip"]})
     for l in lines:
-        if l["id"] in wrong:
+        if l["id"] in wrong and l["id"] not in old:
             print(f"  #{l['id']}: Gemini answered with another line's text ({results[l['id']]['dub_text']!r}); "
                   f"using the subtitle {l['sub_text']!r}")
             sub = l["sub_text"] if st.clean(style)["honorifics"] == "keep" else \
                 re.sub(r"-(kun|san|chan|senpai|sama)\b", "", l["sub_text"])
             results[l["id"]] = {**results[l["id"]], "dub_text": sub}
-    clear_up(lines, results, by, cache_dir, style, known)
+    if todo:  # kept lines are never rewritten
+        clear_up(todo, results, by, cache_dir, style, known)
     out = []
     for ln in lines:
         r = results.get(ln["id"], {"dub_text": ln["sub_text"], "skip": False, "emotion_hint": ""})
         text = r["dub_text"].strip()
         row = {**ln, "dub_text": text, "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"],
                **({"script_by": by[ln["id"]]} if by.get(ln["id"]) else {})}
+        if ln["id"] in old:  # exactly as last time, run-on room included (the line's audio stays cached)
+            if old[ln["id"]].get("borrow_s") is not None:
+                row["borrow_s"] = old[ln["id"]]["borrow_s"]
+            out.append(row)
+            continue
         # a line longer than its own Japanese speech allows borrows the silence after it (the GPU worker's run-on
         # room); lines that fit get no key, so their cached audio stays valid
         if not row["skip"] and word_count(text) > round(target_s(ln) * MAX_WPS) and avail[ln["id"]]["after"] > 0.05:

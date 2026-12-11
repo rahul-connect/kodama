@@ -123,6 +123,7 @@ class Engine:
             st = Store(persist_events=False)
             try:
                 Runner(st, echo=False, stop=self.stop).run(jid)
+                self.next_batch(st, jid)
             except Exception as e:  # noqa: BLE001 - a bug must fail the job visibly, not kill the engine
                 log.exception("job %s", jid)
                 try:
@@ -138,6 +139,45 @@ class Engine:
         self.threads[jid] = t
         t.start()
 
+    def next_batch(self, st: Store, jid: str) -> bool:
+        """After a re-dub of fixes ended: its fixes leave "running"; when it finished and the next batch was queued
+        ("Apply when this finishes"), the saved fixes are applied and that re-dub starts. Also called every minute
+        (a restart in between). Returns True when a batch started."""
+        j = st.get(jid)
+        if self.running_other(jid) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
+            return False
+        d = st.review(jid)
+        if not d.get("running") and not d.get("queued"):
+            return False
+        q = d.get("queued")
+        d = {k: v for k, v in d.items() if k not in ("running", "queued")}
+        if not q or j.state == S.FAILED:  # nothing next, or it stopped: the saved fixes wait for Apply
+            st.put_review(jid, d)
+            return False
+        fixes, names = d.get("fixes") or {}, d.get("names") or {}
+        ids = sorted({*q.get("line_ids", []), *(int(k) for k in fixes)})
+        try:
+            if fixes:
+                service.patch_lines(j, [{"id": int(k), **{f: v for f, v in fx.items() if f != "suggested"}}
+                                        for k, fx in fixes.items()])
+            if names:
+                review.set_names(j, service.lines(j)["lines"], [{"name": n, "say": s} for n, s in names.items()])
+        except Exception:  # noqa: BLE001 - a fix the engine refuses now: they stay saved for the user's own Apply
+            log.exception("queued fixes %s", jid)
+            st.put_review(jid, d)
+            return False
+        st.put_review(jid, d)
+        if not ids:
+            return False
+        service.applied_review_work(st, jid, ids)
+        start_redub_sync(self, st, st.get(jid), ids, {"fixes": True})
+        st.bus.resumed(jid, "fixes", f"{Path(j.file).stem}: re-dubbing the next {len(ids)} fix(es).")
+        return True
+
+    def running_other(self, jid: str) -> bool:
+        t = self.threads.get(jid)
+        return bool(t and t.is_alive() and t is not threading.current_thread())
+
     def auto_resume(self, now: float | None = None) -> list[str]:
         """M7d: continue every job whose quota has reset (`progress.resume_at` passed). Returns their ids."""
         now = time.time() if now is None else now
@@ -145,6 +185,12 @@ class Engine:
         st = Store(persist_events=False)  # called from the cleanup loop's worker thread: its own connection
         try:
             self._auto_resume(st, now, done)
+            for j in st.list({S.DONE, S.PARTIAL, S.FAILED}):  # a queued batch after a restart
+                try:
+                    if self.next_batch(st, j.id):
+                        done.append(j.id)
+                except Exception:  # noqa: BLE001
+                    log.exception("next batch %s", j.id)
         finally:
             st.close()
         return done
@@ -570,8 +616,18 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
             "output_exists": ostate == "ok" if ostate else None, "output_state": ostate,
             "activity": j.progress.get("activity"),
-            "fixes_waiting": service.fixes_waiting(eng.store.review(j.id)),
+            **_redub_out(eng, j),
             "llm_choice": j.progress.get("llm_choice") if j.progress.get("resume_reason") == "llm_choice" else None}
+
+
+def _redub_out(eng: Engine, j) -> dict:
+    """Saved fixes, and while fixes are being re-dubbed: how many, and whether the next batch waits for it."""
+    d = eng.store.review(j.id)
+    run = d.get("running") or {}
+    fixing = bool(j.progress.get("fixes")) and j.state not in (S.DONE, S.PARTIAL, S.FAILED)
+    n = len(run.get("fixes") or {}) + len(run.get("names") or {}) or len(j.progress.get("redub_lines") or [])
+    return {"fixes_waiting": service.fixes_waiting(d), "redub_fixes": n if fixing else None,
+            "fixes_queued": bool(d.get("queued")) and fixing}
 
 
 async def in_thread(fn, *args):
@@ -1020,11 +1076,41 @@ async def redub(request: web.Request) -> web.Response:
     j = eng.store.get(request.match_info["id"])
     b = await body(request)
     ids = _line_ids(b.get("line_ids"))
+    if b.get("when") == "after":  # "Apply when this finishes": the saved fixes start by themselves afterwards
+        if not _fixing(eng, j):
+            return err(409, "nothing_running", "No re-dub of fixes is running.", "Apply the fixes now.")
+        service.queue_review_work(eng.store, j.id, ids)
+        return web.json_response(job_out(eng, j.id), status=202)
     if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
         return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
-    await start_redub(eng, j, ids)
-    service.applied_review_work(eng.store, j.id)  # applied: the fixes leave the saved list
+    await start_redub(eng, j, ids, {"fixes": True})
+    service.applied_review_work(eng.store, j.id, ids)  # applied: the fixes move to "running" until it ends
     return web.json_response(job_out(eng, j.id), status=202)
+
+
+def _fixing(eng: Engine, j) -> bool:
+    return bool(j.progress.get("fixes")) and (eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED))
+
+
+def start_redub_sync(eng: Engine, st: Store, j, ids: list[int], extra: dict | None = None) -> None:
+    """start_redub from a worker thread with its own store (the queued batch after a re-dub, `Engine.next_batch`)."""
+    try:
+        est = review.redub_estimate(j, ids, st.history(j.id), st)
+        eng._est[j.id] = (True, est["setup_s"] + est["gpu_s"], est["setup_s"])
+        plan = est["stages"]
+    except Exception:  # noqa: BLE001
+        log.exception("redub estimate %s", j.id)
+        plan = None
+    try:
+        lineversions.snapshot(j, ids)
+    except Exception:  # noqa: BLE001
+        log.exception("versions %s", j.id)
+    p = {"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}
+    if j.output:  # Watch & review keeps playing the last video while the re-dub runs
+        p["previous_output"] = j.output
+    st.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
+                  progress={**p, **(extra or {})}, output=None)
+    eng.run_job(j.id)
 
 
 async def start_redub(eng: Engine, j, ids: list[int], extra: dict | None = None) -> None:
@@ -1042,6 +1128,8 @@ async def start_redub(eng: Engine, j, ids: list[int], extra: dict | None = None)
     except Exception:  # noqa: BLE001 - the re-dub itself does not depend on it
         log.exception("versions %s", j.id)
     p = {"redub_lines": ids, "plan": plan} if plan else {"redub_lines": ids}
+    if j.output:  # Watch & review keeps playing the last video while the re-dub runs
+        p["previous_output"] = j.output
     eng.store.transition(j.id, S.QUEUED, f"re-dub {len(ids)} line(s)" if ids else "re-dub",
                          progress={**p, **(extra or {})}, output=None)
     eng.run_job(j.id)
@@ -1070,11 +1158,13 @@ async def llm_choice(request: web.Request) -> web.Response:
     if j.state != S.PAUSED or j.progress.get("resume_reason") != "llm_choice":
         return err(409, "no_choice", "This job is not waiting for a choice.", "Nothing to do.")
     if choice == "wait":
+        from .core import quota  # noqa: PLC0415
+
         p = {k: v for k, v in j.progress.items() if k != "llm_choice"}
-        best = (j.progress.get("llm_choice") or {}).get("best") or "the best model"
         p["resume_reason"] = "llm_best"
-        p["notice"] = {"message": f"Waiting for the best language model ({best}); this continues by itself.",
-                       "details": None}
+        at = j.progress.get("resume_at")
+        p["notice"] = {"message": "Waiting for the best language model. Continues by itself"
+                                  + (f" {quota.at_when(at)}." if at else "."), "details": None}
         eng.store.update(j.id, progress=p)
         return web.json_response(job_out(eng, j.id))
     opts = {**j.options, "llm_policy": "continue"}

@@ -696,15 +696,27 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<Job> redub(String id, List<int> lineIds) async {
+  Future<Job> redub(String id, List<int> lineIds, {bool after = false}) async {
     redubs.add(lineIds);
-    calls.add('redub $id');
-    if (reviewSaved[id] case final w?) {
-      reviewSaved[id] = {for (final k in ['marks', 'clarity_dismissed']) if (w[k] != null) k: w[k]};
+    calls.add(after ? 'redub-after $id' : 'redub $id');
+    final w = reviewSaved[id] ?? const <String, Object?>{};
+    if (after) {
+      reviewSaved[id] = {...w, 'queued': {'line_ids': lineIds}};
+      final j = jobs[id]!..['fixes_queued'] = true;
+      final f = (w['fixes'] as Map?)?.length ?? 0, n = (w['names'] as Map?)?.length ?? 0;
+      j['fixes_waiting'] = f + n;
+      return Job.fromJson(j);
     }
+    final fixes = (w['fixes'] as Map?) ?? const {};
+    reviewSaved[id] = {
+      for (final k in ['marks', 'clarity_dismissed']) if (w[k] != null) k: w[k],
+      'running': {'fixes': fixes, 'names': w['names'] ?? const {}, 'line_ids': lineIds},
+    };
     final j = jobs[id]!
       ..['state'] = 'queued'
       ..['running'] = true
+      ..['redub_fixes'] = fixes.length + ((w['names'] as Map?)?.length ?? 0)
+      ..['fixes_waiting'] = 0
       ..['eta'] = {'percent': 0, 'eta_s': 540, 'stage': 'queued'};
     return Job.fromJson(j);
   }
@@ -1142,7 +1154,23 @@ class FakeNotifications implements Notifications {
   }
 
   @override
-  Future<void> show(String title, String body) async => shown.add((title, body));
+  Future<void> show(String title, String body, {String? action}) async {
+    shown.add((title, body));
+    if (action != null) actions.add(action);
+  }
+
+  final List<String> actions = [];
+  int bounces = 0;
+  void Function(String action)? _onClick;
+
+  @override
+  Future<void> bounce() async => bounces++;
+
+  @override
+  void onClick(void Function(String action) f) => _onClick = f;
+
+  /// The user clicks the notification with [action].
+  void click(String action) => _onClick?.call(action);
 }
 
 /// M8b: macOS bookmarks of delivered dubs (no channel in tests). [moved]: where a bookmark finds the file now.

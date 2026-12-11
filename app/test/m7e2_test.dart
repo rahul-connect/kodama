@@ -105,7 +105,7 @@ void main() {
     await pump(tester, api);
     await ask(tester, 'keep line 3');
     expect(find.byKey(const Key('ask-best-busy')), findsOneWidget);
-    expect(find.text('Ask groq/gpt-oss-120b (Good)'), findsOneWidget);
+    expect(find.text('Ask GPT-OSS 120B on Groq (Good)'), findsOneWidget);
     await tap(tester, 'ask-allow-lower');
     expect(api.asked.map((a) => a['allow_lower']), [false, true]);
     expect(find.byKey(const Key('ask-item-0')), findsOneWidget);

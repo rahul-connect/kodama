@@ -14,7 +14,13 @@ abstract class Notifications {
   /// granted | denied | not_asked | unsupported
   Future<String> status();
   Future<bool> request();
-  Future<void> show(String title, String body);
+  /// [action]: handed to [onClick] when the user clicks the notification (e.g. `choice:<job id>`).
+  Future<void> show(String title, String body, {String? action});
+
+  /// The Dock icon bounces once (asks for attention without bringing the window to the front).
+  Future<void> bounce();
+
+  void onClick(void Function(String action) f);
 }
 
 class ChannelNotifications implements Notifications {
@@ -43,13 +49,31 @@ class ChannelNotifications implements Notifications {
   }
 
   @override
-  Future<void> show(String title, String body) async {
+  Future<void> show(String title, String body, {String? action}) async {
     if (!Platform.isMacOS) return;
     try {
-      await _ch.invokeMethod<void>('show', {'title': title, 'body': body});
+      await _ch.invokeMethod<void>('show', {'title': title, 'body': body, 'action': ?action});
     } on Exception {
       // notifications are a nicety: never break the app over one
     }
+  }
+
+  @override
+  Future<void> bounce() async {
+    if (!Platform.isMacOS) return;
+    try {
+      await _ch.invokeMethod<void>('bounce');
+    } on Exception {
+      // a nicety too
+    }
+  }
+
+  @override
+  void onClick(void Function(String action) f) {
+    if (!Platform.isMacOS) return;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'clicked' && call.arguments is String) f(call.arguments as String);
+    });
   }
 }
 

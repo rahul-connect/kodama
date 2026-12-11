@@ -329,14 +329,14 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(a.reply, key: const Key('ask-reply'), style: t.body)),
         if (a.bestUnavailable case final b?) ...[
           const SizedBox(height: 6),
-          WarningLine('${b.best} isn\'t answering right now.', key: const Key('ask-best-busy')),
+          WarningLine('${modelName(b.best)} isn\'t answering right now.', key: const Key('ask-best-busy')),
           const SizedBox(height: 4),
           AppButton(
             key: const Key('ask-allow-lower'),
             controlSize: ControlSize.regular,
             secondary: true,
             onPressed: s.busy ? null : () => _ask(allowLower: true),
-            child: Text('Ask ${b.next.label}${b.next.grade == null ? '' : ' (${gradeText(b.next.grade!)})'}'),
+            child: Text('Ask ${modelName(b.next.label)}${b.next.grade == null ? '' : ' (${gradeText(b.next.grade!)})'}'),
           ),
         ],
         if (a.bestBusy)

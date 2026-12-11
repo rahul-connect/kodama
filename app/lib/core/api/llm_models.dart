@@ -281,6 +281,13 @@ DateTime? unixTime(Object? v) =>
     v is num ? DateTime.fromMillisecondsSinceEpoch((v * 1000).round()) : null;
 
 /// "09:00", "tomorrow 09:00", "Monday 09:00", "1 Jan 09:00": when something continues, in the user's clock.
+/// [whenText] in a sentence: "at 13:30", "tomorrow at 13:30", "on Monday 13:30".
+String atWhen(DateTime at, {DateTime? now}) {
+  final w = whenText(at, now: now);
+  if (RegExp(r'^\d').hasMatch(w)) return 'at $w';
+  return w.startsWith('tomorrow ') ? 'tomorrow at ${w.substring(9)}' : 'on $w';
+}
+
 String whenText(DateTime at, {DateTime? now}) {
   final n = now ?? DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');

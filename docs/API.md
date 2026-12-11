@@ -494,6 +494,17 @@ regenerates only lines whose text, voice or keep-original changed; the rest come
 copy of each job's cache). The new video replaces the old one at the same path when it is ready (the old file
 is not changed in place, so a player that has it open keeps working). `job.eta` counts with the re-dub estimate's `stages`.
 → `202` with the job. While the job is running → `409 job_busy`.
+**Applying fixes never writes other lines again**: the re-dub's prepare keeps every line's dub script, speaker and
+run-on room from the last prepare (the language model writes only a line that has no script yet, e.g. a changed
+subtitle), so lines without a fix keep their exact text and cached audio, and a busy best model cannot stop it. A fix
+re-dub has `progress.fixes` (Improve and style re-dubs write their lines again on purpose). While any re-dub runs, `output` is
+`null` but `GET …/media` and the player keep the last video (`progress.previous_output`), so Watch & review stays open.
+`{"line_ids": [...], "when": "after"}` while a re-dub of fixes runs: **the next batch** ("Apply when this finishes").
+The saved fixes and name spellings (review work, still editable) are applied by the engine when the running re-dub
+finishes, and that re-dub starts by itself (saved in the job database, so it survives a restart; a re-dub that fails
+or is cancelled leaves them saved for the user's own Apply). `409 nothing_running` when no fix re-dub runs.
+Jobs have `redub_fixes` (how many fixes the running fix re-dub applies, else `null`) and `fixes_queued` (the next
+batch waits for it).
 
 ### GPU settings (M6c): `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/warmup`
 Optional ways to skip the Colab setup wait. Both are **off by default**: an idle GPU still uses Colab units.
@@ -724,6 +735,9 @@ models of a lower grade than the best one set up:
   reset, else 15 min); it continues by itself (`resumed` event, `reason: "llm_best"`);
 - `ask`: the same wait (so an unattended run just waits), plus `resume_reason: "llm_choice"`, a `warning` event
   `llm_choice` and on the job:
+  The job's `notice` then reads "Waiting for your choice: the best language model is busy. Continues by itself at
+  13:30." (`llm_best`: "Waiting for the best language model. Continues by itself at 13:30."). Labels are model ids;
+  the app shows friendly names ("GPT-OSS 120B on Groq", "Gemini 3.8 Flash").
   ```json
   "llm_choice": {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best",
                  "next": {"provider": "groq", "label": "groq/openai/gpt-oss-120b", "grade": "good"},
@@ -876,11 +890,15 @@ changes, so nothing is lost on going back to the Library, closing the window, qu
 {"fixes": {"12": {"...": "the app's fix for line 12: chosen fix, edited text"}},
  "names": {"Kamogawa": "Kamogawa-san"},
  "marks": [3, 17], "drafts": {"21": "half-typed text"}, "clarity_dismissed": true,
+ "running": {"fixes": {"7": {"...": "as fixes"}}, "names": {}, "line_ids": [7, 9]},
+ "queued": {"line_ids": [12], "at": "2026-12-11T10:20:00+00:00"},
  "fixes_waiting": 2, "updated_at": "2026-12-11T10:12:00+00:00"}
 ```
 `fixes`, `names` and `drafts` are keyed by line id / name; what a fix holds is the app's (the engine checks only the
 shape). `PUT` replaces the keys it sends and keeps the rest (send `{}` / `[]` / `false` to clear one); every key is
-present in the answer. A successful `POST …/redub` clears `fixes`, `names` and `drafts` (they were applied); marks and
+present in the answer. A successful `POST …/redub` moves `fixes` and `names` into `running` (the fixes being
+re-dubbed, with the app's own labels; `null` when none) and clears `drafts`; `running` is cleared when that re-dub
+ends. `queued`: the next batch waits for it (`"when": "after"`). Both are the engine's (a `PUT` keeps them). Marks and
 `clarity_dismissed` stay. Deleting the job deletes it. Errors: `bad_request` (400) for unknown keys or wrong types.
 Jobs (`GET /v1/jobs`, `/jobs/{id}`, events) have `fixes_waiting` (fixes + name fixes saved, 0 when none).
 

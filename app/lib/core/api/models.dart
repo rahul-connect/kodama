@@ -116,7 +116,30 @@ class Job {
     this.activity,
     this.llmChoice,
     this.fixesWaiting = 0,
+    this.redubFixes,
+    this.fixesQueued = false,
   });
+
+  /// While a re-dub of Watch & review fixes runs: how many fixes it applies (null otherwise).
+  final int? redubFixes;
+
+  /// The next batch of fixes waits for that re-dub ("Apply when this finishes").
+  final bool fixesQueued;
+
+  /// A re-dub of fixes on a finished dub is running (the Library keeps Watch & review).
+  bool get redubbing => redubFixes != null && (state.isActive || state == JobState.paused);
+
+  /// "Re-dubbing 6 fixes · 2 more waiting".
+  String get redubText {
+    final n = redubFixes ?? 0;
+    return [
+      'Re-dubbing $n fix${n == 1 ? '' : 'es'}',
+      if (fixesWaiting > 0) '$fixesWaiting more waiting',
+    ].join(' · ');
+  }
+
+  /// The best language model isn't available and the job waits for the user's choice.
+  bool get needsChoice => llmChoice != null && state == JobState.paused;
 
   /// Watch & review fixes saved in the engine, not applied yet ("3 fixes waiting" on the Library card).
   final int fixesWaiting;
@@ -184,7 +207,9 @@ class Job {
   bool get isWaiting => waiting || state == JobState.waitingGpu;
 
   /// The stage in words ("Waiting for the GPU" while waiting, whatever the state).
-  String get statusLabel => queue != null && state == JobState.waitingGpu
+  String get statusLabel => redubFixes != null && state.isActive
+      ? redubText
+      : queue != null && state == JobState.waitingGpu
       ? queue!.text
       : isWaiting
           ? JobState.waitingGpu.label
@@ -258,6 +283,8 @@ class Job {
       activity: j['activity'] is Map ? JobActivity.fromJson((j['activity'] as Map).cast<String, dynamic>()) : null,
       llmChoice: j['llm_choice'] is Map ? LlmChoice.fromJson((j['llm_choice'] as Map).cast<String, dynamic>()) : null,
       fixesWaiting: (j['fixes_waiting'] as num?)?.toInt() ?? 0,
+      redubFixes: (j['redub_fixes'] as num?)?.toInt(),
+      fixesQueued: j['fixes_queued'] as bool? ?? false,
     );
   }
 

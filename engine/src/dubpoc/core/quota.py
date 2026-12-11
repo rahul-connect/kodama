@@ -54,6 +54,14 @@ def next_reset(period: str, now: float | None = None, kind: str | None = None) -
     return nxt.timestamp()
 
 
+def at_when(ts: float, now: float | None = None) -> str:
+    """`when` for a sentence: "at 13:30", "tomorrow at 01:00", "on Monday 05:30"."""
+    w = when(ts, now)
+    if w[:1].isdigit():
+        return f"at {w}"
+    return f"tomorrow at {w.split()[1]}" if w.startswith("tomorrow ") else f"on {w}"
+
+
 def when(ts: float, now: float | None = None) -> str:
     """A reset time in the user's own clock: "01:00", "tomorrow 01:00", "Monday 05:30", "1 Jan 05:30"."""
     now = time.time() if now is None else now

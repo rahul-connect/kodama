@@ -48,14 +48,21 @@ void main() {
       (tester) async {
     final api = FakeEngineApi([waiting('j_a'), waiting('j_b'), waiting('j_c')]);
     await pumpQueue(tester, api: api);
-    expect(find.textContaining("The best language model (gemini-3.8-flash) isn't available"), findsNWidgets(3));
+    expect(find.textContaining('Waiting for your choice: the best language model is busy. Continues by itself '),
+        findsNWidgets(3));
+    expect(find.textContaining('gemini-3.8-flash'), findsNothing); // never a raw model id
     expect(find.byKey(const Key('resume-j_a')), findsNothing); // the choice replaces Resume
 
     await tester.tap(find.byKey(const Key('choose-model-j_a')));
     await settle(tester);
-    expect(find.text('Continue with groq/openai/gpt-oss-120b (Good)'), findsOneWidget);
-    expect(find.textContaining('Wait until'), findsOneWidget);
-    expect(find.text('Use openrouter/gpt-oss-120b:free (Good)'), findsOneWidget);
+    expect(find.text('Continue with GPT-OSS 120B on Groq (Good)'), findsOneWidget);
+    expect(find.textContaining('Wait for Gemini 3.8 Flash until'), findsOneWidget);
+    expect(find.text('Use GPT-OSS 120B on OpenRouter (Good)'), findsOneWidget);
+    expect(find.textContaining('Gemini 3.8 Flash writes the best dub scripts'), findsOneWidget);
+    // sized to its content: far smaller than the window
+    final box = tester.getSize(find.byKey(const Key('llm-choice')));
+    expect(box.width, lessThanOrEqualTo(440));
+    expect(box.height, lessThan(400));
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const Key('choice-continue')));
     await settle(tester);
@@ -170,7 +177,7 @@ void main() {
     expect(find.byKey(const Key('lower-2')), findsOneWidget);
     expect(find.byKey(const Key('lower-1')), findsNothing);
     expect(text(tester, 'improve-text'),
-        '1 line was written by a lower-grade model. Improve 1 line with gemini-3.8-flash? About 7 min.');
+        '1 line was written by a lower-grade model. Improve 1 line with Gemini 3.8 Flash? About 7 min.');
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const Key('improve-go')));
     await settle(tester);
