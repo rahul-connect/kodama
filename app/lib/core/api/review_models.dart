@@ -181,17 +181,22 @@ class ReviewLine {
 
 /// `suggested_fix` of a line: one fix the re-dub flow runs (PATCH [fields], then re-dub).
 class SuggestedFix {
-  const SuggestedFix({required this.kind, required this.label, this.fields = const {}});
+  const SuggestedFix({required this.kind, required this.label, this.fields = const {}, this.reason});
 
-  /// redub_more_time | redub_new_text | lower_original | keep_original
+  /// redub_more_time | redub_new_text | redub_voice | redub_emotion | lower_original | keep_original
   final String kind;
   final String label;
   final Map<String, Object?> fields;
+
+  /// Why "Keep the original" is the best fix here (shown under the button), else null.
+  final String? reason;
 
   /// The Fix menu's quick fix that does the same (preselected), or null.
   String? get quickKind => switch (kind) {
         'redub_more_time' => 'cut_off',
         'redub_new_text' => 'wrong_words',
+        'redub_voice' => 'wrong_voice',
+        'redub_emotion' => 'wrong_emotion',
         'keep_original' => 'keep_original',
         _ => null,
       };
@@ -200,6 +205,7 @@ class SuggestedFix {
         kind: j['kind'] as String? ?? '',
         label: j['label'] as String? ?? '',
         fields: ((j['fields'] as Map?) ?? const {}).cast<String, Object?>(),
+        reason: j['reason'] as String?,
       );
 }
 
@@ -236,9 +242,14 @@ class ClarityLine {
 /// The take fixes of a line (`take` in `/lines`, the same words as the PATCH fields).
 class LineTake {
   const LineTake(
-      {this.newTake = false, this.strongerEmotion = false, this.emotionFrom, this.moreRoom = false, this.lowerOriginal = false});
+      {this.newTake = false,
+      this.strongerEmotion = false,
+      this.emotionFrom,
+      this.moreRoom = false,
+      this.lowerOriginal = false,
+      this.voiceBank = false});
 
-  final bool newTake, strongerEmotion, moreRoom, lowerOriginal;
+  final bool newTake, strongerEmotion, moreRoom, lowerOriginal, voiceBank;
   final int? emotionFrom;
 
   factory LineTake.fromJson(Map<String, dynamic> j) => LineTake(
@@ -247,6 +258,7 @@ class LineTake {
         emotionFrom: j['emotion_from'] as int?,
         moreRoom: j['more_room'] as bool? ?? false,
         lowerOriginal: j['lower_original'] as bool? ?? false,
+        voiceBank: j['voice_bank'] as bool? ?? false,
       );
 
   /// In plain words: "new take, stronger emotion (like line 12), more room".
@@ -256,6 +268,7 @@ class LineTake {
         if (emotionFrom != null) 'emotion like line $emotionFrom',
         if (moreRoom) 'more room',
         if (lowerOriginal) 'original voice lower',
+        if (voiceBank) "the character's voice",
       ].join(', ');
 }
 
@@ -376,8 +389,12 @@ class LinesInfo {
     this.characters = const [],
     this.speakers,
     this.voices = const [],
+    this.voicesNote,
     this.improve,
   });
+
+  /// "3 minor characters had too little speech to copy, so Kodama gave them matching voices." (null: none).
+  final VoicesNote? voicesNote;
 
   /// M7e: "Improve n lines with the best model?" (null: nothing to offer now).
   final ImproveOffer? improve;
@@ -403,6 +420,7 @@ class LinesInfo {
         characters: [for (final c in (j['characters'] as List?) ?? const []) c as String],
         speakers: j['speakers'] is Map ? SpeakersInfo.fromJson((j['speakers'] as Map).cast()) : null,
         voices: [for (final v in (j['voices'] as List?) ?? const []) VoiceRef.fromJson((v as Map).cast())],
+        voicesNote: j['voices_note'] is Map ? VoicesNote.fromJson((j['voices_note'] as Map).cast()) : null,
         improve: j['improve'] is Map ? ImproveOffer.fromJson((j['improve'] as Map).cast()) : null,
       );
 }
@@ -460,6 +478,58 @@ class SpeakersInfo {
       namedAgain: [for (final i in (again?['changed'] as List?) ?? const []) i as int],
     );
   }
+}
+
+/// `voices_note` of `GET /v1/jobs/{id}/lines`: characters that got a matching voice (too little speech of their own).
+class VoicesNote {
+  const VoicesNote({required this.message, this.characters = const []});
+
+  final String message;
+  final List<String> characters;
+
+  factory VoicesNote.fromJson(Map<String, dynamic> j) => VoicesNote(
+        message: j['message'] as String? ?? '',
+        characters: [for (final c in (j['characters'] as List?) ?? const []) c as String],
+      );
+}
+
+/// `GET|PUT /v1/jobs/{id}/review`: Watch & review work saved in the engine (kept across quits and restarts).
+class ReviewWork {
+  const ReviewWork({
+    this.fixes = const {},
+    this.names = const {},
+    this.marks = const [],
+    this.drafts = const {},
+    this.clarityDismissed = false,
+  });
+
+  /// Line id → the fix as the app saved it (the PATCH /lines words).
+  final Map<int, Map<String, Object?>> fixes;
+
+  /// Name → how to say it (`null`: back to automatic).
+  final Map<String, String?> names;
+  final List<int> marks;
+
+  /// Line id → half-typed text in the line editor.
+  final Map<int, String> drafts;
+  final bool clarityDismissed;
+
+  bool get isEmpty => fixes.isEmpty && names.isEmpty && marks.isEmpty && drafts.isEmpty && !clarityDismissed;
+
+  factory ReviewWork.fromJson(Map<String, dynamic> j) => ReviewWork(
+        fixes: {
+          for (final e in ((j['fixes'] as Map?) ?? const {}).entries)
+            if (int.tryParse('${e.key}') != null && e.value is Map)
+              int.parse('${e.key}'): (e.value as Map).cast<String, Object?>(),
+        },
+        names: {for (final e in ((j['names'] as Map?) ?? const {}).entries) '${e.key}': e.value as String?},
+        marks: [for (final i in (j['marks'] as List?) ?? const []) if (i is int) i],
+        drafts: {
+          for (final e in ((j['drafts'] as Map?) ?? const {}).entries)
+            if (int.tryParse('${e.key}') != null && e.value is String) int.parse('${e.key}'): e.value as String,
+        },
+        clarityDismissed: j['clarity_dismissed'] as bool? ?? false,
+      );
 }
 
 /// One entry of `voices` of `GET /v1/jobs/{id}/lines`.

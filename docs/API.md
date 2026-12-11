@@ -837,6 +837,53 @@ preparing or after a dub; no GPU) and proposes rewrites for the flagged lines in
 `proposal` is `null` when the model gave nothing clearer. Errors: `not_prepared` (400), `llm_unavailable` (503);
 when only a lower-grade model answers, `best_unavailable` is set (as for Ask Kodama) and `lines` carry no proposals.
 
+### Watch & review follow-ups: a fix for every problem, given voices, saved review work
+**Every possible problem gets a suggested fix.** `checks` now lists every strong problem of a line (also the voice
+checks `wrong_voice?`, `weak_voice_match`, `voice_mismatch`, `inconsistent_voice`, and `flat_emotion`, `weak_delivery`,
+`loudness`, …), and `suggested_fix` is set whenever `checks` is not empty:
+
+| Problem | `kind` | `label` | `fields` |
+|---|---|---|---|
+| `shortened`, `name_lost`, `question_lost` | `redub_new_text` | Re-dub with new text | `{"dub_text": "<subtitle>"}` |
+| `no_voice`, `wrong_words`, `length`, `too_long`, `too_short`, `timing` | `redub_more_time` | Re-dub with more time | `{"new_take": true, "more_room": true}` |
+| voice checks | `redub_voice` | Re-dub in Kamogawa's voice | `{"new_take": true, "voice_bank": true}` |
+| `japanese_left` | `lower_original` | Lower the original voice | `{"lower_original": true}` |
+| emotion / delivery only | `redub_emotion` | Re-dub with stronger emotion | `{"new_take": true, "stronger_emotion": true}` |
+
+`keep_original` (`{"skip": true}`) only when it is honestly best, always with a `reason` to show under the button:
+several people speak at once (the line overlaps another speaker's line by 0.3 s or more: "Several people speak at
+once, which can't be copied well.") or the automatic retakes already failed on a time problem ("Automatic retakes
+already tried and couldn't fix this line."). Text problems come first (a retake can't fix the words).
+
+PATCH lines: new field `voice_bank` (true: the line's next take uses its character's voice reference from the voice
+bank, never the line's own clip; `false`/`null` removes it). A line with it carries `"voice_bank": true` in its `take`;
+it enters only that line's cache key.
+
+**Given voices.** A character with under 4 s of clean speech no longer keeps its lines' own short clips as the voice:
+the GPU gives it the closest voice of this series' voice library (another character, by voice embedding), else the
+closest built-in voice, and the series remembers it (new dubs and re-dubs use the same one). In `/lines` `voices`, such
+a character has `"reference": {..., "source": "borrowed"}`, no `warning`, and
+`"borrowed": {"from": "library" | "builtin", "name": "Aoki" | null, "label": "Aoki's voice from this series"}`.
+`/lines` has `voices_note`: `null`, or `{"message": "3 minor characters had too little speech to copy, so Kodama gave
+them matching voices.", "characters": ["Yagi", "Referee", "Announcer"]}`, one grey line in place of the warnings.
+`GET /v1/series/{id}/voices` characters have `given` (`"library:Aoki"`, `"builtin:voice_03.wav"` or `null`); for such a
+character `…/alternatives` lists other characters' voices of the series, and `PATCH` `reference` with those clips
+keeps that voice for it ("I don't like this voice"); `locked: false` returns to the automatic choice.
+
+**Saved review work: `GET|PUT /v1/jobs/{id}/review`.** Watch & review saves its work in the job database the moment it
+changes, so nothing is lost on going back to the Library, closing the window, quitting, a crash or an engine restart.
+```json
+{"fixes": {"12": {"...": "the app's fix for line 12: chosen fix, edited text"}},
+ "names": {"Kamogawa": "Kamogawa-san"},
+ "marks": [3, 17], "drafts": {"21": "half-typed text"}, "clarity_dismissed": true,
+ "fixes_waiting": 2, "updated_at": "2026-12-11T10:12:00+00:00"}
+```
+`fixes`, `names` and `drafts` are keyed by line id / name; what a fix holds is the app's (the engine checks only the
+shape). `PUT` replaces the keys it sends and keeps the rest (send `{}` / `[]` / `false` to clear one); every key is
+present in the answer. A successful `POST …/redub` clears `fixes`, `names` and `drafts` (they were applied); marks and
+`clarity_dismissed` stay. Deleting the job deletes it. Errors: `bad_request` (400) for unknown keys or wrong types.
+Jobs (`GET /v1/jobs`, `/jobs/{id}`, events) have `fixes_waiting` (fixes + name fixes saved, 0 when none).
+
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).
 

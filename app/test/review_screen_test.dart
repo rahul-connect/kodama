@@ -40,7 +40,7 @@ void main() {
     // no AI flags in the list by default: a good dub must not look bad
     expect(find.textContaining('Possible problem'), findsNothing);
     expect(find.textContaining('Heard:'), findsNothing);
-    expect(find.byKey(const Key('aihint-2')), findsNothing);
+    expect(find.byKey(const Key('problem-3')), findsOneWidget); // one small neutral circle, no words
     // chapters, audio, subtitles menus; partial marker only for partial dubs
     expect(find.byKey(const Key('chapters')), findsOneWidget);
     expect(find.byKey(const Key('audio')), findsOneWidget);

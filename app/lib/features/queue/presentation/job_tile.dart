@@ -108,6 +108,9 @@ class JobTile extends ConsumerWidget {
                   waiting: j.isWaiting || j.resumeAt != null || j.waitsForComputer, cancelled: cancelled, missing: j.outputMissing,
                   deleted: deleted),
             ]),
+            if (j.fixesWaiting > 0)
+              Text('${j.fixesWaiting} fix${j.fixesWaiting == 1 ? '' : 'es'} waiting',
+                  key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
             if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')

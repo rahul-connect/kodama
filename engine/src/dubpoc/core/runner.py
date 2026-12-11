@@ -1026,6 +1026,8 @@ class Runner:
             added = voicelib.add_clip(DATA_ROOT / "work" / "clips" / (j.clip_id or "-"), name)
             if added:
                 self.say(f"Voice library ({name}): " + ", ".join(f"{c} +{s:.1f} s" for c, s in added.items()))
+            if given := voicelib.remember_borrowed(DATA_ROOT / "work" / "clips" / (j.clip_id or "-"), name):
+                self.say(f"Voice library ({name}): matching voices kept for " + ", ".join(given))
         except Exception as e:  # noqa: BLE001 - the dub is done either way
             self.say(f"  (voice library not updated: {e})")
 

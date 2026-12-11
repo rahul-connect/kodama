@@ -159,7 +159,12 @@ void main() {
     final api = demoApi();
     api.lineJson[1]
       ..['script_grade'] = 'basic'
-      ..['lower_grade'] = true;
+      ..['lower_grade'] = true
+      // one status icon per row: a possible problem would show instead of the lower-grade arrow
+      ..['flags'] = <String>[]
+      ..['checks'] = <String>[]
+      ..['suggested_fix'] = null
+      ..['versions'] = 0;
     api.improveJson = {'count': 1, 'line_ids': [2], 'model': 'gemini-3.8-flash', 'grade': 'best'};
     await pump(tester, api);
     expect(find.byKey(const Key('lower-2')), findsOneWidget);

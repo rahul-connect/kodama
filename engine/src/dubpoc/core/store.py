@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
     provider TEXT NOT NULL, amount REAL NOT NULL, job_id TEXT, note TEXT
 );
+CREATE TABLE IF NOT EXISTS review (
+    job_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS usage_by_day ON usage (kind, provider, day);
 CREATE INDEX IF NOT EXISTS events_by_job ON events (job_id, id);
 """
@@ -232,8 +235,23 @@ class Store:
     def delete(self, job_id: str) -> None:
         """Forget a job: its row, history and events. Its files (the dubbed video, caches) stay."""
         with self.tx() as db:
-            for table, col in (("events", "job_id"), ("history", "job_id"), ("jobs", "id")):
+            for table, col in (("events", "job_id"), ("history", "job_id"), ("review", "job_id"), ("jobs", "id")):
                 db.execute(f"DELETE FROM {table} WHERE {col} = ?", (job_id,))
+
+    # ------------------------------------------------------------------ Watch & review work
+    def review(self, job_id: str) -> dict:
+        """The saved Watch & review work of a job (fixes waiting, marks, drafts…; docs/API.md); {} when none."""
+        r = self.db.execute("SELECT data FROM review WHERE job_id = ?", (job_id,)).fetchone()
+        return json.loads(r["data"]) if r else {}
+
+    def put_review(self, job_id: str, data: dict) -> None:
+        with self.tx() as db:
+            if data:
+                db.execute("INSERT INTO review (job_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(job_id) "
+                           "DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                           (job_id, json.dumps(data, ensure_ascii=False), time.time()))
+            else:
+                db.execute("DELETE FROM review WHERE job_id = ?", (job_id,))
 
     def history(self, job_id: str) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM history WHERE job_id = ? ORDER BY ts, rowid", (job_id,))]

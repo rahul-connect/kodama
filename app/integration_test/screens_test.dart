@@ -316,6 +316,50 @@ void main() {
     });
   }
 
+  // Watch & review follow-ups (run with --plain-name "review work screens"): one status icon per row (fix waiting,
+  // fixed grey / orange, possible problem) and an open line with "Suggested fix:" + the reason, light and dark
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('review work screens: $label', (tester) async {
+      final api = demoApi()
+        ..voicesNoteJson = {
+          'message': '3 minor characters had too little speech to copy, so Kodama gave them matching voices.',
+          'characters': ['Yagi', 'Referee', 'Announcer'],
+        };
+      api.lineJson[2]['suggested_fix'] = {
+        'kind': 'keep_original',
+        'label': 'Keep the original',
+        'fields': {'skip': true},
+        'reason': "Several people speak at once, which can't be copied well.",
+      };
+      api.lineJson[3]
+        ..['flags'] = ['voice_mismatch']
+        ..['checks'] = ['voice_mismatch']
+        ..['suggested_fix'] = {
+          'kind': 'redub_voice',
+          'label': "Re-dub in Aoki's voice",
+          'fields': {'new_take': true, 'voice_bank': true},
+        };
+      api.lineJson.add({
+        'id': 5, 'start': 60.0, 'end': 61.0, 'sub_text': 'Here too?', 'dub_text': 'Here too?', 'character': 'Ippo',
+        'skip': false, 'flags': <String>[], 'warnings': <String>[], 'heard': null, 'versions': 1,
+      });
+      api.reviewSaved['j_done'] = {
+        'fixes': {'1': {'new_take': true, 'more_room': true}},
+        'marks': [5],
+      };
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
+      await tester.pumpAndSettle();
+      router.go('/review/j_done');
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_icons');
+      await tester.tap(find.byKey(const Key('jump-3')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-3')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_open');
+    });
+  }
+
   testWidgets('screens: whole settings page at the minimum width', (tester) async {
     final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2200));
     router.go('/settings');

@@ -21,7 +21,7 @@ void main() {
     final api = demoApi();
     await pumpReview(tester, api);
     expect(find.textContaining('Possible problem'), findsNothing);
-    expect(find.byKey(const Key('aihint-2')), findsNothing);
+    expect(find.byKey(const Key('problem-3')), findsOneWidget); // one small neutral circle, no words
     expect(find.text('Refine'), findsNothing); // the fix flow is called Fix
     expect(find.text('Fix…'), findsNothing);
 
@@ -85,15 +85,16 @@ void main() {
     expect(find.byKey(const Key('line-3')), findsOneWidget);
   });
 
-  testWidgets('Settings → show AI quality hints: a small neutral marker that opens Fix', (tester) async {
-    await pumpReview(tester, demoApi(), prefs: {'show_ai_hints': true});
-    expect(find.byKey(const Key('aihint-2')), findsOneWidget);
-    expect(find.byKey(const Key('aihint-3')), findsOneWidget);
-    expect(find.byKey(const Key('aihint-1')), findsNothing); // a minor hint is not marked
+  testWidgets('a possible problem: a small neutral circle (always shown) that opens Fix', (tester) async {
+    await pumpReview(tester, demoApi());
+    expect(find.byKey(const Key('problem-3')), findsOneWidget);
+    expect(find.byKey(const Key('problem-2')), findsNothing); // re-dubbed earlier: the orange Fixed marker instead
+    expect(find.byKey(const Key('fixed-2')), findsOneWidget);
+    expect(find.byKey(const Key('problem-1')), findsNothing); // a minor hint is not a problem
     expect(find.textContaining('Possible problem'), findsNothing);
-    await tapKey(tester, 'aihint-2');
-    expect(find.byKey(const Key('fixmenu-2')), findsOneWidget);
-    expect(find.byKey(const Key('problems-2')), findsOneWidget);
+    await tapKey(tester, 'problem-3');
+    expect(find.byKey(const Key('fixmenu-3')), findsOneWidget);
+    expect(find.byKey(const Key('problems-3')), findsOneWidget);
   });
 
   testWidgets('Fix… menu: every quick fix, the editor, and Ask Kodama prefilled with the line\'s time', (tester) async {

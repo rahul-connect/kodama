@@ -65,7 +65,7 @@ REF_PAD = 0.10
 SHORT_REF_S = 1.5
 GAP_TO_NEXT = 0.05  # seconds kept free before the next dubbed line
 MAX_ROOM_S = 1.5  # a "cut off" fix may run on this far into free time after the Japanese end
-TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")  # per-line fixes from the app (absent = default)
+TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s", "force_bank")  # per-line fixes from the app (absent = default)
 FADE_S = 0.08
 XFADE_S = 0.04  # crossfade between original vocals and a dubbed line
 DUCK_PAD_S = 0.05  # original vocals muted this much around each dubbed line's slot
@@ -562,6 +562,49 @@ LIB_OWN_S = 4.0  # a character with less clean speech of its own in the clip use
 LIB_NAME_SIM, LIB_NAME_MARGIN, LIB_NAME_MIN_S = 0.6, 0.1, 1.0  # naming an unnamed voice after a library character
 
 
+BORROW_LIB_SIM = 0.5  # a library voice at least this close is preferred to a built-in one
+BUILTIN_DIR: Path | None = None  # IndexTTS2's example voices (indextts/examples/voice_*.wav), set in main()
+BUILTIN_EMBS: dict[str, np.ndarray] = {}
+
+
+def builtin_voices() -> list[Path]:
+    return sorted(BUILTIN_DIR.glob("voice_*.wav")) if BUILTIN_DIR and BUILTIN_DIR.is_dir() else []
+
+
+def borrow_voice(name: str, ids: list[int], embs: dict, lib: dict, job: Path) -> tuple[str, Path, float] | None:
+    """A character with too little clean speech of its own: the closest voice of this series' library (another
+    character, by embedding), else the closest built-in voice (similar gender / age). (source, file, similarity)."""
+    es = [embs[i] for i in ids if embs.get(i) is not None]
+    if not es:
+        return None
+    u = np.mean(es, axis=0)
+    u = u / (np.linalg.norm(u) + 1e-9)
+    unit = lambda v: np.asarray(v, dtype=np.float64) / (np.linalg.norm(v) + 1e-9)  # noqa: E731
+    libc = sorted(((float(u @ unit(c["centroid"])), f"library:{n}", job / "library" / c["file"])
+                   for n, c in lib.get("characters", {}).items()
+                   if n != name and c.get("file") and c.get("centroid") and not c.get("borrowed")
+                   and (job / "library" / c["file"]).exists()), reverse=True)
+    if libc and libc[0][0] >= BORROW_LIB_SIM:
+        return libc[0][1], libc[0][2], libc[0][0]
+    bi = sorted(((float(u @ unit(e)), f"builtin:{n}", BUILTIN_DIR / n) for n, e in BUILTIN_EMBS.items()), reverse=True)
+    best = (bi or libc)[:1]
+    return (best[0][1], best[0][2], best[0][0]) if best else None
+
+
+def force_banks(lines: list[dict], speakers: list[dict], res: Path) -> int:
+    """The "Re-dub in <name>'s voice" fix (force_bank): the line uses its character's voice reference, never its own
+    clip, even when voice grouping put it elsewhere."""
+    banks = {s["name"]: s["bank"] for s in speakers if s.get("type", "character") == "character" and s.get("bank")}
+    n = 0
+    for ln in lines:
+        b = banks.get(ln.get("character"))
+        if ln.get("force_bank") and not ln["skip"] and b and (res / b["file"]).exists():
+            f = res / b["file"]
+            ln["spk_ref"], ln["spk_ref_hash"], ln["spk_bank"], ln["speaker"] = str(f), file_hash(f), b["file"], ln["character"]
+            n += 1
+    return n
+
+
 def load_library(job: Path) -> dict:
     """The series' voice library shipped by prepare (job/library/index.json, M6); {} without one."""
     p = job / "library" / "index.json"
@@ -613,7 +656,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     lib = load_library(job)
     ident = hashlib.sha1(json.dumps([CACHE_VERSION, cb.VERSION, threshold, trust, *[[l["id"], l["place"], l["place_end"], l["skip"],
                          l.get("character"), l.get("speaker_like"), l.get("character_override")] for l in lines],
-                         *([lib["digest"]] if lib.get("digest") else [])]).encode()).hexdigest()  # no library: ident as before M6
+                         *([lib["digest"]] if lib.get("digest") else []),
+                         "borrow1", [p.name for p in builtin_voices()]]).encode()).hexdigest()
     if cache_p.exists() and (c := json.loads(cache_p.read_text()))["ident"] == ident + sep_key:
         for ln in lines:
             ln.update(c["lines"].get(str(ln["id"]), {}))
@@ -632,6 +676,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
         p = tmp / f"{ln['id']}.wav"
         save(p, vocals[int(ln["place"] * SR) : int(ln["place_end"] * SR)])
         items.append({"id": ln["id"], "path": str(p)})
+    builtins = builtin_voices()
+    items += [{"id": -k - 1, "path": str(p)} for k, p in enumerate(builtins)]  # the built-in voices, to borrow from
     (tmp / "items.json").write_text(json.dumps(items))
     with Timer("speakers"):
         r = subprocess.run([sep_python(sep_cli), str(job / "speaker_embed.py"), "--embed", str(tmp / "items.json"),
@@ -642,6 +688,10 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     data = json.loads((tmp / "embs.json").read_text())
     DEVICES["speaker_embeddings"] = data["device"]
     embs = {int(k): (None if v is None else np.array(v)) for k, v in data["embs"].items()}
+    BUILTIN_EMBS.clear()
+    for k, p in enumerate(builtins):
+        if (e := embs.pop(-k - 1, None)) is not None:
+            BUILTIN_EMBS[p.name] = e
     everyone, by_all = dubbed, {ln["id"]: ln for ln in dubbed}
     vdir = res / "voices"
     vdir.mkdir(exist_ok=True)
@@ -692,18 +742,39 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
             lc = library_char(lib, c["name"])
             if lc and own_s >= LIB_OWN_S and not lc[1].get("always"):  # M7e: a voice the user chose / kept is always used
                 lc = None
-            if lc and lc[1].get("file") and (job / "library" / lc[1]["file"]).exists():
-                f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}_library.wav"
+            stem = re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'
+            remembered = lc[1].get("borrowed") if lc else None  # a voice given earlier, kept for the series
+            if remembered and remembered.startswith("builtin:") and not lc[1].get("file"):
+                bf = BUILTIN_DIR / remembered.split(":", 1)[1] if BUILTIN_DIR else None
+                lc = (lc[0], {**lc[1], "builtin_path": bf}) if bf and bf.exists() else None
+            borrow = None
+            if not lc and own_s < LIB_OWN_S:
+                borrow = borrow_voice(c["name"], c["lines"], embs, lib, job)
+            if lc and lc[1].get("builtin_path"):
+                borrow = (remembered, lc[1]["builtin_path"], None)
+            elif lc and lc[1].get("file") and (job / "library" / lc[1]["file"]).exists():
+                f = vdir / f"{k + 1:02d}_{stem}_library.wav"
                 shutil.copy2(job / "library" / lc[1]["file"], f)
                 bank = {"file": f"voices/{f.name}", "seconds": round(dur_of(f), 2), "lines": [], "shouted": [],
-                        "snr_db": lc[1].get("snr_db"), "source": "library", "library_character": lc[0],
+                        "snr_db": lc[1].get("snr_db"), "source": "borrowed" if remembered else "library",
+                        "library_character": lc[0], **({"borrowed_from": remembered} if remembered else {}),
                         "library_clips": lc[1].get("clips", []), "own_clean_s": round(own_s, 2),
                         "excluded_noisy": c.get("excluded_noisy", []), "excluded_other_voice": c.get("excluded_other_voice", [])}
                 log("spk", f"{c['name']}: " + ("the voice chosen for the series" if lc[1].get("always") else
+                                               f"the voice given earlier ({remembered})" if remembered else
                                                f"{own_s:.1f} s of its own clean speech: the series' library reference")
                     + f" ({bank['seconds']} s)")
                 h = file_hash(f)
-            elif c["bank_lines"]:
+            if borrow and bank is None:
+                src, path, sim = borrow
+                f = vdir / f"{k + 1:02d}_{stem}_borrowed.wav"
+                shutil.copy2(path, f)
+                bank = {"file": f"voices/{f.name}", "seconds": round(dur_of(f), 2), "lines": [], "shouted": [],
+                        "snr_db": None, "source": "borrowed", "borrowed_from": src, "own_clean_s": round(own_s, 2),
+                        "similarity": None if sim is None else round(sim, 3)}
+                log("spk", f"{c['name']}: only {own_s:.1f} s of clean speech; a matching voice instead ({src})")
+                h = file_hash(f)
+            elif bank is None and c["bank_lines"]:
                 f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}.wav"
                 save(f, cb.assemble_bank([vocals[int(by_all[i]["place"] * SR) : int(by_all[i]["place_end"] * SR)]
                                           for i in c["bank_lines"]], SR))
@@ -821,6 +892,9 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                                    | ({"character": ln["character"], "character_confidence": "voice library"}
                                       if ln.get("character_confidence") == "voice library" else {})
                                    for ln in dubbed}})
+    for spk in info:
+        if (b := spk.get("bank")) and b.get("source") == "borrowed":
+            spk["note"], spk["warning"] = "too little speech to copy: a matching voice", None
     for spk in info:
         b = spk.get("bank")
         log("spk", f"{spk['name']}: {spk['line_count']} lines, {spk['seconds']:.0f}s"
@@ -2006,8 +2080,12 @@ def main() -> None:
     total = len(orig) / SR
     refine_split_groups(lines, vocals)
     measure_voice(lines, res, job, sep_cli, total)
+    global BUILTIN_DIR
+    BUILTIN_DIR = args.indextts_dir / "examples" if args.indextts_dir else None
     speakers = speaker_bank(lines, vocals, bg, res, job, sep_cli, sep_key, args.speaker_threshold,
                             meta.get("character_trust", True))
+    if n := force_banks(lines, speakers, res):
+        log("spk", f"{n} line(s) re-dubbed in their character's voice")
     bleed = set(optional("bleed check", find_bleed, [], lines, bg, res, job, sep_cli))
     for l in lines:
         if l["id"] in bleed:

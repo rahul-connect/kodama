@@ -432,7 +432,7 @@ def mark_chants(lines: list[dict[str, Any]], names: list[str]) -> list[int]:
     return found
 
 
-TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")  # the app's take fixes (colab_worker.TAKE_KEYS)
+TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s", "force_bank")  # the app's take fixes (colab_worker.TAKE_KEYS)
 
 
 def apply_overrides(lines: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:

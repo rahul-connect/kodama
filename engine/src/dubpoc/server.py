@@ -570,6 +570,7 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
             "output_exists": ostate == "ok" if ostate else None, "output_state": ostate,
             "activity": j.progress.get("activity"),
+            "fixes_waiting": service.fixes_waiting(eng.store.review(j.id)),
             "llm_choice": j.progress.get("llm_choice") if j.progress.get("resume_reason") == "llm_choice" else None}
 
 
@@ -1022,6 +1023,7 @@ async def redub(request: web.Request) -> web.Response:
     if eng.running(j.id) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
         return err(409, "job_busy", f"The job is {j.state.value}.", "Re-dub a job that is done, partial or failed.")
     await start_redub(eng, j, ids)
+    service.applied_review_work(eng.store, j.id)  # applied: the fixes leave the saved list
     return web.json_response(job_out(eng, j.id), status=202)
 
 
@@ -1141,6 +1143,21 @@ async def ask_kodama(request: web.Request) -> web.Response:
                        estimate=lambda ids: review.redub_estimate(j, ids, hist, st))
 
     return web.json_response(await in_thread(_with_store, run))
+
+
+@routes.get(f"/{API}/jobs/{{id}}/review")
+async def get_review_work(request: web.Request) -> web.Response:
+    """The saved Watch & review work (fixes waiting, marks, drafts, the dismissed clarity offer)."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    return web.json_response(service.review_work(eng.store, j.id))  # the store lives on this thread
+
+
+@routes.put(f"/{API}/jobs/{{id}}/review")
+async def put_review_work(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    return web.json_response(service.save_review_work(eng.store, j.id, await body(request)))
 
 
 @routes.post(f"/{API}/jobs/{{id}}/clarity")

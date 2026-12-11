@@ -207,12 +207,14 @@ def lines(j: Job) -> dict:
             row["script_grade"] = lp.grade_of_label(p["script_by"])
         if ln["id"] in renamed:
             row["pending"] = True
-        row["suggested_fix"] = None if row.get("pending") else suggest_fix(row["checks"], row)
         # prepared again since the GPU run (e.g. speakers identified anew): the next re-dub uses the new speaker
         if report and "pending" not in row and (p := prepared.get(ln["id"])) and p.get("sub_text") == ln["sub_text"] \
                 and (p.get("character") or None) != (ln.get("character") or None):
             row["character"], row["pending"] = p.get("character"), True
         out.append(row)
+    both = overlapping(out) if report else set()
+    for row in out:
+        row["suggested_fix"] = None if row.get("pending") else suggest_fix(row["checks"], row, row["id"] in both)
     chars = [s["name"] for s in report.get("speakers") or [] if s.get("type", "character") == "character" and s.get("name")]
     for row in out:
         if row["character"] and row["character"] not in chars:
@@ -225,14 +227,19 @@ def lines(j: Job) -> dict:
     for row in out:
         row["lower_grade"] = bool(row.get("script_grade")) and lp.rank(row["script_grade"]) < top \
             and not row.get("pending") and not row["skip"]
+    vs = voices_info(report, out)
     return {"job": j.id, "dubbed": bool(report), "evaluated": bool(metrics), "series": review.series(j),
             "improve": improve.offer(j, out) if report else None,
-            "characters": chars, "speakers": speakers_info(job, out, j), "voices": voices_info(report, out), "lines": out}
+            "characters": chars, "speakers": speakers_info(job, out, j), "voices": vs, "voices_note": voices_note(vs),
+            "lines": out}
 
 
 # ---------------------------------------------------------------------- dub quality: checks, one fix, clarity
 CHECK_CODES = ("no_voice", "wrong_words", "timing", "too_long", "too_short", "japanese_left")
 TEXT_CHECKS = ("shortened", "name_lost", "question_lost")
+VOICE_CHECKS = ("wrong_voice?", "weak_voice_match", "voice_mismatch", "inconsistent_voice")
+TIME_CHECKS = ("no_voice", "wrong_words", "length", "too_long", "too_short", "timing")
+OVERLAP_S = 0.3  # two lines of different speakers overlapping this long: several people speak at once
 
 
 def line_checks(ln: dict, row: dict) -> list[str]:
@@ -245,28 +252,109 @@ def line_checks(ln: dict, row: dict) -> list[str]:
     out = list(ln.get("checks_failed") or [])
     if row["failed"]:
         out.insert(0, "no_voice")
-    out += [f for f in row["flags"] if f in CHECK_CODES]
+    out += [f for f in row["flags"] if f != "not_dubbed"]  # every strong problem (each gets a suggested fix)
     out += clarity.flags(ln.get("sub_text", ""), row.get("dub_text", ""), ln.get("names") or [])
     return list(dict.fromkeys(out))
 
 
 FIXES = {"redub_more_time": "Re-dub with more time", "redub_new_text": "Re-dub with new text",
+         "redub_voice": "Re-dub in {name}'s voice", "redub_emotion": "Re-dub with stronger emotion",
          "lower_original": "Lower the original voice", "keep_original": "Keep the original"}
+REASONS = {"overlap": "Several people speak at once, which can't be copied well.",
+           "retakes": "Automatic retakes already tried and couldn't fix this line."}
 
 
-def suggest_fix(checks: list[str], row: dict) -> dict | None:
-    """ONE fix the existing re-dub flow can run for what still fails (None: nothing to fix)."""
+def overlapping(rows: list[dict]) -> set[int]:
+    """Lines spoken while another speaker talks (subtitle spans overlapping >= OVERLAP_S, different characters)."""
+    out: set[int] = set()
+    rs = sorted((r for r in rows if not r["skip"] or r.get("failed")), key=lambda r: r["start"])
+    for k, a in enumerate(rs):
+        for b in rs[k + 1:]:
+            if b["start"] >= a["end"]:
+                break
+            if min(a["end"], b["end"]) - b["start"] >= OVERLAP_S and (a.get("character") or "?") != (b.get("character") or "?!"):
+                out |= {a["id"], b["id"]}
+    return out
+
+
+def suggest_fix(checks: list[str], row: dict, overlap: bool = False) -> dict | None:
+    """ONE fix the existing re-dub flow can run for each possible problem (None: no problem). "Keep the original"
+    only when it is honestly best: several people speak at once, or the automatic retakes already failed."""
     if not checks:
         return None
-    if "no_voice" in checks:
-        kind, fields = "keep_original", {"skip": True}
-    elif any(c in checks for c in (*TEXT_CHECKS, "too_short")):
+    reason = None
+    if overlap:
+        kind, fields, reason = "keep_original", {"skip": True}, REASONS["overlap"]
+    elif any(c in checks for c in TEXT_CHECKS):  # the words are the cause: a retake can't fix them
         kind, fields = "redub_new_text", {"dub_text": row.get("sub_text", "")}
-    elif "japanese_left" in checks and len(checks) == 1:
-        kind, fields = "lower_original", {"lower_original": True}
-    else:  # wrong words, length, timing, too long: a new take with more time
+    elif row.get("retakes") and any(c in TIME_CHECKS for c in checks):
+        kind, fields, reason = "keep_original", {"skip": True}, REASONS["retakes"]
+    elif any(c in checks for c in TIME_CHECKS):
         kind, fields = "redub_more_time", {"new_take": True, "more_room": True}
-    return {"kind": kind, "label": FIXES[kind], "fields": fields}
+    elif any(c in checks for c in VOICE_CHECKS):
+        kind, fields = "redub_voice", {"new_take": True, "voice_bank": True}
+    elif "japanese_left" in checks:
+        kind, fields = "lower_original", {"lower_original": True}
+    else:  # flat or wrong emotion, loudness
+        kind, fields = "redub_emotion", {"new_take": True, "stronger_emotion": True}
+    name = row.get("character") if row.get("character") not in (None, "", "unknown") else "the character"
+    out = {"kind": kind, "label": FIXES[kind].format(name=name), "fields": fields}
+    if reason:
+        out["reason"] = reason
+    return out
+
+
+REVIEW_KEYS = {"fixes": dict, "names": dict, "marks": list, "drafts": dict, "clarity_dismissed": bool}
+REVIEW_MAX_BYTES = 2_000_000
+
+
+def review_work(store, job_id: str) -> dict:
+    """GET /v1/jobs/{id}/review: the saved Watch & review work, every key present."""
+    d = store.review(job_id)
+    return {"fixes": d.get("fixes") or {}, "names": d.get("names") or {}, "marks": d.get("marks") or [],
+            "drafts": d.get("drafts") or {}, "clarity_dismissed": bool(d.get("clarity_dismissed")),
+            "fixes_waiting": fixes_waiting(d), "updated_at": d.get("updated_at")}
+
+
+def fixes_waiting(d: dict) -> int:
+    return len(d.get("fixes") or {}) + len(d.get("names") or {})
+
+
+def save_review_work(store, job_id: str, b: dict) -> dict:
+    """PUT /v1/jobs/{id}/review: the keys sent replace the saved ones (the rest stay). The app owns what a fix holds;
+    the engine checks only the shape. Saved at once, so nothing is lost on a quit, crash or engine restart."""
+    store.get(job_id)  # 404 for an unknown job
+    bad = [k for k in b if k not in REVIEW_KEYS]
+    if bad:
+        raise BadRequest("bad_request", f"Unknown field {bad[0]!r}.", "Send fixes, names, marks, drafts or clarity_dismissed.")
+    for k, t in REVIEW_KEYS.items():
+        if k in b and not isinstance(b[k], t):
+            raise BadRequest("bad_request", f"\"{k}\" has the wrong type.", "See docs/API.md for the fields.")
+    if "marks" in b and not all(isinstance(i, int) and not isinstance(i, bool) for i in b["marks"]):
+        raise BadRequest("bad_request", "\"marks\" must list line ids.", "See docs/API.md for the fields.")
+    if "drafts" in b and not all(isinstance(v, str) for v in b["drafts"].values()):
+        raise BadRequest("bad_request", "\"drafts\" values must be text.", "See docs/API.md for the fields.")
+    d = {**store.review(job_id), **b}
+    d = {k: v for k, v in d.items() if k in REVIEW_KEYS and v}  # empty ones are not kept
+    if len(json.dumps(d)) > REVIEW_MAX_BYTES:
+        raise BadRequest("bad_request", "Too much review work to save.", "Apply or remove some fixes first.")
+    if d:
+        d["updated_at"] = iso_now()
+    store.put_review(job_id, d)
+    return review_work(store, job_id)
+
+
+def applied_review_work(store, job_id: str) -> None:
+    """A re-dub applied the fixes: they leave the list (marks and the dismissed offer stay)."""
+    d = store.review(job_id)
+    if d.get("fixes") or d.get("names") or d.get("drafts"):
+        keep = {k: d[k] for k in ("marks", "clarity_dismissed") if d.get(k)}
+        store.put_review(job_id, {**keep, "updated_at": iso_now()} if keep else {})
+
+
+def iso_now() -> str:
+    from datetime import datetime, timezone  # noqa: PLC0415
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def clarity_check(j: Job, line_ids: list[int] | None = None) -> dict:
@@ -362,10 +450,29 @@ def voices_info(report: dict, rows: list[dict]) -> list[dict]:
         b = s.get("bank")
         out.append({"character": s["name"], "lines": len(s.get("lines") or []),
                     "reference": {"lines": b.get("lines") or [], "seconds": b.get("seconds"), "snr_db": b.get("snr_db"),
-                                  "source": "library" if b.get("source") == "library" else "clip"}
+                                  "source": b.get("source") if b.get("source") in ("library", "borrowed") else "clip"}
                     if b else None,
                     "warning": None if b else _voice_words(s.get("warning") or s.get("note"))})
+        if b and b.get("source") == "borrowed":  # too little speech of its own: a matching voice (voices_note)
+            out[-1]["borrowed"] = _borrowed(b)
     return out
+
+
+def _borrowed(b: dict) -> dict:
+    f = b.get("borrowed_from") or ""
+    kind, _, name = f.partition(":")
+    return {"from": kind or "builtin", "name": name or None,
+            "label": f"{name}'s voice from this series" if kind == "library" else "a built-in voice"}
+
+
+def voices_note(voices: list[dict]) -> dict | None:
+    """One grey line for the characters that got a matching voice (too little speech of their own to copy)."""
+    got = [v["character"] for v in voices if v.get("borrowed")]
+    if not got:
+        return None
+    n = len(got)
+    return {"message": f"{n} minor character{'s' if n != 1 else ''} had too little speech to copy, so Kodama gave "
+                       f"{'them' if n != 1 else 'it'} matching voice{'s' if n != 1 else ''}.", "characters": got}
 
 
 def _voice_words(w: str | None) -> str:
@@ -385,7 +492,7 @@ def _fields(rule: dict) -> dict:
 
 PATCHABLE = {"dub_text": str, "character": str, "emotion": str, "skip": bool,
              "new_take": bool, "stronger_emotion": bool, "more_room": bool, "emotion_from": (int, type(None)),
-             "lower_original": (bool, type(None))}
+             "lower_original": (bool, type(None)), "voice_bank": (bool, type(None))}
 MIX_FIXES = ("lower_original",)  # change only the mix (worker duck_extra): the line's voice stays cached
 MORE_ROOM_S = 1.5
 
@@ -396,6 +503,8 @@ def _take(x: dict) -> dict | None:
          "emotion_from": x.get("emo_ref_line"), "more_room": bool(x.get("room_s"))}
     if x.get("duck_extra"):
         t["lower_original"] = True  # only when set: older clients see the same shape
+    if x.get("force_bank"):
+        t["voice_bank"] = True
     return t if any(v not in (None, False) for v in t.values()) else None
 
 
@@ -404,7 +513,8 @@ def _set_take(r: dict, k: str, v) -> None:
                 "stronger_emotion": ("emo_wide", True if v else None),
                 "more_room": ("room_s", MORE_ROOM_S if v else None),
                 "emotion_from": ("emo_ref_line", v),
-                "lower_original": ("duck_extra", True if v else None)}[k]
+                "lower_original": ("duck_extra", True if v else None),
+                "voice_bank": ("force_bank", True if v else None)}[k]
     if val is None:
         r.pop(key, None)
     else:
@@ -430,13 +540,13 @@ def patch_lines(j: Job, changes: list[dict]) -> dict:
         if bad:
             raise BadRequest("bad_field", f"Line {c['id']}: cannot change {', '.join(bad)} this way.",
                              "Changeable: dub_text (text), character (text), emotion (text), skip, new_take, "
-                             "stronger_emotion, more_room, lower_original (true/false), emotion_from (another line's id or null).")
+                             "stronger_emotion, more_room, lower_original, voice_bank (true/false), emotion_from (another line's id or null).")
         r = next((x for x in rules if x.get("id") == c["id"] and "match" not in x and x.get("by") == "app"), None)
         if r is None:
             r = {"id": c["id"], "by": "app"}
             rules.append(r)  # after the hand-written rules: the app's fix wins
         for k, v in c.items():
-            if k in ("new_take", "stronger_emotion", "more_room", "emotion_from", *MIX_FIXES):
+            if k in ("new_take", "stronger_emotion", "more_room", "emotion_from", "voice_bank", *MIX_FIXES):
                 _set_take(r, k, v)
             elif k != "id":
                 r["emotion_hint" if k == "emotion" else k] = v

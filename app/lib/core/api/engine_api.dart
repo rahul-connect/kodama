@@ -125,6 +125,12 @@ abstract class EngineApi {
   /// Dub quality: the clarity check on a job's script + proposed rewrites (no GPU, nothing saved).
   Future<ClarityCheck> clarity(String id, {List<int>? lineIds});
 
+  /// Watch & review work saved in the engine (fixes waiting, marks, drafts, the dismissed clarity offer).
+  Future<ReviewWork> reviewWork(String id);
+
+  /// Save the keys in [work] (`fixes`, `names`, `marks`, `drafts`, `clarity_dismissed`); the rest stay.
+  Future<ReviewWork> saveReviewWork(String id, Map<String, Object?> work);
+
   // M6: series and the voice library
   Future<List<SeriesInfo>> listSeries();
   Future<SeriesGuess> guessSeries(String file);
@@ -402,6 +408,13 @@ class HttpEngineApi implements EngineApi {
       () => _dio.post('/jobs/$id/clarity',
           data: {'line_ids': ?lineIds}, options: Options(receiveTimeout: const Duration(minutes: 2))),
       (d) => ClarityCheck.fromJson(_map(d)));
+
+  @override
+  Future<ReviewWork> reviewWork(String id) => _call(() => _dio.get('/jobs/$id/review'), (d) => ReviewWork.fromJson(_map(d)));
+
+  @override
+  Future<ReviewWork> saveReviewWork(String id, Map<String, Object?> work) =>
+      _call(() => _dio.put('/jobs/$id/review', data: work), (d) => ReviewWork.fromJson(_map(d)));
 
   @override
   Future<LinesInfo> revertLine(String id, int line, int version) =>

@@ -3,7 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macos_ui/macos_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:kodama/features/review/presentation/review_panel.dart' show FixedIcon;
 
 import 'fakes.dart';
 import 'queue_screen_test.dart' show settle, text;
@@ -28,7 +28,12 @@ void main() {
     await pumpReview(tester, demoApi());
     expect(find.byKey(const Key('fixed-2')), findsOneWidget); // line 2 has an earlier version
     expect(find.byKey(const Key('fixed-1')), findsNothing);
-    expect(find.byWidgetPredicate((w) => w is MacosTooltip && w.message == 'Fixed · 1 earlier version'), findsOneWidget);
+    // line 2 still fails a check after its re-dub: the marker is orange and says so
+    expect(
+        find.byWidgetPredicate(
+            (w) => w is MacosTooltip && w.message == 'Fixed · 1 earlier version · a possible problem remains'),
+        findsOneWidget);
+    expect(tester.widget<FixedIcon>(find.byKey(const Key('fixed-2'))).problem, isTrue);
     await pickMenu(tester, 'line-filter', 'fixed');
     expect(find.byKey(const Key('line-2')), findsOneWidget);
     expect(find.byKey(const Key('line-1')), findsNothing);
@@ -99,8 +104,7 @@ void main() {
     await tab(tester, 'fixes');
     expect(find.text('Wrong words → "Ryuhei Sawamura?"'), findsOneWidget);
     expect(find.text('Wrong words → "Now, choose one."'), findsNothing); // line 3 already says that: no change
-    final sp = await SharedPreferences.getInstance();
-    expect(sp.getBool('clarity_dismissed_j_done'), isTrue);
+    expect(api.reviewSaved['j_done']?['clarity_dismissed'], isTrue); // saved in the engine
   });
 
   testWidgets('Dismiss hides the offer for that job; it is not asked again', (tester) async {
@@ -109,6 +113,12 @@ void main() {
     await tapKey(tester, 'shortened-dismiss');
     expect(find.byKey(const Key('shortened-offer')), findsNothing);
     expect(api.patches, isEmpty);
+    // the engine keeps it: a new review screen does not ask again
+    final calls = api.clarityCalls;
+    await pumpReview(tester, api);
+    expect(api.clarityCalls, calls);
+    expect(find.byKey(const Key('shortened-offer')), findsNothing);
+    // dismissed by an older app version (its setting) counts too
     final again = demoApi()..clarityJson = shortened();
     await pumpReview(tester, again, prefs: {'clarity_dismissed_j_done': true});
     expect(again.clarityCalls, 0);

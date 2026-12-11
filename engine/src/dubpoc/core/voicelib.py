@@ -225,11 +225,46 @@ def set_reference(series: str, character: str, clips: list[str] | None) -> None:
         have = {x["id"] for x in c["clips"]}
         if not isinstance(clips, list) or not clips:
             raise ValueError("clips must list clip ids, or be null for the automatic choice.")
+        owner = _owner(lib, clips[0]) if clips[0] not in have else None
+        if owner and owner != n:  # another character's voice for a character with too little speech of its own
+            c["borrowed"], c["reference"] = f"library:{owner}", None
+            save(lib)
+            return
         for k in clips:
             if k not in have:
                 raise NotFound("clip_not_found", str(k))
+    c.pop("borrowed", None)
     c["reference"] = clips
     save(lib)
+
+
+def _owner(lib: dict, clip_id: str) -> str | None:
+    return next((n for n, c in lib["characters"].items() if any(x["id"] == clip_id for x in c["clips"])), None)
+
+
+def remember_borrowed(cdir: Path, series: str) -> list[str]:
+    """Characters the GPU gave a matching voice (too little clean speech of their own) keep it for the series: the
+    next episodes and re-dubs use the same one until the user picks another ("I don't like this voice")."""
+    rp = cdir / "results" / "report.json"
+    if not rp.exists():
+        return []
+    got = [(s["name"], s["bank"]["borrowed_from"]) for s in json.loads(rp.read_text()).get("speakers") or []
+           if s.get("type", "character") == "character" and (s.get("bank") or {}).get("source") == "borrowed"
+           and s["bank"].get("borrowed_from")]
+    if not got:
+        return []
+    lib = load(series)
+    out = []
+    for name, src in got:
+        n = canonical(lib, name) or name
+        c = lib["characters"].setdefault(n, {"aliases": [], "clips": [], "reference": None})
+        if c.get("reference") or c.get("borrowed") == src:
+            continue
+        c["borrowed"] = src
+        out.append(n)
+    if out:
+        save(lib)
+    return out
 
 
 # ------------------------------------------------------------------ M7e: other voices, lock
@@ -246,6 +281,8 @@ def alternatives(series: str, character: str, n: int = ALT_MAX) -> list[dict]:
     if not name:
         raise NotFound("character_not_found", character)
     a = analyse(lib)[name]
+    if lib["characters"][name].get("borrowed") or not a["ranked"]:
+        return _other_voices(lib, name, n)
     current = {r["clip"]["id"] for r in a["chosen"]}
     groups: dict[str, list[dict]] = {}
     for r in a["ranked"]:
@@ -277,13 +314,29 @@ def alternatives(series: str, character: str, n: int = ALT_MAX) -> list[dict]:
     return out
 
 
+def _other_voices(lib: dict, name: str, n: int) -> list[dict]:
+    """A character with a given voice: other characters' voices of the series to choose from (not the current one)."""
+    cur = (lib["characters"][name].get("borrowed") or "").partition(":")[2]
+    an = analyse(lib)
+    out = []
+    for m, a in sorted(an.items(), key=lambda kv: -kv[1]["seconds"]):
+        if m in (name, cur) or not a["chosen"] or lib["characters"][m].get("borrowed"):
+            continue
+        out.append({"id": f"alt{len(out) + 1}", "clips": [r["clip"]["id"] for r in a["chosen"]], "seconds": a["seconds"],
+                    "episode": a["chosen"][0]["clip"].get("stem") or a["chosen"][0]["clip"]["episode"],
+                    "text": f"{m}'s voice", "score": a["chosen"][0]["score"]})
+        if len(out) >= n:
+            break
+    return out
+
+
 def clips_audio(series: str, character: str, clips: list[str], sr: int = REF_SR) -> np.ndarray:
     """A short sample of these clips of the character (what an alternative would sound like)."""
     lib = load(series)
     name = canonical(lib, character)
     if not name:
         raise NotFound("character_not_found", character)
-    by = {x["id"]: x for x in lib["characters"][name]["clips"]}
+    by = {x["id"]: x for c in lib["characters"].values() for x in c["clips"]}  # a given voice: another character's clips
     missing = [k for k in clips if k not in by]
     if missing:
         raise NotFound("clip_not_found", missing[0])
@@ -301,6 +354,9 @@ def lock(series: str, character: str, locked: bool) -> list[str] | None:
     c = lib["characters"][name]
     if not locked:
         c["reference"] = None
+        c.pop("borrowed", None)  # back to the automatic choice
+    elif c.get("borrowed"):
+        return None  # a given voice is kept anyway
     else:
         chosen = [r["clip"]["id"] for r in analyse(lib)[name]["chosen"]]
         if not chosen:
@@ -408,6 +464,7 @@ def voices(series: str) -> list[dict]:
                "quality": quality(a["seconds"]) if a["chosen"] else "none", "auto": a["auto"]}
         inref = set(ref["clips"])
         out.append({"name": n, "aliases": c.get("aliases", []), "clips": len(c["clips"]), "locked": bool(c.get("reference")),
+                    "given": c.get("borrowed"),
                     "episodes": len({x.get("stem") or x["episode"] for x in c["clips"]}),
                     "seconds": round(sum(x["seconds"] for x in c["clips"]), 1), "reference": ref, "warning": a["warning"],
                     "candidates": [{"id": r["clip"]["id"], "seconds": r["clip"]["seconds"], "text": r["clip"].get("text", ""),
@@ -542,6 +599,16 @@ def ship(series: str, job: Path) -> int:
              "snr_db": round(float(np.mean([r["clip"]["snr_db"] for r in a["chosen"]])), 1) if a["chosen"] else None}
         if c.get("reference") and a["chosen"]:
             e["always"] = True  # M7e: the user chose / kept this voice: the GPU uses it for every line of the character
+        elif (src := c.get("borrowed")) and not a["chosen"]:
+            e["borrowed"] = src  # a voice given earlier (too little speech of its own): the GPU uses it again
+            kind, _, other = src.partition(":")
+            if kind == "library" and other in lib["characters"] and (y := reference_audio(series, other)) is not None and len(y):
+                f = f"{slug(name) or 'voice'}.wav"
+                sf.write(out / f, y, REF_SR, subtype="PCM_16")
+                e.update(file=f, seconds=round(len(y) / REF_SR, 2))
+                n += 1
+            chars[name] = e
+            continue
         if a["chosen"]:
             y = reference_audio(series, name)
             if y is not None and len(y):

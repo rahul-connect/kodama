@@ -115,7 +115,11 @@ class Job {
     this.outputState,
     this.activity,
     this.llmChoice,
+    this.fixesWaiting = 0,
   });
+
+  /// Watch & review fixes saved in the engine, not applied yet ("3 fixes waiting" on the Library card).
+  final int fixesWaiting;
 
   /// M7e: the best language model isn't available; the user chooses how to go on (null otherwise).
   final LlmChoice? llmChoice;
@@ -253,6 +257,7 @@ class Job {
       outputState: j['output_state'] as String?,
       activity: j['activity'] is Map ? JobActivity.fromJson((j['activity'] as Map).cast<String, dynamic>()) : null,
       llmChoice: j['llm_choice'] is Map ? LlmChoice.fromJson((j['llm_choice'] as Map).cast<String, dynamic>()) : null,
+      fixesWaiting: (j['fixes_waiting'] as num?)?.toInt() ?? 0,
     );
   }
 

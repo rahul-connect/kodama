@@ -253,7 +253,7 @@ def test_the_preflight_includes_the_expected_retake_time():
 def test_one_suggested_fix_per_failing_line():
     row = {"sub_text": "You heading home, Haru?", "skip": False}
     assert service.suggest_fix([], row) is None
-    assert service.suggest_fix(["no_voice"], row)["fields"] == {"skip": True}
+    assert service.suggest_fix(["no_voice"], row)["kind"] == "redub_more_time"  # not "keep": no retake failed yet
     assert service.suggest_fix(["shortened", "name_lost"], row) == {
         "kind": "redub_new_text", "label": "Re-dub with new text", "fields": {"dub_text": "You heading home, Haru?"}}
     assert service.suggest_fix(["japanese_left"], row)["fields"] == {"lower_original": True}
@@ -285,7 +285,8 @@ def ep(eng, tmp_path, monkeypatch):  # noqa: F811
 def test_lines_carry_the_failing_checks_and_one_fix(ep):
     rows = {r["id"]: r for r in service.lines(ep)["lines"]}
     assert rows[2]["checks"] == ["shortened", "name_lost"] and rows[2]["suggested_fix"]["kind"] == "redub_new_text"
-    assert rows[1]["checks"] == ["length"] and rows[1]["suggested_fix"]["fields"] == {"new_take": True, "more_room": True}
+    assert rows[1]["checks"] == ["length"] and rows[1]["suggested_fix"]["kind"] == "keep_original"  # retakes failed
+    assert rows[1]["suggested_fix"]["reason"].startswith("Automatic retakes already tried")
     assert rows[3]["checks"] == ["wrong_words", "shortened"] and rows[3]["retakes"] == 2
     assert rows[3]["suggested_fix"]["kind"] == "redub_new_text"  # the text is the cause: new words, not a new take
     assert rows[4]["checks"] == [] and rows[4]["suggested_fix"] is None and rows[4]["retakes"] == 1

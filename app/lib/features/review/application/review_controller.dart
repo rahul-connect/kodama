@@ -21,17 +21,23 @@ class LineFix {
     this.emotionFrom,
     this.moreRoom,
     this.lowerOriginal,
+    this.voiceBank,
   });
 
   final String? dubText, character, emotion;
-  final bool? skip, newTake, strongerEmotion, moreRoom, lowerOriginal;
+  final bool? skip, newTake, strongerEmotion, moreRoom, lowerOriginal, voiceBank;
   final int? emotionFrom;
 
   bool get isEmpty =>
       dubText == null && character == null && skip == null && emotion == null && !hasTake;
 
   bool get hasTake =>
-      newTake != null || strongerEmotion != null || emotionFrom != null || moreRoom != null || lowerOriginal != null;
+      newTake != null ||
+      strongerEmotion != null ||
+      emotionFrom != null ||
+      moreRoom != null ||
+      lowerOriginal != null ||
+      voiceBank != null;
 
   /// [o]'s fields win where set.
   LineFix merge(LineFix o) => LineFix(
@@ -44,6 +50,7 @@ class LineFix {
         emotionFrom: o.emotionFrom ?? emotionFrom,
         moreRoom: o.moreRoom ?? moreRoom,
         lowerOriginal: o.lowerOriginal ?? lowerOriginal,
+        voiceBank: o.voiceBank ?? voiceBank,
       );
 
   /// Only the text / voice / keep-original part (the line editor's fields) replaced by [o]'s.
@@ -57,6 +64,7 @@ class LineFix {
         emotionFrom: emotionFrom,
         moreRoom: moreRoom,
         lowerOriginal: lowerOriginal,
+        voiceBank: voiceBank,
       );
 
   factory LineFix.fromChange(Map<String, Object?> c) => LineFix(
@@ -69,6 +77,7 @@ class LineFix {
         emotionFrom: c['emotion_from'] as int?,
         moreRoom: c['more_room'] as bool?,
         lowerOriginal: c['lower_original'] as bool?,
+        voiceBank: c['voice_bank'] as bool?,
       );
 
   Map<String, Object?> toJson(int id) => {
@@ -82,6 +91,7 @@ class LineFix {
         'emotion_from': ?emotionFrom,
         'more_room': ?moreRoom,
         'lower_original': ?lowerOriginal,
+        'voice_bank': ?voiceBank,
       };
 
   /// The take part as the line will get it.
@@ -93,6 +103,7 @@ class LineFix {
       emotionFrom: emotionFrom ?? was?.emotionFrom,
       moreRoom: moreRoom ?? was?.moreRoom ?? false,
       lowerOriginal: lowerOriginal ?? was?.lowerOriginal ?? false,
+      voiceBank: voiceBank ?? was?.voiceBank ?? false,
     );
   }
 }
@@ -116,7 +127,25 @@ class ReviewState {
     this.styleFix,
     this.styleLines = const [],
     this.clarity,
+    this.drafts = const {},
+    this.shortened = const {},
   });
+
+  /// Lines the clarity check found shortened too much (kept after the offer is dismissed), with any proposal.
+  final Map<int, ClarityLine> shortened;
+
+  /// A possible problem the user may want to fix: a failing check, a strong flag, or shortened too much.
+  bool problem(ReviewLine l) => l.checks.isNotEmpty || l.flagged || shortened.containsKey(l.id);
+
+  /// The ONE suggested fix of a line: the engine's, else the clarity check's rewrite.
+  SuggestedFix? suggestion(ReviewLine l) {
+    if (l.suggestedFix case final f? when f.label.isNotEmpty) return f;
+    final p = shortened[l.id]?.proposal;
+    return p == null ? null : SuggestedFix(kind: 'redub_new_text', label: 'Re-dub with new text', fields: {'dub_text': p});
+  }
+
+  /// Half-typed text in the line editor, saved in the engine (restored when Watch & review opens again).
+  final Map<int, String> drafts;
 
   /// Older dubs: the clarity check run on opening (null: not run, dismissed, or nothing to offer).
   final ClarityCheck? clarity;
@@ -212,6 +241,8 @@ class ReviewState {
     bool clearStyle = false,
     ClarityCheck? clarity,
     bool clearClarity = false,
+    Map<int, String>? drafts,
+    Map<int, ClarityLine>? shortened,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -228,6 +259,8 @@ class ReviewState {
         styleFix: clearStyle ? null : (styleFix ?? this.styleFix),
         styleLines: clearStyle ? const [] : (styleLines ?? this.styleLines),
         clarity: clearClarity ? null : (clarity ?? this.clarity),
+        drafts: drafts ?? this.drafts,
+        shortened: shortened ?? this.shortened,
       );
 
   /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
@@ -257,14 +290,74 @@ class Review extends _$Review {
     final api = ref.watch(engineApiProvider);
     if (api == null) throw const ApiError('engine_down', 'The engine is not running.', 'Wait a moment, or restart it in Settings.');
     final (media, lines, names) = await (api.media(jobId), api.lines(jobId), api.names(jobId)).wait;
-    final s = ReviewState(media: media, lines: lines, names: names);
+    // the work saved in the engine: fixes waiting, drafts, the dismissed offer (nothing is kept in app memory)
+    var work = const ReviewWork();
+    try {
+      work = await api.reviewWork(jobId);
+    } on ApiError {
+      // an older engine: start empty
+    }
+    final ids = {for (final l in lines.lines) l.id};
+    final fixes = <int, LineFix>{
+      for (final e in work.fixes.entries)
+        if (ids.contains(e.key) && !LineFix.fromChange(e.value).isEmpty) e.key: LineFix.fromChange(e.value),
+    };
+    final nameFixes = {
+      for (final e in work.names.entries)
+        if (names.any((n) => n.name == e.key)) e.key: e.value,
+    };
+    _clarityDone = work.clarityDismissed;
+    final s = ReviewState(
+        media: media,
+        lines: lines,
+        names: names,
+        fixes: fixes,
+        nameFixes: nameFixes,
+        drafts: {for (final e in work.drafts.entries) if (ids.contains(e.key)) e.key: e.value});
+    listenSelf((prev, next) {
+      final p = prev?.value, n = next.value;
+      if (p != null && n != null && (!identical(p.fixes, n.fixes) || !identical(p.nameFixes, n.nameFixes))) _saveFixes(n);
+    });
     if (s.redubIds.isNotEmpty) unawaited(Future.microtask(_estimate));
     if (lines.dubbed && !_clarityDismissed) unawaited(Future.microtask(_checkClarity));
     return s;
   }
 
+  bool _clarityDone = false;
+  Future<void> _saving = Future.value();
+
+  /// Saves go out one after another (the latest wins); a failed save is tried again with the next change.
+  void _save(Map<String, Object?> work) {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    _saving = _saving.then((_) async {
+      try {
+        await api.saveReviewWork(jobId, work);
+        if (work.containsKey('fixes')) unawaited(ref.read(queueProvider.notifier).refresh()); // "n fixes waiting"
+      } on ApiError {
+        // kept on screen; the next change saves everything again
+      }
+    });
+  }
+
+  void _saveFixes(ReviewState s) => _save({
+        'fixes': {for (final e in s.fixes.entries) '${e.key}': e.value.toJson(e.key)..remove('id')},
+        'names': {for (final e in s.nameFixes.entries) e.key: e.value},
+      });
+
+  /// The line editor's half-typed text (the editor calls this ~1 s after typing stops; null: none any more).
+  void saveDraft(int id, String? text) {
+    final s = _s;
+    if (s == null || (text == null && !s.drafts.containsKey(id)) || s.drafts[id] == text) return;
+    final drafts = {...s.drafts}..remove(id);
+    if (text != null) drafts[id] = text;
+    state = AsyncData(s.copyWith(drafts: drafts));
+    _save({'drafts': {for (final e in drafts.entries) '${e.key}': e.value}});
+  }
+
+  /// Saved before the engine kept it (one app setting per job).
   String get _clarityKey => 'clarity_dismissed_$jobId';
-  bool get _clarityDismissed => ref.read(sharedPrefsProvider).getBool(_clarityKey) ?? false;
+  bool get _clarityDismissed => _clarityDone || (ref.read(sharedPrefsProvider).getBool(_clarityKey) ?? false);
 
   /// Older dubs: lines over-shortened by an earlier script → "n lines were shortened too much. Rewrite them?"
   /// (one batched language-model request in the engine, no GPU; nothing saved).
@@ -274,7 +367,10 @@ class Review extends _$Review {
     try {
       final c = await api.clarity(jobId);
       final s = _s;
-      if (s != null && c.proposals.isNotEmpty && !_clarityDismissed) state = AsyncData(s.copyWith(clarity: c));
+      if (s != null && c.lines.isNotEmpty && !_clarityDismissed) {
+        state = AsyncData(s.copyWith(
+            clarity: c.proposals.isEmpty ? null : c, shortened: {for (final l in c.lines) l.id: l}));
+      }
     } on ApiError {
       // only an offer: no language model now means no offer
     }
@@ -289,7 +385,8 @@ class Review extends _$Review {
   }
 
   void dismissClarity() {
-    ref.read(sharedPrefsProvider).setBool(_clarityKey, true);
+    _clarityDone = true;
+    _save({'clarity_dismissed': true});
     final s = _s;
     if (s != null) state = AsyncData(s.copyWith(clearClarity: true));
   }
@@ -357,6 +454,7 @@ class Review extends _$Review {
         emotionFrom: f.emotionFrom,
         moreRoom: f.moreRoom,
         lowerOriginal: f.lowerOriginal,
+        voiceBank: f.voiceBank,
       );
       if (f.isEmpty) {
         fixes.remove(e.key);
@@ -531,7 +629,8 @@ class Review extends _$Review {
       ref.read(queueProvider.notifier).put(job);
       state = AsyncData(s.copyWith(
           lines: lines, names: names, fixes: const {}, nameFixes: const {}, applying: false, clearEstimate: true,
-          undo: const [], clearStyle: true));
+          undo: const [], clearStyle: true, drafts: const {}));
+      _save({'drafts': const <String, Object?>{}});  // the engine cleared the fixes with the re-dub
       return true;
     } on ApiError catch (e) {
       // what was saved stays saved in the engine (shown as pending after a reload)

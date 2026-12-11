@@ -1,14 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
-import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
+import '../../voices/voice_choice.dart';
 import '../application/marks.dart';
 import '../application/review_controller.dart';
 import 'ask_kodama.dart';
@@ -92,6 +94,8 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
       _askSession.prefill(p);
       _tab = PanelTab.ask;
     }
+    // half-typed text saved earlier: open that line's editor again
+    if (widget.state.drafts.keys.firstOrNull case final id?) _expanded = _editing = id;
   }
 
   @override
@@ -233,7 +237,6 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   Widget _lines(BuildContext context, ReviewState s, Review c, double h) {
     final t = MacosTheme.of(context).typography;
     final marks = ref.watch(marksProvider(widget.jobId));
-    final showAiHints = ref.watch(prefsProvider.select((p) => p.showAiHints));
     final shown = _shown(s, marks);
     final chars = {for (final l in s.lines.lines) s.view(l).character ?? 'Unknown'}.toList();
     final filters = <String, String>{
@@ -250,6 +253,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (s.clarity case final cl? when cl.proposals.isNotEmpty) ShortenedNotice(count: cl.proposals.length, controller: c),
             SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
+            if (s.lines.voicesNote case final n?) VoicesNoteLine(note: n, seriesId: s.lines.seriesId, jobId: widget.jobId, state: s),
             if (s.lines.improve != null)
               ImproveNotice(
                 jobId: widget.jobId,
@@ -327,7 +331,6 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                       marked: marks.contains(l.id),
                       editing: _editing == l.id,
                       fixMenu: _fixMenu == l.id,
-                      aiHints: showAiHints,
                       afterDubEnd: s.media?.partial == true &&
                           s.media?.dubEndS != null &&
                           l.start + s.media!.lineOffsetS >= s.media!.dubEndS!,
@@ -449,7 +452,6 @@ class _LineRow extends StatelessWidget {
     required this.marked,
     required this.editing,
     required this.fixMenu,
-    required this.aiHints,
     required this.afterDubEnd,
     required this.onTap,
     required this.onPlay,
@@ -467,7 +469,7 @@ class _LineRow extends StatelessWidget {
   final Key? boxKey;
   final ReviewLine line, original;
   final ReviewState state;
-  final bool current, expanded, marked, editing, fixMenu, aiHints, afterDubEnd, versionsOpen;
+  final bool current, expanded, marked, editing, fixMenu, afterDubEnd, versionsOpen;
   final VoidCallback onTap, onFix, onMark, onMarker, onDone, onVersions;
   final ValueChanged<bool> onPlay;
   final ValueChanged<String> onFixMenu;
@@ -512,34 +514,37 @@ class _LineRow extends StatelessWidget {
                   ? const SizedBox.shrink()
                   : Text(text, key: Key('dub-${l.id}'), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.body),
             ),
-            if (aiHints && l.flagged) _AiMarker(key: Key('aihint-${l.id}'), onTap: onMarker),
-            if (l.lowerGrade)
-              MacosTooltip(
-                message: 'Written by a ${gradeLabel(l.scriptGrade).toLowerCase()} language model; it can be improved',
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Icon(CupertinoIcons.arrow_up_circle, key: Key('lower-${l.id}'), size: 12, color: dim),
-                ),
-              ),
             if (afterDubEnd)
               MacosTooltip(
                 message: 'Not dubbed yet',
                 child: Icon(CupertinoIcons.hourglass, key: Key('notdubbed-${l.id}'), size: 12, color: Brand.warning),
               ),
-            if (l.fixed && !l.pending)
-              MacosTooltip(
-                message: 'Fixed · ${l.versions} earlier version${l.versions == 1 ? '' : 's'}',
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: FixedIcon(key: Key('fixed-${l.id}')),
-                ),
-              ),
+            // one status icon: fix waiting · fixed (orange: a possible problem remains) · possible problem
             if (l.pending)
               MacosTooltip(
                 message: 'Fix waiting',
                 child: Padding(
                   padding: const EdgeInsets.only(left: 4),
                   child: Icon(CupertinoIcons.pencil, key: Key('pending-${l.id}'), size: 12, color: Brand.working),
+                ),
+              )
+            else if (l.fixed)
+              MacosTooltip(
+                message: 'Fixed · ${l.versions} earlier version${l.versions == 1 ? '' : 's'}'
+                    '${state.problem(original) ? ' · a possible problem remains' : ''}',
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: FixedIcon(key: Key('fixed-${l.id}'), problem: state.problem(original)),
+                ),
+              )
+            else if (state.problem(original))
+              _ProblemMarker(key: Key('problem-${l.id}'), onTap: onMarker)
+            else if (l.lowerGrade)
+              MacosTooltip(
+                message: 'Written by a ${gradeLabel(l.scriptGrade).toLowerCase()} language model; it can be improved',
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(CupertinoIcons.arrow_up_circle, key: Key('lower-${l.id}'), size: 12, color: dim),
                 ),
               ),
             if (marked)
@@ -642,6 +647,7 @@ class _LineRow extends StatelessWidget {
             _FixMenu(
               line: l,
               original: original,
+              suggested: state.suggestion(original),
               preselect: null,
               onPick: onFixMenu,
               onSuggested: (f) {
@@ -659,17 +665,17 @@ class _LineRow extends StatelessWidget {
   }
 }
 
-/// Settings → "Show AI quality hints in the list": a small neutral marker on a line the AI suggests checking.
-/// Clicking it opens the line's Fix menu, where what the AI noticed is said in plain words.
-class _AiMarker extends StatelessWidget {
-  const _AiMarker({super.key, required this.onTap});
+/// A small neutral circle on a line with a possible problem (not fixed yet). Clicking it opens the line's Fix menu:
+/// what may be wrong in plain words and the suggested fix.
+class _ProblemMarker extends StatelessWidget {
+  const _ProblemMarker({super.key, required this.onTap});
 
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return MacosTooltip(
-      message: 'The AI suggests checking this line. Open Fix to see why.',
+      message: 'Possible problem',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -1073,10 +1079,17 @@ class _ApplyBar extends StatelessWidget {
 
 /// "Fix…" of one line: the quick fixes, the editor, "Describe the problem…".
 class _FixMenu extends StatelessWidget {
-  const _FixMenu(
-      {required this.line, required this.original, required this.preselect, required this.onPick, required this.onSuggested});
+  const _FixMenu({
+    required this.line,
+    required this.original,
+    required this.suggested,
+    required this.preselect,
+    required this.onPick,
+    required this.onSuggested,
+  });
 
   final ReviewLine line, original;
+  final SuggestedFix? suggested;
   final String? preselect;
   final ValueChanged<String> onPick;
   final ValueChanged<SuggestedFix> onSuggested;
@@ -1084,8 +1097,8 @@ class _FixMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final problems = problemsLine(original);
-    final suggested = original.suggestedFix;
+    final suggested = this.suggested;
+    final problems = problemsLine(original) ?? (suggested != null ? 'Possible problem: shortened too much' : null);
     // nothing preselected unless it is what the engine suggests
     final chosen = preselect ?? suggested?.quickKind;
     Widget b(String key, String label) => AppButton(
@@ -1107,13 +1120,25 @@ class _FixMenu extends StatelessWidget {
         if (suggested != null && suggested.label.isNotEmpty && !line.pending)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: AppButton(
-              key: Key('suggested-${line.id}'),
-              controlSize: ControlSize.small,
-              icon: CupertinoIcons.plus,
-              onPressed: () => onSuggested(suggested),
-              child: Text(suggested.label),
-            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('Suggested fix:', style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+                AppButton(
+                  key: Key('suggested-${line.id}'),
+                  controlSize: ControlSize.small,
+                  icon: CupertinoIcons.pencil,
+                  onPressed: () => onSuggested(suggested),
+                  child: Text(suggested.label),
+                ),
+              ]),
+              if (suggested.reason case final why?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(why,
+                      key: Key('suggested-why-${line.id}'),
+                      style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                ),
+            ]),
           ),
         Text('Fix line ${line.id}', key: Key('fix-title-${line.id}'), style: t.headline),
         const SizedBox(height: 2),
@@ -1144,7 +1169,26 @@ class _Editor extends StatefulWidget {
 }
 
 class _EditorState extends State<_Editor> {
-  late final _text = TextEditingController(text: widget.line.dubText);
+  late final _text = TextEditingController(text: widget.state.drafts[widget.line.id] ?? widget.line.dubText)
+    ..addListener(_typed);
+  Timer? _draftTimer;
+
+  /// Half-typed text is saved in the engine ~1 s after typing stops (restored after a quit, a crash or a restart).
+  void _typed() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 1), _saveDraft);
+  }
+
+  void _saveDraft() {
+    final t = _text.text;
+    widget.controller.saveDraft(widget.line.id, t.trim() == widget.line.dubText.trim() ? null : t);
+  }
+
+  void _close() {
+    _draftTimer?.cancel();
+    widget.controller.saveDraft(widget.line.id, null);
+    widget.onDone();
+  }
   late String? _character = widget.line.character;
   late bool _skip = widget.line.skip;
   late final Map<String, TextEditingController> _say = {
@@ -1155,6 +1199,14 @@ class _EditorState extends State<_Editor> {
 
   @override
   void dispose() {
+    if (_draftTimer?.isActive ?? false) {
+      _draftTimer!.cancel();
+      try {
+        _saveDraft(); // leaving mid-typing: keep what was typed
+      } catch (_) {
+        // the review screen is already gone
+      }
+    }
     _text.dispose();
     for (final c in _say.values) {
       c.dispose();
@@ -1169,7 +1221,7 @@ class _EditorState extends State<_Editor> {
       final v = _say[n.name]!.text.trim();
       if (v.isNotEmpty && v != n.say) widget.controller.setName(n.name, v);
     }
-    widget.onDone();
+    _close();
   }
 
   @override
@@ -1231,11 +1283,11 @@ class _EditorState extends State<_Editor> {
               onPressed: () {
                 final o = widget.original;
                 widget.controller.fix(o.id, dubText: o.dubText, character: o.character, skip: o.skip);
-                widget.onDone();
+                _close();
               },
               child: const Text('Undo fix'),
             ),
-          AppButton(controlSize: ControlSize.regular, secondary: true, onPressed: widget.onDone, child: const Text('Cancel')),
+          AppButton(controlSize: ControlSize.regular, secondary: true, onPressed: _close, child: const Text('Cancel')),
         ]),
       ]),
     );
@@ -1256,17 +1308,61 @@ final improveEstimateProvider = FutureProvider.autoDispose.family<ImproveOffer?,
 /// once a better model answers again; a re-dub of only those lines, never by itself.
 /// "Fixed": a small grey pencil with a check (a line that was re-dubbed or reverted).
 class FixedIcon extends StatelessWidget {
-  const FixedIcon({super.key});
+  const FixedIcon({super.key, this.problem = false});
+
+  /// A possible problem remains after the fix: orange instead of grey.
+  final bool problem;
 
   @override
   Widget build(BuildContext context) {
-    const grey = CupertinoColors.systemGrey;
-    return const SizedBox(
+    final grey = problem ? Brand.warning : CupertinoColors.systemGrey;
+    return SizedBox(
       width: 14,
       height: 13,
       child: Stack(children: [
         Positioned(left: 0, top: 0, child: Icon(CupertinoIcons.pencil, size: 11, color: grey)),
         Positioned(right: 0, bottom: 0, child: Icon(CupertinoIcons.checkmark_alt, size: 8, color: grey)),
+      ]),
+    );
+  }
+}
+
+/// Characters with too little speech of their own got a matching voice: ONE grey line (not a warning) + "Change…",
+/// which opens the voice choice of that character (a menu first when there are several).
+class VoicesNoteLine extends StatelessWidget {
+  const VoicesNoteLine({super.key, required this.note, required this.seriesId, required this.jobId, required this.state});
+
+  final VoicesNote note;
+  final String? seriesId;
+  final String jobId;
+  final ReviewState state;
+
+  void _open(BuildContext context, String character) => showVoiceChoice(context,
+      seriesId: seriesId!,
+      character: character,
+      jobId: jobId,
+      lineIds: [for (final l in state.lines.lines) if (l.character == character) l.id]);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    const dim = CupertinoColors.systemGrey;
+    return Padding(
+      key: const Key('voices-note'),
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text(note.message, style: t.caption1.copyWith(color: dim)),
+        if (seriesId != null && note.characters.length == 1)
+          TextBtn(key: const Key('voices-note-change'), label: 'Change…', onPressed: () => _open(context, note.characters.first))
+        else if (seriesId != null && note.characters.isNotEmpty)
+          MenuPick<String>(
+            key: const Key('voices-note-change'),
+            icon: CupertinoIcons.person_crop_circle,
+            tooltip: 'Choose another voice for one of them',
+            items: {for (final c in note.characters) c: c},
+            label: 'Change…',
+            onChanged: (c) => _open(context, c),
+          ),
       ]),
     );
   }

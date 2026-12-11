@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..paths import DATA_ROOT
 
-TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")
+TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s", "force_bank")
 FIELDS = ("dub_text", "character", "emotion_hint", "skip")
 KEEP_PER_LINE = 10
 

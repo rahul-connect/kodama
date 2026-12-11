@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -87,7 +88,7 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<List<Job>> listJobs() async {
     calls.add('list');
-    return jobs.values.map(Job.fromJson).toList();
+    return [for (final e in jobs.entries) Job.fromJson({...e.value, 'fixes_waiting': fixesWaiting(e.key)})];
   }
 
   @override
@@ -530,6 +531,7 @@ class FakeEngineApi implements EngineApi {
   /// `speakers` / `voices` of GET /lines (M5c).
   Map<String, dynamic>? speakersJson = {'source': 'subtitles', 'model': null, 'warning': null};
   List<Map<String, dynamic>> voicesJson = [];
+  Map<String, dynamic>? voicesNoteJson;
 
   LinesInfo _lines() => LinesInfo.fromJson({
         'dubbed': true,
@@ -538,6 +540,7 @@ class FakeEngineApi implements EngineApi {
         'characters': ['Kamogawa', 'Ippo', 'Aoki'],
         'speakers': speakersJson,
         'voices': voicesJson,
+        'voices_note': voicesNoteJson,
         'lines': lineJson,
         'improve': improveJson,
       });
@@ -657,6 +660,29 @@ class FakeEngineApi implements EngineApi {
     return ClarityCheck.fromJson(j);
   }
 
+  /// Watch & review work as the engine keeps it (survives a new review screen; [engineRestart] keeps it too).
+  final Map<String, Map<String, Object?>> reviewSaved = {};
+  final List<Map<String, Object?>> reviewPuts = [];
+  bool failReviewWork = false;
+
+  @override
+  Future<ReviewWork> reviewWork(String id) async {
+    if (failReviewWork) throw const ApiError('internal_error', 'Something went wrong.', 'Try again.');
+    return ReviewWork.fromJson(jsonDecode(jsonEncode(reviewSaved[id] ?? const {})) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<ReviewWork> saveReviewWork(String id, Map<String, Object?> work) async {
+    calls.add('review $id ${work.keys.join(',')}');
+    reviewPuts.add(work);
+    final d = {...?reviewSaved[id], ...jsonDecode(jsonEncode(work)) as Map<String, Object?>};
+    reviewSaved[id] = d;
+    return ReviewWork.fromJson(d.cast());
+  }
+
+  int fixesWaiting(String id) =>
+      ((reviewSaved[id]?['fixes'] as Map?)?.length ?? 0) + ((reviewSaved[id]?['names'] as Map?)?.length ?? 0);
+
   @override
   Future<LinesInfo> revertLine(String id, int line, int version) async {
     quick.add('revert $line v$version');
@@ -673,6 +699,9 @@ class FakeEngineApi implements EngineApi {
   Future<Job> redub(String id, List<int> lineIds) async {
     redubs.add(lineIds);
     calls.add('redub $id');
+    if (reviewSaved[id] case final w?) {
+      reviewSaved[id] = {for (final k in ['marks', 'clarity_dismissed']) if (w[k] != null) k: w[k]};
+    }
     final j = jobs[id]!
       ..['state'] = 'queued'
       ..['running'] = true
