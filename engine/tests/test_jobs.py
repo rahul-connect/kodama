@@ -38,7 +38,7 @@ def test_happy_path(store):
 
 
 @pytest.mark.parametrize("src,dst", [(S.QUEUED, S.DUBBING), (S.QUEUED, S.DONE), (S.PREPARING, S.DUBBING),
-                                     (S.WAITING_GPU, S.DONE), (S.EVALUATING, S.QUEUED), (S.FAILED, S.DONE)])
+                                     (S.WAITING_GPU, S.DONE), (S.EVALUATING, S.QUEUED), (S.FAILED, S.EVALUATING)])
 def test_invalid_transitions(store, src, dst):
     j = store.create("/v/ep.mkv")
     path = {S.QUEUED: [], S.PREPARING: [S.PREPARING], S.WAITING_GPU: [S.PREPARING, S.WAITING_GPU],
@@ -59,8 +59,8 @@ def test_pause_resume_returns_to_same_state(store):
     walk(store, j.id, S.PREPARING, S.WAITING_GPU)
     p = store.pause(j.id)
     assert p.state == S.PAUSED and p.resume_state == S.WAITING_GPU
-    with pytest.raises(InvalidTransition):
-        store.pause(j.id)  # already paused
+    again = store.pause(j.id)  # already paused: nothing happens (never an error that could fail the job)
+    assert again.state == S.PAUSED and again.resume_state == S.WAITING_GPU
     r = store.resume(j.id)
     assert r.state == S.WAITING_GPU and r.resume_state is None
 

@@ -303,8 +303,12 @@ class Runner:
         if not can(j.state, S.PAUSED):
             return None
         msg, action = lifecycle.WORDS[reason]
+        extra: dict = {}
+        if reason == "disk":  # how much space it needs to go on (the limit + a margin, so it never flips back and forth)
+            need = lifecycle.disk_need_gb(lifecycle.disk_free_gb(DATA_ROOT, Path(j.output_dir) if j.output_dir else None))
+            msg, extra = lifecycle.disk_words(need), {"disk_need_gb": need}
         p = {**{k: v for k, v in j.progress.items() if k not in ("resume_at", "activity")},
-             "resume_reason": reason, "notice": {"message": msg, "details": details}}
+             "resume_reason": reason, "notice": {"message": msg, "details": details}, **extra}
         self.store.update(job_id, progress=p)
         j = self.store.transition(job_id, S.PAUSED, f"waiting: {reason}", owner_pid=None)
         self.store.bus.warning(job_id, f"wait_{reason}", msg, details=details)
@@ -418,6 +422,9 @@ class Runner:
                 else:  # done, partial, paused, failed: nothing to do here
                     return j
         except Stopped as e:
+            self.say(f"Stopped: {e}")
+            return self.store.get(job_id)
+        except InvalidTransition as e:  # the job moved meanwhile (paused, cancelled, stopped): never a failure
             self.say(f"Stopped: {e}")
             return self.store.get(job_id)
         except NeedInternet as e:

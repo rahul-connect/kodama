@@ -195,11 +195,14 @@ def test_low_disk_pauses_before_running_out_and_goes_on_with_room(eng, tmp_path,
     assert eng.lifecycle_tick()["paused"] == [j.id]
     j2 = eng.store.get(j.id)
     assert j2.state == S.PAUSED and j2.progress["resume_reason"] == "disk" and j2.resume_state == S.PREPARING
-    assert "almost full" in j2.progress["notice"]["message"] and "1.5 GB" in j2.progress["notice"]["details"]
-    free["gb"] = 2.5  # above the pause line, below the go-on line: still waits (no flapping)
+    assert j2.progress["notice"]["message"] == "Paused: needs about 3 GB more free space."
+    assert "1.5 GB" in j2.progress["notice"]["details"] and j2.progress["disk_need_gb"] == 3
+    free["gb"] = 2.5  # above the pause line, below the go-on line: still waits (no flapping); the words follow
     assert eng.lifecycle_tick()["resumed"] == []
+    assert eng.store.get(j.id).progress["notice"]["message"] == "Paused: needs about 2 GB more free space."
     free["gb"] = 40
     assert eng.lifecycle_tick()["resumed"] == [j.id] and eng.store.get(j.id).state == S.PREPARING
+    assert not {"notice", "resume_reason", "disk_need_gb"} & set(eng.store.get(j.id).progress)  # nothing left to say
 
 
 def test_a_job_that_would_start_on_a_full_disk_waits_instead_of_failing(long_job, monkeypatch):

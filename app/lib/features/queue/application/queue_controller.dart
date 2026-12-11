@@ -29,6 +29,9 @@ class JobView {
   final LiveProgress? live;
   final String? warning;
 
+  /// True while the job is still in `s` (a state event for another state ends its warning).
+  bool state(String s) => job.state == JobState.parse(s);
+
   int? get chunk => live?.chunk ?? job.chunk;
   int? get chunks => live?.chunks ?? job.chunks;
 
@@ -56,6 +59,9 @@ class QueueState {
 }
 
 /// The library / queue: every job of the engine, kept live by the event stream.
+/// `resumed` reasons that ended a wait on this computer: no notification (the warning just goes away).
+const quietResumes = {'disk', 'internet', 'battery', 'restart'};
+
 @Riverpod(keepAlive: true)
 class Queue extends _$Queue {
   StreamSubscription<EngineEvent>? _sub;
@@ -170,8 +176,10 @@ class Queue extends _$Queue {
     if (i < 0) {
       list.insert(0, JobView(j));
     } else {
-      // a job that waited (paused) and goes on again: the warning that paused it is over
-      final over = list[i].job.state == JobState.paused && j.state != JobState.paused;
+      // every pause / wait warning belongs to the state it was said in: when that state ends, so does the warning
+      // (card, Watch & review, menu-bar menu all read it from here)
+      final old = list[i].job;
+      final over = old.state != j.state || old.resumeReason != j.resumeReason;
       list[i] = list[i].copyWith(job: j, clearLive: clearLive, clearWarning: clearWarning || over);
     }
     state = state.copyWith(jobs: list);
@@ -206,7 +214,10 @@ class Queue extends _$Queue {
       case 'resumed' when id != null: // M7d: a quota reset: the job goes on by itself
         _update(id, (v) => v.copyWith(clearWarning: true));
         _refreshJob(id);
-        ref.read(notificationsProvider).show('Kodama', e.message ?? 'A dub continues now.');
+        // a wait on this computer that ended by itself (space, internet, battery, restart) needs no word
+        if (!quietResumes.contains(e.reason)) {
+          ref.read(notificationsProvider).show('Kodama', e.message ?? 'A dub continues now.');
+        }
       case 'finished' when id != null:
         _refreshJob(id);
         final title = state.jobs.where((v) => v.job.id == id).firstOrNull?.job.title ?? 'Your video';
@@ -218,6 +229,7 @@ class Queue extends _$Queue {
         final title = state.jobs.where((v) => v.job.id == id).firstOrNull?.job.title ?? 'Your video';
         ref.read(notificationsProvider).show('Dub stopped', '$title: ${e.error!.message}');
       case 'state' || 'error' when id != null:
+        if (e.state != null) _update(id, (v) => v.state(e.state!) ? v : v.copyWith(clearWarning: true));
         _refreshJob(id);
       default:
         break;

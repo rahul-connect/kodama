@@ -64,6 +64,14 @@ Run everything from the **repo root**: `uv run <command>` and `uv run pytest`.
 - The job store and usage meter are `jobs.db` in the app-data folder: `~/Library/Application Support/Kodama/` on
   macOS, `%APPDATA%\Kodama\` on Windows (M7a: an old `AIDubStudio` folder is renamed once and a link is left at the old name). `$KODAMA_HOME` overrides it; tests always set it. Step logs are in `logs/<job>.log`.
 - Change a job's state only with `Store.transition` (or pause/resume/cancel). Never write `state` directly.
+  A move into the state the job is already in is a no-op (pause twice, the engine stopping a paused job); leaving a
+  wait (`resume_reason`) drops its words in the same change (`store.wait_over` / `WAIT_KEYS`), so no warning outlives
+  its state. Nothing about pausing / quitting / restarting may fail a job: `Runner.run` treats `InvalidTransition`
+  as stopped, `Engine.run_job` pauses on shutdown and fails only a working job (plain words, exception in `details`;
+  `events.no_exception_names`). A failed / cancelled fix re-dub goes back to `done` (`Engine.redub_stopped`,
+  `progress.redub_stopped`, resume = `apply_saved`). Low disk: pause < `DISK_MIN_GB`, go on at + `DISK_MARGIN_GB`
+  (`disk_need_gb`). Try again: `service.reached_this_run` (from the last finished step; `activity` `reusing`);
+  `source.transcribe` saves after every speech chunk. Tests: `tests/test_pause_safe.py`.
 - Every LLM request (answered or failed) is metered by `llm.ask` through `core.usage.record_llm`.
 - `$DUBPOC_STEP_RUNNER` makes the runner run steps through another script; the tests use `tests/fake_llm_run.py`.
 - Remote GPUs (M2): `colab` needs `uv tool install google-colab-cli` and a one-time `colab sessions` login (all boxes ticked); `kaggle` needs `uv tool install 'kaggle>=1.8' --with six` and `KAGGLE_API_TOKEN` in `.env`. Tests set `KODAMA_NO_REMOTE_TOOLS=1` (conftest), so no test can reach a real account. The remote handle lives in `job.progress["remote"]`; `job start` re-attaches.

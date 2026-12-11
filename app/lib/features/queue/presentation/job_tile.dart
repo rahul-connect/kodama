@@ -54,7 +54,9 @@ class JobTile extends ConsumerWidget {
         _btn('Watch & review', () => GoRouter.of(context).go('/review/${j.id}'), key: Key('review-${j.id}')),
       if (j.state.isActive) _btn('Pause', () => q.act(j.id, 'pause'), key: Key('pause-${j.id}'), secondary: true),
       if (j.state == JobState.paused && j.resumeReason == 'disk')
-        _btn('Free up space', () => GoRouter.of(context).go('/settings/storage'), key: Key('free-space-${j.id}')),
+        _btn('Free up space…', () => GoRouter.of(context).go('/settings/storage'), key: Key('free-space-${j.id}')),
+      if (j.redubStopped != null && j.state == JobState.done && !j.running)
+        _btn('Resume', () => q.act(j.id, 'resume'), key: Key('resume-redub-${j.id}')),
       if (j.llmChoice != null && j.state == JobState.paused)
         _btn('Choose…', () => showLlmChoice(context, ref.read, j), key: Key('choose-model-${j.id}'))
       else if (j.state == JobState.paused)
@@ -111,7 +113,10 @@ class JobTile extends ConsumerWidget {
                   waiting: j.isWaiting || j.resumeAt != null || j.waitsForComputer, cancelled: cancelled, missing: j.outputMissing,
                   deleted: deleted),
             ]),
-            if (j.fixesWaiting > 0 && !j.redubbing)
+            if (j.redubStopped case final rs? when j.state == JobState.done)
+              Text('${rs.text} · Resume continues it', key: Key('redub-stopped-${j.id}'),
+                  style: t.caption1.copyWith(color: CupertinoColors.systemGrey))
+            else if (j.fixesWaiting > 0 && !j.redubbing)
               Text('${j.fixesWaiting} fix${j.fixesWaiting == 1 ? '' : 'es'} waiting',
                   key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
             const SizedBox(height: 4),
@@ -197,7 +202,7 @@ class JobTile extends ConsumerWidget {
         case 'internet':
           return 'Waiting for internet…: continues by itself when the connection is back';
         case 'disk':
-          return 'Paused: the disk is almost full. Continues by itself when there is room again';
+          return diskText(j);
         case 'battery':
           return 'Paused: the battery is low. Continues by itself when ${PlatformWords.yourComputer} is charging';
         case 'restart':
@@ -527,3 +532,8 @@ Future<void> showJobLog(BuildContext context, WidgetRef ref, Job j) async {
     ),
   );
 }
+
+/// "Paused: needs about 3 GB more free space." (the engine resumes by itself with room to spare).
+String diskText(Job j) => j.diskNeedGb != null
+    ? 'Paused: needs about ${j.diskNeedGb} GB more free space.'
+    : 'Paused: the disk is almost full. Continues by itself when there is room again';

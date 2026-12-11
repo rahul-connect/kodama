@@ -438,12 +438,21 @@ def transcribe(audio16k: np.ndarray, language: str | None, start: float, dest: P
     if cp.exists():
         segs = json.loads(cp.read_text())
     else:
-        segs = []
-        for a, b in speech_chunks(audio16k):
+        # saved after every speech chunk: a paused / stopped / failed run goes on from the last finished chunk
+        part = cache_dir / f"transcribe_{key}.part.json"
+        saved = json.loads(part.read_text()) if part.exists() else {"done": 0, "segs": []}
+        segs, done = list(saved["segs"]), int(saved["done"])
+        if done:
+            print(f"Reusing saved work: {done} speech chunk(s) already transcribed")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        for i, (a, b) in enumerate(speech_chunks(audio16k)):
+            if i < done:
+                continue
             for s in TRANSCRIBE(audio16k[int(a * SR):int(b * SR)], language):
                 segs.append({"start": round(a + s["start"], 3), "end": round(min(b, a + s["end"]), 3), "text": s["text"]})
-        cache_dir.mkdir(parents=True, exist_ok=True)
+            part.write_text(json.dumps({"done": i + 1, "segs": segs}, ensure_ascii=False))
         cp.write_text(json.dumps(segs, ensure_ascii=False))
+        part.unlink(missing_ok=True)
     from . import stt  # noqa: PLC0415
 
     print(f"Transcribed {len(segs)} segment(s) of {lang_name(language)} speech on this computer ({stt.label()})")

@@ -237,7 +237,7 @@ Create one job per file. `options` are all optional:
   by itself when that is back) and `restart` (stopped by a crash / power loss / forced restart; see "Lifecycle").
   M7e adds `llm_best` and `llm_choice` (with `resume_at`: waiting for the best language model; see "M7e part 1").
 - `llm_choice` (M7e): `null`, or the choice the user is asked while `resume_reason` is `llm_choice`.
-- `activity` (M8c): `null`, or `{"kind": "uploading" | "downloading", "part": 2 | null, "of": 9 | null}` — what the
+- `activity` (M8c): `null`, or `{"kind": "uploading" | "downloading" | "reusing", "part": 2 | null, "of": 9 | null}` — what the
   job moves right now (also while its GPU works on another part); the app shows "Uploading part 2 of 9".
 
 ### `GET /v1/jobs/{id}/events?limit=50`
@@ -259,12 +259,21 @@ A JPEG frame of the job's video, 320 px wide (`image/jpeg`; made once, kept in `
 ### `POST /v1/jobs/{id}/start|pause|resume|cancel`
 - `start` (`202`, body optional: `{"gpu": "colab"}`):
   - queued / waiting_gpu: starts the job.
-  - failed: starts it again.
+  - failed: starts it again **from the last finished step of its run** (pauses in between count): from its GPU
+    results when it failed while assembling / evaluating, from its prepared job zip when it failed while uploading /
+    dubbing, else prepare again, which reuses every cached piece (audio, transcript — saved after every speech chunk
+    —, script, speakers); a remote run keeps its finished chunks / parts. While it skips, `activity` is
+    `{"kind": "reusing"}` ("Reusing saved work…"), gone at the next state change.
   - paused: resumes it.
   - partial, or dubbing on a remote GPU: continues or re-attaches.
   - Anything else gets `409`.
-- `pause`: the job stops at once. A remote GPU run goes on; resume re-attaches to it.
-- `resume`: back to the paused state, and the engine continues.
+- `pause`: the job stops at once. A remote GPU run goes on; resume re-attaches to it. Pausing a paused job is a
+  no-op (`200`): a move into the state a job is already in never errors, and nothing about pausing, quitting, a crash
+  or an engine restart ever marks a job failed (they leave it `paused` with Resume). An unexpected engine error fails
+  only a working job, as `internal_error` "Something went wrong in the engine." with the exception in `details`;
+  exception names (`InvalidTransition`, `RuntimeError`, …) never appear in `message` / `action`.
+- `resume`: back to the paused state, and the engine continues. On a `done` job with `redub_stopped`: the waiting
+  fixes are applied and re-dubbed (`202`).
 - `cancel`: `failed` with `cancelled`; a Colab GPU is released.
 - All return `200` with the job. Invalid moves (e.g. resuming a job that is not paused) get `409`.
 - `start`, `resume` and `cancel` clear a waiting `resume_at` (the user decided).
@@ -505,6 +514,10 @@ finishes, and that re-dub starts by itself (saved in the job database, so it sur
 or is cancelled leaves them saved for the user's own Apply). `409 nothing_running` when no fix re-dub runs.
 Jobs have `redub_fixes` (how many fixes the running fix re-dub applies, else `null`) and `fixes_queued` (the next
 batch waits for it).
+**A fix re-dub that fails or is cancelled never hides the finished dub**: the job goes back to `done` with its last
+video (`output`), its fixes wait again (merged with newer ones; `fixes_waiting`), and the job has `redub_stopped`
+`{"fixes": 6, "line_ids": [...], "cancelled": bool, "error": {…}?}` (else `null`) — the app shows "Re-dub of 6 fixes
+stopped · Resume"; `resume` re-dubs them. A pause / quit during it leaves it `paused` (Watch & review stays).
 
 ### GPU settings (M6c): `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/warmup`
 Optional ways to skip the Colab setup wait. Both are **off by default**: an idle GPU still uses Colab units.
@@ -697,7 +710,13 @@ No lost work, smart pause / resume. The engine checks every 10 s:
   never counted as lost while offline (`notice` "Waiting for internet… (the GPU keeps working)", job stays
   `dubbing`). When the internet is back the job continues (`resumed` event, `reason: "internet"`).
 - **Disk**: below 2 GB free (work or output folder) a working job pauses (`disk`; a job that would start below 3 GB
-  too) and continues above 3 GB. The app links "Free up space" to Storage.
+  too) and continues only with a 2 GB margin, at 4 GB free (no pausing / resuming back and forth around the limit).
+  While paused the job has `disk_need_gb` (whole GB, updated as space frees up) and `notice.message` "Paused: needs
+  about 3 GB more free space."; the app adds "Free up space…" (Storage). It continues by itself with no notice.
+- **Every wait's words end with the wait**: when a job leaves `paused` (or `partial`) that had a `resume_reason`, the
+  engine drops `resume_reason`, `resume_at`, `notice`, `llm_choice` and `disk_need_gb` in the same state change, and
+  the app drops any `warning` text it holds for the job on every state / `resume_reason` change. `resumed` events
+  with `reason` `disk` / `internet` / `battery` / `restart` are not notified.
 - **Battery** (setting `battery_pause`, off): below 20 % and not charging, local work pauses (`battery`; a GPU run
   elsewhere goes on) and continues when charging or above 25 %.
 - **On start**: jobs stopped by a crash / power loss / forced restart (or an engine stopped while they worked) get

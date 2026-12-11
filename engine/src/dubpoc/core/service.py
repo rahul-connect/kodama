@@ -113,6 +113,16 @@ def create_job(store: Store, file: str, *, start: str | None = None, duration_s:
     return store.create(str(p), opts, out, gpu, clip_id_for(str(p), opts))
 
 
+def reached_this_run(hist: list[dict]) -> set[str]:
+    """The states the job's latest run reached (since it last went to queued), pauses and resumes included."""
+    out: set[str] = set()
+    for h in reversed(hist):
+        out.add(h.get("to_state") or "")
+        if h.get("to_state") == S.QUEUED.value:
+            break
+    return out - {S.PAUSED.value, S.FAILED.value, ""}
+
+
 def ready_to_start(store: Store, j: Job, gpu: str | None = None) -> Job:
     """Move a job into a state the runner can continue from (or raise InvalidTransition)."""
     from ..providers import remote  # noqa: PLC0415
@@ -128,16 +138,18 @@ def ready_to_start(store: Store, j: Job, gpu: str | None = None) -> Job:
                              f"Choose one of: {', '.join(gpus.PROVIDERS)}.")
         j = store.update(j.id, gpu_provider=gpu)
     if j.state == S.FAILED:
-        hist = store.history(j.id)
-        failed_in = hist[-1].get("from_state") if hist else None
+        # Try again continues from the last finished step of this run (pauses in between count), never redoes it;
+        # prepare itself reuses every cached piece (transcript, script, speakers), the GPU its finished chunks/parts
+        reached = reached_this_run(store.history(j.id))
+        reuse = {**j.progress, "activity": {"kind": "reusing"}}
         zp = j.progress.get("results_zip")
-        if failed_in in (S.ASSEMBLING.value, S.EVALUATING.value) and zp and Path(zp).exists():
-            return store.transition(j.id, S.ASSEMBLING, "started again from its GPU results")  # no new GPU run
+        if reached & {S.ASSEMBLING.value, S.EVALUATING.value} and zp and Path(zp).exists():
+            return store.transition(j.id, S.ASSEMBLING, "started again from its GPU results", progress=reuse)
         prepared = DATA_ROOT / "output" / f"{j.clip_id}_job.zip" if j.clip_id else None
-        if failed_in in (S.WAITING_GPU.value, S.DUBBING.value) and prepared and prepared.exists() \
+        if reached & {S.WAITING_GPU.value, S.DUBBING.value, S.ASSEMBLING.value} and prepared and prepared.exists() \
                 and j.options.get("mode") != "subtitles":
-            return store.transition(j.id, S.WAITING_GPU, "started again: already prepared")  # no new prepare
-        return store.transition(j.id, S.QUEUED, "started again")
+            return store.transition(j.id, S.WAITING_GPU, "started again: already prepared", progress=reuse)
+        return store.transition(j.id, S.QUEUED, "started again", progress=reuse)
     if j.state == S.PAUSED:
         return store.resume(j.id)
     if j.state == S.PARTIAL and j.gpu_provider in remote.REMOTE:

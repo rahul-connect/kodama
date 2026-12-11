@@ -142,4 +142,6 @@ def test_a_failed_redub_leaves_the_queued_fixes_for_apply(tmp_path):
     eng = server.Engine(TOKEN)
     assert eng.next_batch(st, j.id) is False
     r = service.review_work(st, j.id)
-    assert r["fixes"] == {"5": {"skip": True}} and r["running"] is None and r["queued"] is None
+    # no finished video to go back to: it stays failed, and every fix waits again for Apply
+    assert r["fixes"] == {"4": {"skip": True}, "5": {"skip": True}} and r["running"] is None and r["queued"] is None
+    assert st.get(j.id).state == State.FAILED

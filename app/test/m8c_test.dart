@@ -65,7 +65,7 @@ void main() {
           await fakeScope(api: api, background: host));
       await tester.tap(find.byKey(const Key('ask-quit')));
       await settle(tester);
-      expect(find.text('Kodama is still dubbing'), findsOneWidget);
+      expect(find.text('Kodama is dubbing 1 video'), findsOneWidget);
       expect(find.text('Keep running in the background'), findsOneWidget);
       expect(find.text('Pause and quit'), findsOneWidget);
       await tester.tap(find.byKey(const Key('quit-keep')));
@@ -84,7 +84,7 @@ void main() {
           await fakeScope(api: api));
       await tester.tap(find.byKey(const Key('ask-quit')));
       await settle(tester);
-      expect(find.text('Kodama is still dubbing 2 videos'), findsOneWidget);
+      expect(find.text('Kodama is dubbing 2 videos'), findsOneWidget);
       await tester.tap(find.byKey(const Key('quit-pause')));
       await settle(tester);
       expect(out, [true]);
@@ -92,7 +92,7 @@ void main() {
       await tester.tap(find.byKey(const Key('ask-quit')));
       await settle(tester);
       expect(out, [true, true]); // all paused now: no question
-      expect(find.text('Kodama is still dubbing'), findsNothing);
+      expect(find.byKey(const Key('quit-title')), findsNothing);
     });
   });
 

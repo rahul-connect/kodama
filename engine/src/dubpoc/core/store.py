@@ -112,6 +112,20 @@ def _alive(pid: int | None) -> bool:
     return True
 
 
+WAIT_KEYS = ("resume_reason", "resume_at", "notice", "llm_choice", "disk_need_gb")
+
+
+def wait_over(progress: dict, src: State, to: State) -> dict:
+    """The progress after a state change: a pause / wait (`resume_reason`) that ends drops its words and reason, so
+    no warning outlives the state it describes; "Reusing saved work…" lasts only for the move that started it."""
+    out = progress
+    if src in (State.PAUSED, State.PARTIAL) and to != src and progress.get("resume_reason"):
+        out = {k: v for k, v in progress.items() if k not in WAIT_KEYS}
+    if src != State.FAILED and (out.get("activity") or {}).get("kind") == "reusing":
+        out = {k: v for k, v in out.items() if k != "activity"}
+    return out
+
+
 class Store:
     def __init__(self, path: Path | None = None, bus: EventBus | None = None, persist_events: bool = True):
         self.path = Path(path or db_path())
@@ -195,14 +209,25 @@ class Store:
         """Move a job to another state, if that move is allowed. Raises InvalidTransition.
         `expect`: only if the job is still in that state (someone may have paused or cancelled it)."""
         with self.tx() as db:
-            r = db.execute("SELECT state, resume_state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            r = db.execute("SELECT state, resume_state, progress FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if r is None:
                 raise KeyError(f"no job {job_id!r}")
             src = State(r["state"])
-            if not can(src, to) or (expect is not None and src != expect):
+            if src == to and (expect is None or expect == src):
+                same = True  # e.g. paused -> paused (pause twice, the engine stopping a paused job): nothing moves
+            elif not can(src, to) or (expect is not None and src != expect):
                 raise InvalidTransition(job_id, src, to)
-            sets: dict[str, Any] = {"state": to.value, "updated_at": time.time()}
-            sets["resume_state"] = src.value if to == State.PAUSED else None
+            else:
+                same = False
+            sets: dict[str, Any] = {"updated_at": time.time()}
+            if not same:
+                sets["state"] = to.value
+                sets["resume_state"] = src.value if to == State.PAUSED else None
+                if "progress" not in fields:  # a wait that ends takes its words with it (card, review, menu bar)
+                    old = json.loads(r["progress"] or "{}")
+                    new = wait_over(old, src, to)
+                    if new is not old:
+                        sets["progress"] = json.dumps(new)
             if error is not None:
                 sets["error"] = json.dumps(error.to_dict())
             elif to not in (State.FAILED, State.PAUSED):
@@ -212,7 +237,10 @@ class Store:
                     raise ValueError(f"not updatable here: {k}")
                 sets[k] = json.dumps(v) if k in ("options", "progress", "error") and v is not None else v
             db.execute(f"UPDATE jobs SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?", (*sets.values(), job_id))
-            db.execute("INSERT INTO history VALUES (?,?,?,?,?)", (job_id, time.time(), src.value, to.value, note))
+            if not same:
+                db.execute("INSERT INTO history VALUES (?,?,?,?,?)", (job_id, time.time(), src.value, to.value, note))
+        if same:
+            return self.get(job_id)
         self.bus.state(job_id, to.value, src.value, **({"note": note} if note else {}))
         if error is not None:
             self.bus.error(job_id, error)

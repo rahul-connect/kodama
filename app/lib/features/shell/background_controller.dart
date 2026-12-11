@@ -74,7 +74,7 @@ class BackgroundController {
       _ when j.needsChoice => 'Needs your choice',
       Job(state: JobState.paused) when j.waitsForComputer => switch (j.resumeReason) {
           'internet' => 'Waiting for internet…',
-          'disk' => 'Paused: disk almost full',
+          'disk' => j.diskNeedGb != null ? 'Paused: needs about ${j.diskNeedGb} GB more space' : 'Paused: disk almost full',
           _ => 'Paused: battery low',
         },
       Job(state: JobState.paused) => 'Waiting',
@@ -146,9 +146,12 @@ class BackgroundController {
         context: ctx,
         builder: (c) => MacosAlertDialog(
           appIcon: const MacosIcon(CupertinoIcons.waveform, size: 48),
-          title: Text(n == 1 ? 'Kodama is still dubbing' : 'Kodama is still dubbing $n videos', key: const Key('quit-title')),
-          message: const Text('Keep it running in the background (it stays in the menu bar and tells you when the '
-              'dub is ready), or pause and quit. Nothing is lost either way: Resume continues where it stopped.'),
+          title: Text(n == 1 ? 'Kodama is dubbing 1 video' : 'Kodama is dubbing $n videos', key: const Key('quit-title')),
+          message: Text(
+              'Keep it running in the menu bar, or pause and quit. Nothing is lost; Resume continues where it stopped.',
+              key: const Key('quit-text'),
+              textAlign: TextAlign.center,
+              style: MacosTheme.of(c).typography.body.copyWith(fontWeight: FontWeight.w400)),
           horizontalActions: false,
           primaryButton: PushButton(
             key: const Key('quit-keep'),

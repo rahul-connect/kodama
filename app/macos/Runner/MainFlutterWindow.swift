@@ -24,13 +24,14 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 
-  /// M8c: the red close button / Cmd-W while dubbing hides the window; Kodama goes on in the menu bar.
+  /// The red close button / Cmd-W only closes (hides) the window, never with a question: jobs go on, the menu-bar
+  /// item shows them, the menu-bar item or the Dock icon brings the window back. Only Cmd-Q / Quit ask.
   override func performClose(_ sender: Any?) {
-    if Background.keepOnClose {
-      Background.hide()
-      return
-    }
-    super.performClose(sender)
+    Background.hide()
+  }
+
+  override func close() {  // anything else that closes the window (e.g. the close button's own path): hide too
+    if Background.quitting { super.close() } else { Background.hide() }
   }
 }
 
@@ -41,7 +42,8 @@ class MainFlutterWindow: NSWindow {
 enum Background {
   static var channel: FlutterMethodChannel?
   static weak var window: NSWindow?
-  static var keepOnClose = false
+  static var keepOnClose = false  // kept for older Dart code; closing always hides now
+  static var quitting = false
   static var item: NSStatusItem?
   static var visible = false
   static var title = ""
@@ -112,6 +114,9 @@ enum Background {
         item?.button?.imagePosition = .imageLeading
       }
       item?.button?.toolTip = "Kodama"
+      item?.button?.target = target
+      item?.button?.action = #selector(MenuTarget.clicked)
+      item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
     item?.button?.title = title.isEmpty ? "" : " " + title
     let menu = NSMenu()
@@ -126,7 +131,25 @@ enum Background {
     menu.addItem(entry("Pause all", #selector(MenuTarget.pauseAll), enabled: canPause))
     menu.addItem(.separator())
     menu.addItem(entry("Quit Kodama", #selector(MenuTarget.quit), enabled: true))
-    item?.menu = menu
+    current = menu  // shown by a click (MenuTarget.clicked); the item has no fixed menu so a click can open the window
+  }
+
+  static var current: NSMenu?
+
+  /// A click on the menu-bar icon: window hidden → the window comes back; window shown or a right / control click →
+  /// the menu (one line per job, Open Kodama, Pause all, Quit Kodama).
+  static func clicked() {
+    let ev = NSApp.currentEvent
+    let wantsMenu = ev?.type == .rightMouseUp || ev?.modifierFlags.contains(.control) == true
+    if hidden && !wantsMenu {
+      show()
+      send("open")
+      return
+    }
+    guard let it = item, let m = current else { return }
+    it.menu = m
+    it.button?.performClick(nil)
+    it.menu = nil
   }
 
   static func entry(_ title: String, _ sel: Selector, enabled: Bool) -> NSMenuItem {
@@ -138,6 +161,8 @@ enum Background {
 }
 
 final class MenuTarget: NSObject {
+  @objc func clicked() { Background.clicked() }
+
   @objc func open() {
     Background.show()
     Background.send("open")

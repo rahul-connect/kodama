@@ -42,7 +42,7 @@ from .core.appdata import app_dir, logs_dir
 from .core.events import BUS, ErrorInfo, Event, public_error
 from .core.runner import Runner
 from .core.states import InvalidTransition, State
-from .core.store import Store
+from .core.store import WAIT_KEYS, Store
 from .core import follow
 from .core.usage import Meter
 from .paths import DATA_ROOT
@@ -127,11 +127,17 @@ class Engine:
             except Exception as e:  # noqa: BLE001 - a bug must fail the job visibly, not kill the engine
                 log.exception("job %s", jid)
                 try:
-                    st.transition(jid, S.FAILED, "internal error", error=ErrorInfo(
-                        "internal_error", f"The engine hit an unexpected error: {type(e).__name__}: {str(e)[:200]}",
-                        f"Start the job again; if it repeats, see {logs_dir() / 'engine.log'}."), owner_pid=None)
+                    cur = st.get(jid)
+                    if self.stop.is_set() and cur.state not in (S.DONE, S.FAILED, S.PAUSED):
+                        st.transition(jid, S.PAUSED, "engine stopped", owner_pid=None)  # quit / restart: Resume goes on
+                    elif cur.state not in (S.PAUSED, S.DONE, S.FAILED):  # a paused job is never failed by a bug
+                        st.transition(jid, S.FAILED, "internal error", error=ErrorInfo(
+                            "internal_error", "Something went wrong in the engine.",
+                            "Press Try again; it continues from the last finished step.",
+                            details=f"{type(e).__name__}: {str(e)[:300]}"), owner_pid=None)
+                        self.next_batch(st, jid)  # a re-dub of fixes goes back to the finished dub
                 except Exception:  # noqa: BLE001
-                    pass
+                    log.exception("job %s: could not record the error", jid)
             finally:
                 st.close()
 
@@ -140,22 +146,31 @@ class Engine:
         t.start()
 
     def next_batch(self, st: Store, jid: str) -> bool:
-        """After a re-dub of fixes ended: its fixes leave "running"; when it finished and the next batch was queued
-        ("Apply when this finishes"), the saved fixes are applied and that re-dub starts. Also called every minute
-        (a restart in between). Returns True when a batch started."""
+        """After a re-dub of fixes ended. Finished: its fixes leave "running"; when the next batch was queued ("Apply
+        when this finishes") the saved fixes are applied and that re-dub starts. Failed or cancelled: the job goes back
+        to the finished dub (Done, Watch & review, `redub_stopped` "Re-dub of 6 fixes stopped · Resume") and its fixes
+        wait again. Also called every minute (a restart in between). Returns True when a batch started."""
         j = st.get(jid)
         if self.running_other(jid) or j.state not in (S.DONE, S.PARTIAL, S.FAILED):
+            return False
+        if j.state == S.FAILED and j.progress.get("fixes"):
+            self.redub_stopped(st, j)
             return False
         d = st.review(jid)
         if not d.get("running") and not d.get("queued"):
             return False
         q = d.get("queued")
         d = {k: v for k, v in d.items() if k not in ("running", "queued")}
-        if not q or j.state == S.FAILED:  # nothing next, or it stopped: the saved fixes wait for Apply
-            st.put_review(jid, d)
+        st.put_review(jid, d)
+        if not q:
             return False
+        return self.apply_saved(st, st.get(jid), q.get("line_ids", []))
+
+    def apply_saved(self, st: Store, j, extra_ids: list[int]) -> bool:
+        """The saved fixes and name spellings applied by the engine, then one re-dub of them (+ `extra_ids`)."""
+        d = st.review(j.id)
         fixes, names = d.get("fixes") or {}, d.get("names") or {}
-        ids = sorted({*q.get("line_ids", []), *(int(k) for k in fixes)})
+        ids = sorted({*extra_ids, *(int(k) for k in fixes)})
         try:
             if fixes:
                 service.patch_lines(j, [{"id": int(k), **{f: v for f, v in fx.items() if f != "suggested"}}
@@ -163,16 +178,34 @@ class Engine:
             if names:
                 review.set_names(j, service.lines(j)["lines"], [{"name": n, "say": s} for n, s in names.items()])
         except Exception:  # noqa: BLE001 - a fix the engine refuses now: they stay saved for the user's own Apply
-            log.exception("queued fixes %s", jid)
-            st.put_review(jid, d)
+            log.exception("saved fixes %s", j.id)
             return False
-        st.put_review(jid, d)
         if not ids:
             return False
-        service.applied_review_work(st, jid, ids)
-        start_redub_sync(self, st, st.get(jid), ids, {"fixes": True})
-        st.bus.resumed(jid, "fixes", f"{Path(j.file).stem}: re-dubbing the next {len(ids)} fix(es).")
+        service.applied_review_work(st, j.id, ids)
+        start_redub_sync(self, st, st.get(j.id), ids, {"fixes": True})
+        st.bus.resumed(j.id, "fixes", f"{Path(j.file).stem}: re-dubbing {len(ids)} fix(es).")
         return True
+
+    def redub_stopped(self, st: Store, j) -> None:
+        """A re-dub of fixes failed or was cancelled: never hide the finished dub. Back to Done with the last video;
+        the fixes it was applying wait again (merged under any newer ones); Resume starts them again."""
+        prev = j.progress.get("previous_output")
+        d = st.review(j.id)
+        run = d.get("running") or {}
+        n = len(run.get("fixes") or {}) + len(run.get("names") or {}) or len(j.progress.get("redub_lines") or [])
+        err = j.error or {}
+        stopped = {"fixes": n, "line_ids": sorted({*(run.get("line_ids") or []), *(j.progress.get("redub_lines") or [])}),
+                   "cancelled": err.get("code") == "cancelled",
+                   **({"error": err} if err and err.get("code") != "cancelled" else {})}
+        if prev and Path(prev).exists():  # else no finished dub to go back to: it stays failed (Try again)
+            keep = {k: v for k, v in j.progress.items() if k in ("source",)}
+            st.transition(j.id, S.DONE, "re-dub stopped: back to the finished dub", output=prev,
+                          progress={**keep, "redub_stopped": stopped}, owner_pid=None)
+        d = {k: v for k, v in d.items() if k not in ("running", "queued")}
+        d["fixes"] = {**(run.get("fixes") or {}), **(d.get("fixes") or {})}
+        d["names"] = {**(run.get("names") or {}), **(d.get("names") or {})}
+        st.put_review(j.id, {k: v for k, v in d.items() if v})
 
     def running_other(self, jid: str) -> bool:
         t = self.threads.get(jid)
@@ -352,6 +385,9 @@ class Engine:
                   "disk": free is None or free >= lifecycle.DISK_AGAIN_GB}[why]
             if ok and not self.running(j.id) and self._go_on(st, j, why):
                 did["resumed"].append(j.id)
+            elif why == "disk" and not ok and (need := lifecycle.disk_need_gb(free)) != j.progress.get("disk_need_gb"):
+                st.update(j.id, progress={**j.progress, "disk_need_gb": need,  # the words follow the free space
+                                          "notice": {"message": lifecycle.disk_words(need), "details": None}})
         runner = Runner(st, echo=False)
         for j in working:
             free = lifecycle.disk_free_gb(DATA_ROOT, Path(j.output_dir) if j.output_dir else None)
@@ -365,7 +401,7 @@ class Engine:
         return did
 
     def _go_on(self, st: Store, j, why: str) -> bool:
-        p = {k: v for k, v in j.progress.items() if k not in ("resume_reason", "notice", "resume_at")}
+        p = {k: v for k, v in j.progress.items() if k not in WAIT_KEYS}
         st.update(j.id, progress=p)
         try:
             st.resume(j.id)
@@ -374,7 +410,7 @@ class Engine:
             return False
         words = {"internet": "the internet is back", "disk": "there is enough space again",
                  "battery": "the computer is charging", "restart": "Kodama started again"}[why]
-        st.bus.resumed(j.id, why, f"{Path(j.file).stem}: continues now ({words}).")
+        st.bus.resumed(j.id, why, f"{Path(j.file).stem}: continues now ({words}).")  # the app shows nothing for these
         self.run_job(j.id)
         return True
 
@@ -626,8 +662,12 @@ def _redub_out(eng: Engine, j) -> dict:
     run = d.get("running") or {}
     fixing = bool(j.progress.get("fixes")) and j.state not in (S.DONE, S.PARTIAL, S.FAILED)
     n = len(run.get("fixes") or {}) + len(run.get("names") or {}) or len(j.progress.get("redub_lines") or [])
+    stopped = j.progress.get("redub_stopped") if j.state == S.DONE else None
+    if stopped and stopped.get("error"):
+        stopped = {**stopped, "error": public_error(stopped["error"])}
     return {"fixes_waiting": service.fixes_waiting(d), "redub_fixes": n if fixing else None,
-            "fixes_queued": bool(d.get("queued")) and fixing}
+            "fixes_queued": bool(d.get("queued")) and fixing, "redub_stopped": stopped,
+            "disk_need_gb": j.progress.get("disk_need_gb") if j.progress.get("resume_reason") == "disk" else None}
 
 
 async def in_thread(fn, *args):
@@ -839,12 +879,18 @@ async def job_action(request: web.Request) -> web.Response:
         eng.run_job(j.id)
         return web.json_response(job_out(eng, j.id), status=202)
     if action == "pause":
-        eng.store.pause(j.id)  # the job's thread notices and stops (a remote GPU run goes on)
+        eng.store.pause(j.id)  # the job's thread notices and stops (a remote GPU run goes on); twice is fine
+    elif action == "resume" and j.state == S.DONE and j.progress.get("redub_stopped"):
+        stopped = j.progress["redub_stopped"]  # "Re-dub of 6 fixes stopped · Resume": the waiting fixes again
+        await in_thread(_with_store, lambda st: eng.apply_saved(st, st.get(j.id), stopped.get("line_ids") or []))
+        return web.json_response(job_out(eng, j.id), status=202)
     elif action == "resume":
         eng.store.resume(j.id)
         eng.run_job(j.id)
     else:
         eng.store.cancel(j.id)  # the thread stops its step; a Colab GPU is released
+        if not eng.running(j.id):  # nothing will notice: a cancelled re-dub of fixes goes back to the finished dub
+            await in_thread(_with_store, lambda st: eng.next_batch(st, j.id))
     return web.json_response(job_out(eng, j.id))
 
 

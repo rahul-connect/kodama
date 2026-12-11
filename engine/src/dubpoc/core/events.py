@@ -116,6 +116,22 @@ def _app_words(code: str, message: str, action: str) -> tuple[str, str] | None:
     return None
 
 
+_EXC = re.compile(r"\b(?:[a-z_]+\.)*[A-Z][A-Za-z]*(?:Error|Exception|Exit|Interrupt|Transition|Timeout|Unavailable)\b:?")
+
+
+def no_exception_names(msg: str, act: str) -> tuple[str, str]:
+    """Raw exception names ("InvalidTransition: …", "RuntimeError") never reach the app: the words before one are
+    kept, the rest goes behind Details (`public_error` keeps the raw text there)."""
+    m = _EXC.search(msg)
+    if not m:
+        return msg, act
+    head = msg[:m.start()].rstrip(" :|-—,(")
+    head = head if len(head) >= 12 else "Something went wrong"
+    if head.endswith(" with an error"):
+        head = head[: -len(" with an error")]
+    return head.rstrip(".") + ".", act if act and not _EXC.search(act) else "Press Try again; Details has the technical words."
+
+
 def public_error(e: dict) -> dict:
     """An error for the app: the common failures in plain words, the rest without paths, ids or commands."""
     msg, act = str(e.get("message") or ""), str(e.get("action") or "")
@@ -123,6 +139,7 @@ def public_error(e: dict) -> dict:
     w = _app_words(str(e.get("code") or ""), msg, act)
     if w:
         msg, act = w
+    msg, act = no_exception_names(msg, act)
     out = {**e, "message": plain(msg), "action": plain(act)}
     det = technical(str(e.get("details") or raw))
     if det and det not in (out["message"], f"{out['message']} {out['action']}".strip()):

@@ -81,6 +81,23 @@ enum JobState {
   bool get isActive => const {queued, preparing, waitingGpu, dubbing, assembling, evaluating}.contains(this);
 }
 
+/// `job.redub_stopped`: "Re-dub of 6 fixes stopped · Resume".
+class RedubStopped {
+  const RedubStopped({this.fixes = 0, this.cancelled = false, this.error});
+
+  final int fixes;
+  final bool cancelled;
+  final ApiError? error;
+
+  String get text => 'Re-dub of $fixes fix${fixes == 1 ? '' : 'es'} stopped';
+
+  factory RedubStopped.fromJson(Map<String, dynamic> j) => RedubStopped(
+        fixes: (j['fixes'] as num?)?.toInt() ?? 0,
+        cancelled: j['cancelled'] as bool? ?? false,
+        error: j['error'] is Map ? ApiError.fromJson((j['error'] as Map).cast<String, dynamic>()) : null,
+      );
+}
+
 class Job {
   const Job({
     required this.id,
@@ -118,7 +135,15 @@ class Job {
     this.fixesWaiting = 0,
     this.redubFixes,
     this.fixesQueued = false,
+    this.redubStopped,
+    this.diskNeedGb,
   });
+
+  /// A re-dub of fixes that failed or was cancelled; the finished dub stays (Done, Watch & review, Resume).
+  final RedubStopped? redubStopped;
+
+  /// Paused for disk space: about how many GB more it needs to go on.
+  final int? diskNeedGb;
 
   /// While a re-dub of Watch & review fixes runs: how many fixes it applies (null otherwise).
   final int? redubFixes;
@@ -285,6 +310,8 @@ class Job {
       fixesWaiting: (j['fixes_waiting'] as num?)?.toInt() ?? 0,
       redubFixes: (j['redub_fixes'] as num?)?.toInt(),
       fixesQueued: j['fixes_queued'] as bool? ?? false,
+      redubStopped: j['redub_stopped'] is Map ? RedubStopped.fromJson((j['redub_stopped'] as Map).cast<String, dynamic>()) : null,
+      diskNeedGb: (j['disk_need_gb'] as num?)?.toInt(),
     );
   }
 
@@ -333,7 +360,11 @@ class EngineEvent {
     this.output,
     this.partial,
     this.code,
+    this.reason,
   });
+
+  /// `resumed`: why the job goes on (quota reset, "internet", "disk", "battery", "restart", "fixes").
+  final String? reason;
 
   final String type;
   final String? job;
@@ -365,6 +396,7 @@ class EngineEvent {
       output: j['output'] as String?,
       partial: j['partial'] as bool?,
       code: j['code'] as String?,
+      reason: j['reason'] as String?,
     );
   }
 }
@@ -622,6 +654,7 @@ class JobActivity {
 
   /// "Uploading part 2 of 9" / "Downloading the results".
   String get text {
+    if (kind == 'reusing') return 'Reusing saved work…'; // Try again skips what is already done
     final verb = kind == 'downloading' ? 'Downloading' : 'Uploading';
     if (part != null && of != null) return '$verb part $part of $of';
     return kind == 'downloading' ? 'Downloading the results' : 'Uploading the video';

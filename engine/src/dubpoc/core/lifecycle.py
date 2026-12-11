@@ -34,7 +34,8 @@ DEFAULTS = {"resume_on_start": True, "battery_pause": False}
 BATTERY_MIN = 20  # percent
 BATTERY_AGAIN = 25  # a paused job goes on above this (or when charging)
 DISK_MIN_GB = 2.0  # below this a job pauses (a dub needs ~3 GB to start: runner.MIN_FREE_GB)
-DISK_AGAIN_GB = 3.0
+DISK_MARGIN_GB = 2.0  # a paused job goes on only with this much more than the limit: no pausing / resuming back and forth
+DISK_AGAIN_GB = DISK_MIN_GB + DISK_MARGIN_GB
 RESTART_MAX_AGE_S = 3 * 86400  # a job stopped by a crash longer ago than this is not continued by itself
 WAKE_JUMP_S = 60.0  # the wall clock ran this much further than the monotonic clock: the computer slept
 
@@ -45,6 +46,17 @@ WORDS = {
     "battery": ("Paused: the battery is low.", "It continues by itself when the computer is charging."),
     "restart": ("Paused: Kodama was stopped while this job was working.", "Press Resume to continue from that step."),
 }
+
+
+def disk_need_gb(free: float | None) -> int:
+    """How much more free space a paused job needs to go on (whole GB, at least 1)."""
+    import math  # noqa: PLC0415
+
+    return max(1, math.ceil(DISK_AGAIN_GB - (free or 0.0)))
+
+
+def disk_words(need: int) -> str:
+    return f"Paused: needs about {need} GB more free space."
 
 
 # ---------------------------------------------------------------------- settings
