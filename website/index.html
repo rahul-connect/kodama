@@ -44,13 +44,9 @@
         <a href="https://github.com/rahul-connect/kodama">Source on GitHub</a></p>
     </section>
 
-    <section class="demo" aria-label="Demo video">
-      <div class="frame" id="demo">
-        <div class="demo-placeholder">
-          <img src="img/kodama-mark.svg" alt="" width="40" height="40">
-          <p>Demo video coming soon</p>
-        </div>
-      </div>
+    <!-- hidden until media/demo.mp4 is published (the script below shows it then) -->
+    <section class="demo" aria-label="Demo video" id="demo-section" hidden>
+      <div class="frame" id="demo"></div>
     </section>
 
     <section id="how">
@@ -255,7 +251,8 @@
       if (!r.ok) return;
       var v = document.createElement('video');
       v.src = 'media/demo.mp4'; v.controls = true; v.playsInline = true; v.preload = 'metadata';
-      var f = document.getElementById('demo'); f.innerHTML = ''; f.appendChild(v);
+      document.getElementById('demo').appendChild(v);
+      document.getElementById('demo-section').hidden = false;
     }).catch(function () {});
   </script>
 </body>

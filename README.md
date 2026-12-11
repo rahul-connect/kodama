@@ -12,8 +12,7 @@
   <a href="https://rahul-connect.github.io/kodama/">Website</a>
 </p>
 
-<!-- Demo video: docs/media/demo.mp4 (added later). Until then this placeholder stays. -->
-> **Demo video coming soon** (`docs/media/demo.mp4`).
+<!-- Demo video: once docs/media/demo.mp4 exists, add it here (a GitHub-hosted video link or <video> tag). -->
 
 <p align="center">
   <picture>
