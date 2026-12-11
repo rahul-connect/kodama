@@ -254,7 +254,7 @@ def test_source_api_and_a_subtitles_only_job(tmp_path, monkeypatch):
     from dubpoc.core import service
 
     data = tmp_path / "data"
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "appdata"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
     monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
     monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -307,7 +307,7 @@ def test_english_only_job_fails_with_a_plain_reason(tmp_path, monkeypatch):
     from dubpoc.core.store import Store
 
     data = tmp_path / "data"
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "appdata"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
     monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
     monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.setenv("FAKE_SPOKEN", "en")

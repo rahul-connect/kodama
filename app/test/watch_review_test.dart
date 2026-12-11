@@ -2,10 +2,10 @@
 // compact virtualised lines that follow playback, search and filters, seek-bar ticks with hover text and a drag
 // that opens the fix menu, keyboard shortcuts, full screen, the friendly speaker warning. At 1000×680 and with
 // a long (2 h) fake line list (no real video in a widget test).
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/features/review/data/dub_player.dart';
-import 'package:aidub_studio/features/review/presentation/review_panel.dart' show localTime;
-import 'package:aidub_studio/features/review/presentation/review_screen.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/features/review/data/dub_player.dart';
+import 'package:kodama/features/review/presentation/review_panel.dart' show localTime;
+import 'package:kodama/features/review/presentation/review_screen.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';

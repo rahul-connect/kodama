@@ -37,8 +37,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mb", type=int, default=60)
     args = ap.parse_args()
-    if os.environ.get("AIDUB_NO_REMOTE_TOOLS"):
-        print("AIDUB_NO_REMOTE_TOOLS is set: this smoke test needs the real Colab CLI.")
+    if os.environ.get("KODAMA_NO_REMOTE_TOOLS"):
+        print("KODAMA_NO_REMOTE_TOOLS is set: this smoke test needs the real Colab CLI.")
         return 2
     g = ColabGPU()
     with tempfile.TemporaryDirectory(prefix="kodama_smoke_") as td:

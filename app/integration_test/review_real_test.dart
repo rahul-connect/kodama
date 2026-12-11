@@ -6,11 +6,11 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:aidub_studio/app/router.dart';
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/engine/engine_providers.dart';
-import 'package:aidub_studio/core/prefs/app_prefs.dart';
-import 'package:aidub_studio/features/queue/application/queue_controller.dart';
+import 'package:kodama/app/router.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/engine/engine_providers.dart';
+import 'package:kodama/core/prefs/app_prefs.dart';
+import 'package:kodama/features/queue/application/queue_controller.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,7 +57,7 @@ void main() {
     final sp = await SharedPreferences.getInstance();
     final c = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(sp)]);
     final sup = c.read(engineSupervisorProvider);
-    final adopted = File('${Platform.environment['HOME']}/Library/Application Support/AIDubStudio/engine.json').existsSync();
+    final adopted = File('${Platform.environment['HOME']}/Library/Application Support/Kodama/engine.json').existsSync();
     sup.start();
     t.view
       ..physicalSize = const Size(1440, 900)

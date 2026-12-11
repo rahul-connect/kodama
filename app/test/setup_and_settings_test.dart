@@ -1,6 +1,6 @@
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
-import 'package:aidub_studio/features/setup/presentation/setup_wizard.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/features/setup/presentation/setup_wizard.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;

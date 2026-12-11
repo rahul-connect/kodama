@@ -1,4 +1,4 @@
-# aidub_studio
+# Kodama (Flutter app)
 
 A new Flutter project.
 

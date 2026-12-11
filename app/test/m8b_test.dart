@@ -1,7 +1,7 @@
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/core/ui/near_tooltip.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/core/ui/near_tooltip.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;

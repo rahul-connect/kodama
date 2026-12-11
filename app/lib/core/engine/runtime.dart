@@ -7,10 +7,10 @@ import 'package:path/path.dart' as p;
 import '../app_version.dart';
 
 /// Where Kodama keeps its own files: `~/Library/Application Support/Kodama` (macOS), `%APPDATA%\Kodama` (Windows).
-/// The engine uses the same folder (engine/src/dubpoc/core/appdata.py); `$AIDUB_HOME` overrides both.
+/// The engine uses the same folder (engine/src/dubpoc/core/appdata.py); `$KODAMA_HOME` overrides both.
 String appSupportDir() {
   final env = Platform.environment;
-  final home = env['AIDUB_HOME'];
+  final home = env['KODAMA_HOME'];
   if (home != null && home.isNotEmpty) return home;
   if (Platform.isWindows) return p.join(env['APPDATA'] ?? p.join(env['USERPROFILE'] ?? 'C:\\', 'AppData', 'Roaming'), 'Kodama');
   return p.join(env['HOME'] ?? '', 'Library', 'Application Support', 'Kodama');
@@ -104,7 +104,7 @@ class RuntimePaths {
     return {
       'PATH': [bin, if (!Platform.isWindows) ...['/opt/homebrew/bin', '/usr/local/bin'], path].join(sep),
       'DUBPOC_DATA_ROOT': dataRoot,
-      'AIDUB_TOOLS_BIN': bin,
+      'KODAMA_TOOLS_BIN': bin,
       'PYTHONUNBUFFERED': '1',
     };
   }

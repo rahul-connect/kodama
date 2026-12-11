@@ -1,18 +1,18 @@
 // Screenshots of every screen with a fake engine, at the minimum window size and wide, on the real
 // macOS renderer (real fonts, real macos_ui controls). Nothing starts an engine or touches a GPU.
 //   cd app && flutter test integration_test/screens_test.dart -d macos
-// PNGs go to $AIDUB_SHOTS (default: build/screens/). Look at them after a UI change; the test
+// PNGs go to $KODAMA_SHOTS (default: build/screens/). Look at them after a UI change; the test
 // also fails on any overflow ("RenderFlex overflowed") at either size.
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/engine/engine_supervisor.dart';
-import 'package:aidub_studio/core/engine/runtime.dart';
-import 'package:aidub_studio/core/ui/brand.dart';
-import 'package:aidub_studio/app/router.dart';
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/features/review/data/dub_player.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/engine/engine_supervisor.dart';
+import 'package:kodama/core/engine/runtime.dart';
+import 'package:kodama/core/ui/brand.dart';
+import 'package:kodama/app/router.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/features/review/data/dub_player.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -47,7 +47,7 @@ Future<void> capture(WidgetTester tester, String name) async {
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
-  final dir = Directory(Platform.environment['AIDUB_SHOTS'] ?? 'build/screens')..createSync(recursive: true);
+  final dir = Directory(Platform.environment['KODAMA_SHOTS'] ?? 'build/screens')..createSync(recursive: true);
   await tester.runAsync(() async {
     final b = _shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final img = await b.toImage(pixelRatio: 1);

@@ -20,7 +20,7 @@ from ..providers import gpu as gpus
 from ..providers.remote import env_value, scrub_colab_log, tail
 from . import keys as appkeys
 
-UA = {"User-Agent": "aidub-engine/1"}
+UA = {"User-Agent": "kodama-engine/1"}
 
 
 def _http(url: str, headers: dict, timeout: float = 15) -> tuple[int, str]:

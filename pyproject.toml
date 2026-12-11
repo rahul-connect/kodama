@@ -1,9 +1,9 @@
-# AI Dub Studio monorepo. uv workspace: the Python engine lives in engine/ (package `dubpoc`);
+# Kodama monorepo. uv workspace: the Python engine lives in engine/ (package `dubpoc`);
 # app/ is the Flutter UI (not a Python project). Run everything from this folder:
 #   uv run prepare | assemble | remix | evaluate | speakers | gemini-check
 #   uv run pytest
 [project]
-name = "ai-dub-studio"
+name = "kodama"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["dubpoc"]

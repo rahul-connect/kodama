@@ -1,14 +1,14 @@
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/core/platform/hardware.dart';
-import 'package:aidub_studio/features/setup/presentation/runtime_install.dart';
-import 'package:aidub_studio/core/api/engine_api.dart';
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/engine/engine_providers.dart';
-import 'package:aidub_studio/core/engine/engine_supervisor.dart';
-import 'package:aidub_studio/core/platform/desktop.dart';
-import 'package:aidub_studio/core/prefs/app_prefs.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
-import 'package:aidub_studio/features/settings/data/keys_store.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/core/platform/hardware.dart';
+import 'package:kodama/features/setup/presentation/runtime_install.dart';
+import 'package:kodama/core/api/engine_api.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/engine/engine_providers.dart';
+import 'package:kodama/core/engine/engine_supervisor.dart';
+import 'package:kodama/core/platform/desktop.dart';
+import 'package:kodama/core/prefs/app_prefs.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/features/settings/data/keys_store.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -16,14 +16,14 @@ import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:macos_ui/macos_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:aidub_studio/core/permissions/permissions.dart';
+import 'package:kodama/core/permissions/permissions.dart';
 
-import 'package:aidub_studio/core/platform/bookmarks.dart';
-import 'package:aidub_studio/core/platform/notify.dart';
+import 'package:kodama/core/platform/bookmarks.dart';
+import 'package:kodama/core/platform/notify.dart';
 
-import 'package:aidub_studio/core/engine/runtime.dart' show RuntimePaths;
+import 'package:kodama/core/engine/runtime.dart' show RuntimePaths;
 
-import 'package:aidub_studio/core/platform/background.dart';
+import 'package:kodama/core/platform/background.dart';
 import 'fakes.dart';
 
 const conn = EngineConnection(port: 1234, token: 't');

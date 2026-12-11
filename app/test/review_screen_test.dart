@@ -1,7 +1,7 @@
-import 'package:aidub_studio/app/router.dart';
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/features/review/data/dub_player.dart';
-import 'package:aidub_studio/features/review/presentation/review_screen.dart';
+import 'package:kodama/app/router.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/features/review/data/dub_player.dart';
+import 'package:kodama/features/review/presentation/review_screen.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
@@ -34,7 +34,7 @@ void main() {
   testWidgets('player: opens the dub with its default tracks; lines with flags; click a line to jump', (tester) async {
     final api = demoApi();
     final p = await pumpReview(tester, api);
-    expect(p.calls.take(3), ['open /Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv', 'audio 0', 'subs 0']);
+    expect(p.calls.take(3), ['open /Users/me/Movies/Kodama/Hajime_no_Ippo_sample [EN dub].mkv', 'audio 0', 'subs 0']);
     // side by side when wide
     expect(tester.getTopLeft(find.byKey(const Key('lines'))).dx, greaterThan(tester.getTopRight(find.byKey(const Key('video'))).dx));
     // no AI flags in the list by default: a good dub must not look bad

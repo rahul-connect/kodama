@@ -1,8 +1,8 @@
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/features/queue/application/queue_controller.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
-import 'package:aidub_studio/features/shell/background_controller.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/features/queue/application/queue_controller.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/features/shell/background_controller.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;

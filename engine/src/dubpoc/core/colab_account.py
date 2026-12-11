@@ -3,7 +3,7 @@
 The Colab CLI has no "whoami" or "logout". Its Google token is in the OS keyring (service
 "google-colab-cli"). A short helper runs in the CLI's own Python (the uv tool environment, which has
 `keyring` and `google-auth`), so the token never leaves that process: it prints only the account email,
-or deletes the keyring item. Nothing here logs the token. `$AIDUB_COLAB_PYTHON` overrides the
+or deletes the keyring item. Nothing here logs the token. `$KODAMA_COLAB_PYTHON` overrides the
 interpreter (tests point it at a fake)."""
 
 from __future__ import annotations
@@ -55,9 +55,9 @@ _cache: tuple[float, dict] | None = None
 
 
 def _python() -> str | None:
-    if p := os.environ.get("AIDUB_COLAB_PYTHON"):
+    if p := os.environ.get("KODAMA_COLAB_PYTHON"):
         return p
-    if os.environ.get("AIDUB_NO_REMOTE_TOOLS"):  # tests: never the real keyring
+    if os.environ.get("KODAMA_NO_REMOTE_TOOLS"):  # tests: never the real keyring
         return None
     try:
         exe = Path(gpus.get("colab").exe()).resolve()  # ~/.local/bin/colab -> <tool env>/bin/colab

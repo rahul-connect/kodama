@@ -412,7 +412,7 @@ class Engine:
         if isinstance(colab, ColabGPU):
             warm = (colab_share._warm() or {}).get("session")  # noqa: SLF001
             for name in colab.sessions():
-                if name.startswith("aidub-") and name not in known and name != warm and name not in out["stopped"]:
+                if name.startswith(("kodama-", "aidub-")) and name not in known and name != warm and name not in out["stopped"]:
                     colab.release(None, {"session": name})
                     out["stopped"].append(name)
         if out["collected"] or out["stopped"]:

@@ -1,4 +1,4 @@
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 

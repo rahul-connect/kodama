@@ -31,7 +31,7 @@ class FakeColab(FakeRemote):
         if not reuse and self.active:
             raise GPUProviderError(ErrorInfo("gpu_unavailable", "Colab refused a new GPU: another runtime is running.", "…"))
         h = super().start(job, job_zip, cache)
-        h["session"] = reuse or f"aidub-{job.id}"
+        h["session"] = reuse or f"kodama-{job.id}"
         self.active.add(h["session"])
         self.reused.append(reuse)
         return h
@@ -76,7 +76,7 @@ def test_second_colab_job_waits_and_reuses_the_session(setup, monkeypatch):  # n
     assert store.get(a.id).state == State.DONE and store.get(b.id).state == State.DONE
     assert store.get(b.id).gpu_provider == "colab" and kaggle.starts == []  # no fallback: Colab was only busy
     assert any(s.startswith("Waiting for Colab") for s in seen)
-    assert colab.reused == [None, f"aidub-{a.id}"]  # the same session, set up once
+    assert colab.reused == [None, f"kodama-{a.id}"]  # the same session, set up once
     assert colab.active == set() and colab.released == 1  # handed over once, closed once at the end
     assert not (store.get(b.id).progress.get("notice") or {}).get("message", "").startswith("Waiting")
 
@@ -249,10 +249,10 @@ def test_keep_after_a_job_then_the_next_job_reuses_the_session(setup, monkeypatc
     assert colab_share.warm_state() == "ready" and colab_share.stale_warm() is None
     b, r = use(colab)
     r.run(b.id)
-    assert store.get(b.id).state == State.DONE and colab.reused == [None, f"aidub-{a.id}"]
+    assert store.get(b.id).state == State.DONE and colab.reused == [None, f"kodama-{a.id}"]
     assert colab.released == 0 and colab_share.warm_state() == "ready"  # kept again for 10 min
     monkeypatch.setattr(colab_share.time, "time", lambda: time.monotonic() + 1e10)  # 10 min later
-    assert colab_share.stale_warm() == f"aidub-{a.id}"  # the engine closes it
+    assert colab_share.stale_warm() == f"kodama-{a.id}"  # the engine closes it
 
 
 def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  # noqa: F811
@@ -262,7 +262,7 @@ def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  #
     monkeypatch.setattr(colab_share, "WAIT_S", 0.05)
     colab = FakeColab([["setup", "dubbing", "done"]], slow=0)
     j, _ = use(colab)
-    colab_share.put_warm("aidub-warm", "T4", keep_s=1800, state="warming")
+    colab_share.put_warm("kodama-warm", "T4", keep_s=1800, state="warming")
     assert colab_share.warming() and colab_share.take_warm("T4") == (None, None)
     t = threading.Thread(target=lambda: runner_mod.Runner(Store(), echo=False).run(j.id))
     t.start()
@@ -272,9 +272,9 @@ def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  #
     time.sleep(0.5)
     assert colab.starts == []  # it waits for the warm-up instead of opening its own runtime
     assert store.get(j.id).progress["notice"]["message"].startswith("Waiting for Colab: the GPU is being set up")
-    colab_share.put_warm("aidub-warm", "T4", keep_s=600)  # the warm-up is done
+    colab_share.put_warm("kodama-warm", "T4", keep_s=600)  # the warm-up is done
     t.join(60)
-    assert store.get(j.id).state == State.DONE and colab.reused == ["aidub-warm"]
+    assert store.get(j.id).state == State.DONE and colab.reused == ["kodama-warm"]
 
     eng = server.Engine.__new__(server.Engine)
     eng.store = store

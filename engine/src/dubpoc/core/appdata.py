@@ -3,7 +3,7 @@
 macOS   ~/Library/Application Support/Kodama/
 Windows %APPDATA%\\Kodama\\
 Linux   $XDG_DATA_HOME/Kodama/ (default ~/.local/share/Kodama/)
-$AIDUB_HOME overrides all of them (tests, portable installs).
+$KODAMA_HOME overrides all of them (tests, portable installs).
 M7a: the app was called "AI Dub Studio" (folder AIDubStudio). The first start after the rename moves that folder to the
 new name (jobs.db, voices, logs, settings) and leaves a link at the old name, so nothing is lost or split.
 """
@@ -47,12 +47,12 @@ class RealDataInTest(RuntimeError):
 
 
 def app_dir() -> Path:
-    if os.environ.get("AIDUB_HOME"):
-        d = Path(os.environ["AIDUB_HOME"])
+    if os.environ.get("KODAMA_HOME"):
+        d = Path(os.environ["KODAMA_HOME"])
     elif os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("DUBPOC_TESTING"):
-        # Guard (M8b leak): tests always run in a temporary app-data folder (tests/conftest.py sets AIDUB_HOME for
+        # Guard (M8b leak): tests always run in a temporary app-data folder (tests/conftest.py sets KODAMA_HOME for
         # every test, and step subprocesses inherit it). Without it a test would write into the user's Library.
-        raise RealDataInTest("a test tried to use the real app-data folder; set AIDUB_HOME to a temporary folder")
+        raise RealDataInTest("a test tried to use the real app-data folder; set KODAMA_HOME to a temporary folder")
     else:
         base = _base()
         migrate(base)

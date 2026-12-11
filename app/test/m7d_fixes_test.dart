@@ -1,15 +1,15 @@
 // M7d fixes: clean job titles, a finished job whose file is missing (Show log, Locate file…), the one-time move of
 // the old output folder, the engine status dot, Settings tabs at 1000×680, developer fields only in dev builds.
-import 'package:aidub_studio/core/api/engine_api.dart' show EngineConnection;
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/engine/engine_supervisor.dart';
-import 'package:aidub_studio/core/engine/runtime.dart';
-import 'package:aidub_studio/core/platform/words.dart';
-import 'package:aidub_studio/core/prefs/app_prefs.dart';
-import 'package:aidub_studio/core/prefs/output_move.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
-import 'package:aidub_studio/features/shell/engine_banner.dart';
+import 'package:kodama/core/api/engine_api.dart' show EngineConnection;
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/engine/engine_supervisor.dart';
+import 'package:kodama/core/engine/runtime.dart';
+import 'package:kodama/core/platform/words.dart';
+import 'package:kodama/core/prefs/app_prefs.dart';
+import 'package:kodama/core/prefs/output_move.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/features/shell/engine_banner.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;

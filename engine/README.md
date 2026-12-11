@@ -135,13 +135,13 @@ Starting it again after the Mac slept or lost its connection re-attaches to the 
 
 - **Colab**, one-time setup: `uv tool install google-colab-cli`, then run `colab sessions` and
   log in (open the URL, **tick every box**, paste the code). The login stays in the macOS
-  keychain. Each job gets its own GPU runtime (`aidub-<job id>`), which is released at the end.
+  keychain. Each job gets its own GPU runtime (`kodama-<job id>`), which is released at the end.
   Keys from `.env` are uploaded as their own file and deleted on the GPU at once. Colab gives
   only one GPU runtime at a time: close notebook runtimes first. A copy of the progress cache
   is downloaded after each finished chunk, so a lost runtime resumes instead of starting over.
 - **Kaggle**, one-time setup: `uv tool install 'kaggle>=1.8' --with six` and
   `KAGGLE_API_TOKEN=...` in `.env`. The job zip becomes a private dataset and the run a private
-  GPU notebook (`aidub-<job id>`). Kaggle cannot pass secrets to a notebook through its API, so
+  GPU notebook (`kodama-<job id>`). Kaggle cannot pass secrets to a notebook through its API, so
   the GPU has no LLM key. Lines that still don't fit are rewritten by the Mac, and a short
   second run (from the cache) regenerates only those lines. Kaggle's GPU queue can take a while.
 - Usage: `uv run job usage` (Colab in compute units per month, Kaggle in hours per week).

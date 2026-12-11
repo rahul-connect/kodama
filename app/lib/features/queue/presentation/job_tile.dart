@@ -5,8 +5,8 @@ import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/core/platform/words.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/core/platform/words.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';

@@ -202,7 +202,7 @@ Create one job per file. `options` are all optional:
  "clip_id": "Hajime_no_Ippo_sample_1330", "gpu_provider": "colab", "running": true,
  "options": {"full": false, "start": "13:30", "duration": 80.0, "gpu_type": "Tesla T4", "evaluate": true,
              "keep_original": [], "tts_quality": "fast"},
- "progress": {"remote": {"provider": "colab", "session": "aidub-j-6ada80", "remote_state": "dubbing",
+ "progress": {"remote": {"provider": "colab", "session": "kodama-j-6ada80", "remote_state": "dubbing",
                          "chunk": 0, "chunks": 1, …}},
  "error": null, "output": null, "output_dir": null, "resume_state": null,
  "created_at": "2026-12-03T15:16:03Z", "updated_at": "2026-12-03T15:23:41Z"}
@@ -693,7 +693,7 @@ No lost work, smart pause / resume. The engine checks every 10 s:
   `resume_reason: "restart"` + `notice`; with `resume_on_start` (default on) they continue at once (`resumed`,
   `reason: "restart"`), otherwise they stay paused ("Paused · Resume"). Jobs the user paused stay paused.
   **Orphaned remote runs**: a finished run of a paused job is collected (its part is kept, Resume does not redo
-  it) and stopped; a run of a failed / done / removed job, and a Colab session `aidub-…` that no job follows, is
+  it) and stopped; a run of a failed / done / removed job, and a Colab session `kodama-…` that no job follows, is
   stopped; a still running run of a paused job is left going (Resume re-attaches). Kaggle runs end by themselves.
 
 `GET /v1/lifecycle` → `{"settings": {"resume_on_start": true, "battery_pause": false}, "keep_awake": bool, "online":

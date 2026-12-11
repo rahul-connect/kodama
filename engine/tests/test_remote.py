@@ -81,7 +81,7 @@ class FakeRemote(remote.RemoteGPU):
 def setup(tmp_path, monkeypatch):
     data = tmp_path / "data"
     (data / "input").mkdir(parents=True)
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "appdata"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "appdata"))
     monkeypatch.setenv("DUBPOC_DATA_ROOT", str(data))
     monkeypatch.setenv("DUBPOC_STEP_RUNNER", str(HERE / "fake_llm_run.py"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -210,8 +210,8 @@ def test_attach_and_collect(setup, monkeypatch, tmp_path):
     store.update(j.id, gpu_provider="manual")
     r.run(j.id)  # prepare + manual export: waiting for a GPU
     assert store.get(j.id).state == State.WAITING_GPU
-    j = r.attach(j.id, "kaggle", "someone/aidub-run")
-    assert j.gpu_provider == "kaggle" and j.progress["remote"]["kernel"] == "someone/aidub-run"
+    j = r.attach(j.id, "kaggle", "someone/kodama-run")
+    assert j.gpu_provider == "kaggle" and j.progress["remote"]["kernel"] == "someone/kodama-run"
     zp = runner_mod.DATA_ROOT / "output" / f"{j.clip_id}_job.zip"
     store.update(j.id, progress={**j.progress, "remote": {**j.progress["remote"], "steps": ["queued", "done"],
                                                           "zip": str(zp), "run": 1}})

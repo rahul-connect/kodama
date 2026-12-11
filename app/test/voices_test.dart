@@ -1,6 +1,6 @@
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/features/review/data/dub_player.dart';
-import 'package:aidub_studio/features/voices/presentation/voice_tools.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/features/review/data/dub_player.dart';
+import 'package:kodama/features/voices/presentation/voice_tools.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;

@@ -29,7 +29,7 @@ class E429(Exception):
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
     """Gemini with three models; `bad` says which ones answer 429. Returns the list of models asked."""
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     for k in ("GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(k, raising=False)
@@ -129,7 +129,7 @@ def test_engine_names_speakers_again_after_the_reset(tmp_path, monkeypatch):
     from dubpoc.core.store import Store
 
     data = tmp_path / "data"
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(service, "DATA_ROOT", data)
     store = Store()
     j = store.create("/v/ep.mkv", {"full": True}, None, "colab", "ep_full")

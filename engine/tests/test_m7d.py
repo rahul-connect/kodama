@@ -25,7 +25,7 @@ KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
 
 @pytest.fixture(autouse=True)
 def clean(tmp_path, monkeypatch):
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))
     for k in KEYS:
         monkeypatch.delenv(k, raising=False)
     from dubpoc.providers import remote

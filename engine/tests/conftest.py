@@ -11,7 +11,7 @@ def session_home(tmp_path_factory):
     """Module / session fixtures (e.g. test_pipeline's prepare run) run before `home`: they get a temporary
     app-data folder of their own, never the user's real one."""
     mp = pytest.MonkeyPatch()
-    mp.setenv("AIDUB_HOME", str(tmp_path_factory.mktemp("appdata-session")))
+    mp.setenv("KODAMA_HOME", str(tmp_path_factory.mktemp("appdata-session")))
     mp.setenv("DUBPOC_TESTING", "1")
     yield
     mp.undo()
@@ -23,7 +23,7 @@ def home(tmp_path, monkeypatch):
     it must never reach the user's real Library). DUBPOC_TESTING makes `appdata.app_dir` refuse the real folder
     also in step subprocesses, where PYTEST_CURRENT_TEST is not always set."""
     d = tmp_path / "appdata"
-    monkeypatch.setenv("AIDUB_HOME", str(d))
+    monkeypatch.setenv("KODAMA_HOME", str(d))
     monkeypatch.setenv("DUBPOC_TESTING", "1")
     return d
 
@@ -72,7 +72,7 @@ def pytest_sessionfinish(session, exitstatus):
 @pytest.fixture(autouse=True)
 def no_remote_gpu(monkeypatch):
     """No test may reach a real Colab / Kaggle account (also not through `job` subprocesses)."""
-    monkeypatch.setenv("AIDUB_NO_REMOTE_TOOLS", "1")
+    monkeypatch.setenv("KODAMA_NO_REMOTE_TOOLS", "1")
 
 
 class FakeAwake:

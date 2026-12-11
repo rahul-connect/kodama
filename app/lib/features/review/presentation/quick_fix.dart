@@ -1,7 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
-import 'package:aidub_studio/core/ui/app_button.dart';
+import 'package:kodama/core/ui/app_button.dart';
 
 import '../../../core/ui/brand.dart';
 import '../../voices/presentation/voice_tools.dart';

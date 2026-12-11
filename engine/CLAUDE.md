@@ -61,11 +61,11 @@ Run everything from the **repo root**: `uv run <command>` and `uv run pytest`.
 ## Job store and app data
 
 - The job store and usage meter are `jobs.db` in the app-data folder: `~/Library/Application Support/Kodama/` on
-  macOS, `%APPDATA%\Kodama\` on Windows (M7a: an old `AIDubStudio` folder is renamed once and a link is left at the old name). `$AIDUB_HOME` overrides it; tests always set it. Step logs are in `logs/<job>.log`.
+  macOS, `%APPDATA%\Kodama\` on Windows (M7a: an old `AIDubStudio` folder is renamed once and a link is left at the old name). `$KODAMA_HOME` overrides it; tests always set it. Step logs are in `logs/<job>.log`.
 - Change a job's state only with `Store.transition` (or pause/resume/cancel). Never write `state` directly.
 - Every LLM request (answered or failed) is metered by `llm.ask` through `core.usage.record_llm`.
 - `$DUBPOC_STEP_RUNNER` makes the runner run steps through another script; the tests use `tests/fake_llm_run.py`.
-- Remote GPUs (M2): `colab` needs `uv tool install google-colab-cli` and a one-time `colab sessions` login (all boxes ticked); `kaggle` needs `uv tool install 'kaggle>=1.8' --with six` and `KAGGLE_API_TOKEN` in `.env`. Tests set `AIDUB_NO_REMOTE_TOOLS=1` (conftest), so no test can reach a real account. The remote handle lives in `job.progress["remote"]`; `job start` re-attaches.
+- Remote GPUs (M2): `colab` needs `uv tool install google-colab-cli` and a one-time `colab sessions` login (all boxes ticked); `kaggle` needs `uv tool install 'kaggle>=1.8' --with six` and `KAGGLE_API_TOKEN` in `.env`. Tests set `KODAMA_NO_REMOTE_TOOLS=1` (conftest), so no test can reach a real account. The remote handle lives in `job.progress["remote"]`; `job start` re-attaches.
 
 ## Rules
 

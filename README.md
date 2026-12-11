@@ -1,4 +1,4 @@
-# Kodama (AI Dub Studio)
+# Kodama
 
 Dubs your own videos into English with AI voices that keep each character's voice and
 emotion. Monorepo:

@@ -1,14 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:aidub_studio/app/shell.dart';
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/core/ui/brand.dart';
-import 'package:aidub_studio/features/about/about_screen.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
-import 'package:aidub_studio/features/settings/data/keys_store.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/app/shell.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/core/ui/brand.dart';
+import 'package:kodama/features/about/about_screen.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/features/settings/data/keys_store.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

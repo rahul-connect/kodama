@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:aidub_studio/core/platform/hardware.dart';
-import 'package:aidub_studio/core/api/engine_api.dart';
-import 'package:aidub_studio/core/api/engine_events.dart';
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/platform/bookmarks.dart';
-import 'package:aidub_studio/core/platform/background.dart';
-import 'package:aidub_studio/core/platform/notify.dart';
-import 'package:aidub_studio/core/platform/desktop.dart';
-import 'package:aidub_studio/features/review/data/dub_player.dart';
-import 'package:aidub_studio/features/settings/data/keys_store.dart';
+import 'package:kodama/core/platform/hardware.dart';
+import 'package:kodama/core/api/engine_api.dart';
+import 'package:kodama/core/api/engine_events.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/platform/bookmarks.dart';
+import 'package:kodama/core/platform/background.dart';
+import 'package:kodama/core/platform/notify.dart';
+import 'package:kodama/core/platform/desktop.dart';
+import 'package:kodama/features/review/data/dub_player.dart';
+import 'package:kodama/features/settings/data/keys_store.dart';
 import 'package:flutter/widgets.dart';
 
 Map<String, dynamic> jobJson(String id, String state,
@@ -853,7 +853,7 @@ FakeEngineApi voicesApi([FakeEngineApi? base]) {
 }
 
 Map<String, dynamic> demoMedia() => {
-      'file': '/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv',
+      'file': '/Users/me/Movies/Kodama/Hajime_no_Ippo_sample [EN dub].mkv',
       'duration_s': 81.19,
       'line_offset_s': 1.2,
       'chapters': [
@@ -976,9 +976,9 @@ FakeEngineApi demoApi() => FakeEngineApi([
                   'action': 'Verify your phone at kaggle.com → Settings, then start again.'}),
       jobJson('j_done', 'done', file: '/Users/me/Videos/Hajime_no_Ippo_sample.mkv',
           options: {'full': false, 'start': '13:30', 'duration': 80.0},
-          output: '/Users/me/Movies/AI Dub Studio/Hajime_no_Ippo_sample [EN dub].mkv'),
+          output: '/Users/me/Movies/Kodama/Hajime_no_Ippo_sample [EN dub].mkv'),
       jobJson('j_part', 'partial', file: '/Users/me/Videos/Episode 02.mkv',
-          output: '/Users/me/Movies/AI Dub Studio/Episode 02 [EN dub] (partial).mkv'),
+          output: '/Users/me/Movies/Kodama/Episode 02 [EN dub] (partial).mkv'),
     ]);
 
 /// The video player in memory: records every call; tests move the position by hand.

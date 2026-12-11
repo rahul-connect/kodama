@@ -1,7 +1,7 @@
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/ui/tick_box.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/ui/tick_box.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

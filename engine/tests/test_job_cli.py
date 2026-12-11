@@ -22,7 +22,7 @@ def env(tmp_path):
     data = tmp_path / "data"
     (data / "input").mkdir(parents=True)
     e = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GROQ_API_KEY")}
-    e.update(DUBPOC_DATA_ROOT=str(data), AIDUB_HOME=str(tmp_path / "appdata"), DRIVE_DIR=str(tmp_path / "drive"),
+    e.update(DUBPOC_DATA_ROOT=str(data), KODAMA_HOME=str(tmp_path / "appdata"), DRIVE_DIR=str(tmp_path / "drive"),
              DUBPOC_STEP_RUNNER=str(HERE / "fake_llm_run.py"))
     return {"data": data, "env": e, "tmp": tmp_path}
 

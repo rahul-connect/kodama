@@ -366,28 +366,28 @@ def test_orphaned_runs_are_collected_or_stopped(eng, tmp_path, monkeypatch):
     paused = working_job(eng.store, tmp_path, S.DUBBING, "p")
     r = runner_mod.Runner(eng.store, echo=False)
     pz, rid, key = parts.package(zp, r.remote_dir(paused), paused.id, 0)
-    eng.store.update(paused.id, progress={"remote": {"provider": "colab", "session": "aidub-j-p", "part": 0,
+    eng.store.update(paused.id, progress={"remote": {"provider": "colab", "session": "kodama-j-p", "part": 0,
                                                      "parts": 5, "rid": rid, "part_key": key, "attempt": 1}})
     eng.store.pause(paused.id)
     failed = working_job(eng.store, tmp_path, S.DUBBING, "f")
-    eng.store.update(failed.id, progress={"remote": {"provider": "colab", "session": "aidub-j-f"}})
+    eng.store.update(failed.id, progress={"remote": {"provider": "colab", "session": "kodama-j-f"}})
     eng.store.cancel(failed.id)
     live = working_job(eng.store, tmp_path, S.DUBBING, "l")
-    eng.store.update(live.id, progress={"remote": {"provider": "colab", "session": "aidub-j-l"}})
-    colab = FakeColab(["aidub-j-p", "aidub-j-f", "aidub-j-l", "aidub-j-gone", "my-own-notebook"], zp=pz)
+    eng.store.update(live.id, progress={"remote": {"provider": "colab", "session": "kodama-j-l"}})
+    colab = FakeColab(["kodama-j-p", "kodama-j-f", "kodama-j-l", "kodama-j-gone", "my-own-notebook"], zp=pz)
     monkeypatch.setattr(gpus, "get", lambda pid: colab)
     out = eng.orphans()
     assert out["collected"] == [paused.id] and parts.finished(r.remote_dir(paused), 0, key)  # Resume won't redo it
-    assert sorted(colab.stopped) == ["aidub-j-f", "aidub-j-gone", "aidub-j-p"]  # never a session a job follows
+    assert sorted(colab.stopped) == ["kodama-j-f", "kodama-j-gone", "kodama-j-p"]  # never a session a job follows
     assert eng.store.get(paused.id).progress["remote"]["closed"] and eng.store.get(paused.id).state == S.PAUSED
     assert not eng.store.get(live.id).progress["remote"].get("closed")
 
 
 def test_a_still_running_run_of_a_paused_job_is_left_going(eng, tmp_path, monkeypatch):
     j = working_job(eng.store, tmp_path, S.DUBBING)
-    eng.store.update(j.id, progress={"remote": {"provider": "colab", "session": "aidub-j-x"}})
+    eng.store.update(j.id, progress={"remote": {"provider": "colab", "session": "kodama-j-x"}})
     eng.store.pause(j.id)
-    colab = FakeColab(["aidub-j-x"], state="dubbing")
+    colab = FakeColab(["kodama-j-x"], state="dubbing")
     monkeypatch.setattr(gpus, "get", lambda pid: colab)
     assert eng.orphans() == {"collected": [], "stopped": []} and colab.stopped == []
 
@@ -395,8 +395,9 @@ def test_a_still_running_run_of_a_paused_job_is_left_going(eng, tmp_path, monkey
 def test_colab_session_list_is_parsed_for_our_names_only(monkeypatch):
     g = remote.ColabGPU()
     monkeypatch.setattr(g, "exe", lambda: "colab")
-    monkeypatch.setattr(g, "colab", lambda *a, **k: (0, "NAME  STATE\naidub-j-1a2b3c  running\nmine  running\naidub-warm idle\n"))
-    assert g.sessions() == ["aidub-j-1a2b3c", "aidub-warm"]
+    monkeypatch.setattr(g, "colab", lambda *a, **k: (0, "NAME  STATE\nkodama-j-1a2b3c  running\nmine  running\nkodama-warm idle\n"
+                                                         "aidub-j-old  running\n"))
+    assert g.sessions() == ["aidub-j-old", "kodama-j-1a2b3c", "kodama-warm"]  # one from before the rename too
     monkeypatch.setattr(g, "colab", lambda *a, **k: (0, "Please authorize colab-cli: https://…"))
     assert g.sessions() == []
 
@@ -454,7 +455,7 @@ class Overlap(PartsRemote):
 
     def start(self, job, job_zip, cache):
         self.log.append(("start", Path(job_zip).name))
-        return {**super().start(job, job_zip, cache), "session": "aidub-j-x"}
+        return {**super().start(job, job_zip, cache), "session": "kodama-j-x"}
 
     def poll(self, job, h):
         h = super().poll(job, h)
@@ -509,13 +510,13 @@ def test_a_staged_package_is_taken_on_the_runtime_without_sending_it_again(tmp_p
     g = remote.ColabGPU()
     monkeypatch.setattr(g, "transfer", fake_transfer(srv))
     monkeypatch.setattr(g, "colab", ExecOnly(srv))
-    assert g.stage("aidub-j-abc", pkg)
+    assert g.stage("kodama-j-abc", pkg)
     assert bytes(srv.fs["content/next/j_abc_p02_job.zip"]) == pkg.read_bytes()
     sent = len(srv.chunks)
-    g.upload("aidub-j-abc", pkg, "/content/j_abc_p02_job.zip", "uploading the video")
+    g.upload("kodama-j-abc", pkg, "/content/j_abc_p02_job.zip", "uploading the video")
     assert len(srv.chunks) == sent  # moved into place on the runtime, not uploaded twice
     assert bytes(srv.fs["content/j_abc_p02_job.zip"]) == pkg.read_bytes() and "content/next/j_abc_p02_job.zip" not in srv.fs
-    g.upload("aidub-j-abc", pkg, "/content/again.zip", "uploading the video")  # not staged: sent normally
+    g.upload("kodama-j-abc", pkg, "/content/again.zip", "uploading the video")  # not staged: sent normally
     assert len(srv.chunks) > sent
 
 

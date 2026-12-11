@@ -1,7 +1,7 @@
 #!/bin/bash
 # Dev convenience until M7 (the real installer): build a release Kodama and put it in
 # ~/Applications, so it opens from Finder/Spotlight/Launchpad without Terminal.
-# The repo path is baked in (--dart-define AIDUB_ENGINE_DIR), so the app finds the engine.
+# The repo path is baked in (--dart-define KODAMA_ENGINE_DIR), so the app finds the engine.
 #   app/tool/install_dev_app.sh
 # M7a: the app was "AI Dub Studio" before; this script's own old copy of it is quit and removed (its settings,
 # keys, jobs and voices move to Kodama on Kodama's first start).
@@ -14,7 +14,7 @@ DEST="$HOME/Applications"
 BUNDLE_ID="$(sed -n 's/^PRODUCT_BUNDLE_IDENTIFIER = //p' "$APP_DIR/macos/Runner/Configs/AppInfo.xcconfig")"
 
 cd "$APP_DIR"
-flutter build macos --release --dart-define=AIDUB_ENGINE_DIR="$REPO"
+flutter build macos --release --dart-define=KODAMA_ENGINE_DIR="$REPO"
 SRC="$APP_DIR/build/macos/Build/Products/Release/$NAME"
 [ -d "$SRC" ] || { echo "build output not found: $SRC" >&2; exit 1; }
 # M7d: the stable signature (tool/signing.sh), so a rebuild does not make macOS ask for Keychain access again

@@ -103,7 +103,7 @@ class MediaKitClipPlayer implements ClipPlayer {
 
   @override
   Future<void> play(Uint8List wav) async {
-    final f = File('${Directory.systemTemp.path}/aidub_clip_${pid}_${_n++ % 4}.wav');
+    final f = File('${Directory.systemTemp.path}/kodama_clip_${pid}_${_n++ % 4}.wav');
     await f.writeAsBytes(wav, flush: true);
     final p = _player ??= Player(configuration: const PlayerConfiguration(title: 'Kodama'));
     await p.open(Media(Uri.file(f.path).toString()));

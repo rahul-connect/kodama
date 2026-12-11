@@ -29,7 +29,7 @@ needs_zstd = pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not insta
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("AIDUB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "home"))
     yield
     for p in gpu_cache.PROVIDERS:
         gpu_cache.wait_idle(p)
@@ -188,13 +188,13 @@ def test_settings_api_flow(monkeypatch):
             assert (await c.post("/v1/gpu/cache/colab/delete", headers=H)).status == 400
 
             # off keeps the copy; delete removes the notebook that holds it
-            gpu_cache.update("kaggle", source="me/aidub-j-1", bytes=2_900_000_000, saved_at="2026-12-04T10:00:00Z")
+            gpu_cache.update("kaggle", source="me/kodama-j-1", bytes=2_900_000_000, saved_at="2026-12-04T10:00:00Z")
             r = await c.put("/v1/gpu/settings", headers=H, json={"env_cache": {"kaggle": False}})
             st = (await r.json())["env_cache"]["kaggle"]
             assert st["status"] == "off" and st["bytes"] == 2_900_000_000
             assert (await c.post("/v1/gpu/cache/kaggle/delete", headers=H)).status == 202
             st = await settle(c, "kaggle")
-            assert st["status"] == "off" and st["bytes"] is None and kag.deleted == ["me/aidub-j-1"]
+            assert st["status"] == "off" and st["bytes"] is None and kag.deleted == ["me/kodama-j-1"]
 
             for bad in ({"env_cache": {"kaggle": "yes"}}, {"env_cache": {"nvidia": True}}, {"env_cache": True}):
                 r = await c.put("/v1/gpu/settings", headers=H, json=bad)
@@ -259,20 +259,20 @@ def test_kaggle_attaches_the_stored_copy(monkeypatch, tmp_path):
     assert "ENV_CACHE_IN" not in pushed[-1]["run"] and h["env_cache"]
     compile(pushed[-1]["run"], "run.py", "exec")
 
-    gpu_cache.update("kaggle", source="me/aidub-j-other")
+    gpu_cache.update("kaggle", source="me/kodama-j-other")
     h = k.start(Job(), z, None)
-    assert pushed[-1]["meta"]["kernel_sources"] == ["me/aidub-j-other"] and "'ENV_CACHE_IN': '/kaggle/input'" in pushed[-1]["run"]
-    assert h["kernel"] == "me/aidub-j-abc"
+    assert pushed[-1]["meta"]["kernel_sources"] == ["me/kodama-j-other"] and "'ENV_CACHE_IN': '/kaggle/input'" in pushed[-1]["run"]
+    assert h["kernel"] == "me/kodama-j-abc"
 
     # this job's own notebook holds the copy (a re-dub, the rewrite pass): run under the other name, keep it
-    gpu_cache.update("kaggle", source="me/aidub-j-abc")
+    gpu_cache.update("kaggle", source="me/kodama-j-abc")
     h = k.start(Job(), z, None)
-    assert h["kernel"] == "me/aidub-j-abc-b" and pushed[-1]["meta"]["kernel_sources"] == ["me/aidub-j-abc"]
+    assert h["kernel"] == "me/kodama-j-abc-b" and pushed[-1]["meta"]["kernel_sources"] == ["me/kodama-j-abc"]
 
 
 def test_kaggle_source_gone_runs_without(monkeypatch, tmp_path):
     pushed, z = kaggle_push(monkeypatch, tmp_path, refuse_sources=True)
-    gpu_cache.update("kaggle", status="on", source="me/aidub-deleted", bytes=5)
+    gpu_cache.update("kaggle", status="on", source="me/kodama-deleted", bytes=5)
     h = remote.KaggleGPU().start(Job(), z, None)
     assert pushed[-1]["meta"]["kernel_sources"] == [] and "ENV_CACHE_IN" not in pushed[-1]["run"]
     assert gpu_cache.get("kaggle")["source"] is None and h["remote_state"] == "queued"
@@ -288,9 +288,9 @@ def test_kaggle_fetch_records_the_stored_copy(monkeypatch, tmp_path):
         (dest / "remote_state").write_text("done")
 
     monkeypatch.setattr(remote.KaggleGPU, "outputs", outputs)
-    remote.KaggleGPU().fetch(Job(), {"kernel": "me/aidub-j-abc", "env_cache": True, "remote_state": "finished"}, tmp_path / "dl")
+    remote.KaggleGPU().fetch(Job(), {"kernel": "me/kodama-j-abc", "env_cache": True, "remote_state": "finished"}, tmp_path / "dl")
     c = gpu_cache.get("kaggle")
-    assert c["source"] == "me/aidub-j-abc" and c["bytes"] == 2_900_000_000 and c["key"] == "k1"
+    assert c["source"] == "me/kodama-j-abc" and c["bytes"] == 2_900_000_000 and c["key"] == "k1"
     assert not (tmp_path / "dl" / "envcache").exists()
 
 

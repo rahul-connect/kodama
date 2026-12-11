@@ -51,15 +51,15 @@ class EngineLaunch {
   static bool isEngineDir(String dir) =>
       File(p.join(dir, 'engine', 'pyproject.toml')).existsSync() && File(p.join(dir, 'pyproject.toml')).existsSync();
 
-  /// Configured folder, else `$AIDUB_ENGINE_DIR`, else walk up from the app and the working dir.
+  /// Configured folder, else `$KODAMA_ENGINE_DIR`, else walk up from the app and the working dir.
   static String? findEngineDir([String? configured]) {
     if (configured != null && configured.trim().isNotEmpty) {
       return isEngineDir(configured.trim()) ? configured.trim() : null;
     }
-    final env = Platform.environment['AIDUB_ENGINE_DIR'];
+    final env = Platform.environment['KODAMA_ENGINE_DIR'];
     if (env != null && isEngineDir(env)) return env;
     // Baked in by tool/install_dev_app.sh (--dart-define): an app in ~/Applications can't walk up to the repo.
-    const built = String.fromEnvironment('AIDUB_ENGINE_DIR');
+    const built = String.fromEnvironment('KODAMA_ENGINE_DIR');
     if (built.isNotEmpty && isEngineDir(built)) return built;
     for (final start in [p.dirname(Platform.resolvedExecutable), Directory.current.path]) {
       var d = start;
@@ -77,7 +77,7 @@ class EngineLaunch {
   /// M7a: the folder is "Kodama" (the engine moves the old "AIDubStudio" folder there on its first start);
   /// an engine of the old build that is still running writes to the old name, so that one is adopted too.
   static File stateFile() {
-    final home = Platform.environment['AIDUB_HOME'];
+    final home = Platform.environment['KODAMA_HOME'];
     if (home != null && home.isNotEmpty) return File(p.join(home, 'engine.json'));
     if (!Platform.isMacOS) return File(p.join(appSupportDir(), 'engine.json'));
     final base = p.join(Platform.environment['HOME'] ?? '', 'Library', 'Application Support');

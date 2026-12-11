@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/core/app_version.dart';
-import 'package:aidub_studio/core/engine/engine_supervisor.dart';
-import 'package:aidub_studio/core/engine/runtime.dart';
-import 'package:aidub_studio/core/platform/hardware.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/core/app_version.dart';
+import 'package:kodama/core/engine/engine_supervisor.dart';
+import 'package:kodama/core/engine/runtime.dart';
+import 'package:kodama/core/platform/hardware.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
 import 'package:path/path.dart' as p;

@@ -93,7 +93,7 @@ def test_provider_tests_without_accounts(monkeypatch, home):
     assert provsetup.test("manual")["ok"]
     g = provsetup.test("gemini")
     assert not g["ok"] and g["code"] == "key_missing" and g["action"]
-    c = provsetup.test("colab")  # AIDUB_NO_REMOTE_TOOLS: the CLI counts as missing
+    c = provsetup.test("colab")  # KODAMA_NO_REMOTE_TOOLS: the CLI counts as missing
     assert not c["ok"] and c["code"] == "colab_cli_missing"
     assert provsetup.test("local_nvidia")["code"] == "gpu_unavailable"  # This computer (old id): not set up
     calls = []
@@ -165,7 +165,7 @@ def test_colab_account_and_sign_out_with_a_fake_python(tmp_path, monkeypatch):
                     f"if [ -f {state} ]; then echo '{{\"signed_in\": true, \"account\": \"me@example.com\"}}';"
                     " else echo '{\"signed_in\": false}'; fi\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("AIDUB_COLAB_PYTHON", str(fake))
+    monkeypatch.setenv("KODAMA_COLAB_PYTHON", str(fake))
     monkeypatch.setattr(colab_account, "LEGACY", tmp_path / "token.json")
     colab_account.forget()
     assert colab_account.account() == {"signed_in": True, "account": "me@example.com"}

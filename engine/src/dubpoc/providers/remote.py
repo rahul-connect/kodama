@@ -38,10 +38,10 @@ from ..core.store import Job
 from ..paths import COLAB_DIR, DATA_ROOT
 from .gpu import GPUProvider, GPUProviderError
 
-MARK = "@@AIDUB@@"
+MARK = "@@KODAMA@@"
 STAGED: set[tuple[str, str]] = set()  # (session, package name) sent ahead to /content/next (ColabGPU.stage)
 SAVE_CACHE_S = 240  # packing + downloading the progress cache: a cache is a nice-to-have, never worth a stuck job
-LOCAL_BIN = Path(os.environ.get("AIDUB_TOOLS_BIN") or Path.home() / ".local" / "bin")  # uv tool installs here
+LOCAL_BIN = Path(os.environ.get("KODAMA_TOOLS_BIN") or Path.home() / ".local" / "bin")  # uv tool installs here
 
 
 def env_value(name: str) -> str | None:
@@ -57,15 +57,15 @@ def env_value(name: str) -> str | None:
 
 
 def tool(name: str, install: str) -> str:
-    if os.environ.get("AIDUB_NO_REMOTE_TOOLS"):  # tests: never reach a real GPU account
+    if os.environ.get("KODAMA_NO_REMOTE_TOOLS"):  # tests: never reach a real GPU account
         exe = None
     else:
         local = [LOCAL_BIN / n for n in (name, f"{name}.exe")]  # Windows: colab.exe, kaggle.exe
         exe = shutil.which(name) or next((str(p) for p in local if p.exists()), None)
     if not exe:
-        # A release app installs these tools itself (AIDUB_TOOLS_BIN = its runtime folder): no command for the user.
+        # A release app installs these tools itself (KODAMA_TOOLS_BIN = its runtime folder): no command for the user.
         action = ("Reinstall Kodama's tools (Settings → Advanced), then start the job again."
-                  if os.environ.get("AIDUB_TOOLS_BIN") else f"Install it once: `{install}`, then start the job again.")
+                  if os.environ.get("KODAMA_TOOLS_BIN") else f"Install it once: `{install}`, then start the job again.")
         raise GPUProviderError(ErrorInfo(f"{name}_cli_missing", f"The {name} command-line tool is not installed.", action))
     return exe
 
@@ -375,7 +375,7 @@ class ColabGPU(RemoteGPU):
         """A new session, or `reuse` = a session this app's previous Colab job handed over (models and
         environment already set up: setup_runtime.sh skips what is there)."""
         gpu = GPU_FLAG.get(job.options.get("gpu_type") or "Tesla T4", "T4")
-        name = f"aidub-{job.id.replace('_', '-')}"
+        name = f"kodama-{job.id.replace('_', '-')}"
         if reuse:
             code, out = self.colab("exec", "-s", reuse, "--timeout", "120", stdin=self.CLEAN.format(mark=MARK), timeout=300)
             if code == 0 and f"{MARK}clean" in out:
@@ -401,7 +401,7 @@ class ColabGPU(RemoteGPU):
                 h["resumed_from_cache"] = True
             keys = {k: v for k in ("GEMINI_API_KEY", "GROQ_API_KEY") if (v := env_value(k))}
             if keys:  # its own small file, deleted locally at once and remotely by remote_job.sh
-                fd, kp = tempfile.mkstemp(prefix="aidub_keys_")
+                fd, kp = tempfile.mkstemp(prefix="kodama_keys_")
                 try:
                     with os.fdopen(fd, "w") as f:
                         f.write("".join(f"{k}={v}\n" for k, v in keys.items()))
@@ -495,7 +495,8 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
         self.colab("stop", "-s", h["session"], timeout=300)
 
     def sessions(self) -> list[str]:
-        """This app's Colab sessions that are running now (names `aidub-…`); [] when the list cannot be read."""
+        """This app's Colab sessions that are running now (names `kodama-…`, before the rename `aidub-…`); [] when the
+        list cannot be read."""
         try:
             self.exe()
         except GPUProviderError:
@@ -503,14 +504,14 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
         code, out = self.colab("sessions", timeout=120)
         if code or "authoriz" in out.lower():  # not signed in: nothing of ours can be running
             return []
-        return sorted(set(re.findall(r"\b(aidub-[a-z0-9-]+)\b", out)))
+        return sorted(set(re.findall(r"\b((?:kodama|aidub)-[a-z0-9-]+)\b", out)))
 
     # M7c: no stored environment on Colab yet (docs/API.md "Speed up GPU setup": not_available). It needs Google
     # Drive without a browser OK on every new runtime, i.e. Kodama's own Google sign-in (PRODUCT_SPEC §8, v2);
     # env_cache.py and setup_runtime.sh are ready for it (ENV_CACHE_IN / ENV_CACHE_OUT).
 
     SETUP_FILES = ("setup_runtime.sh", "runtime_cache.py", "env_cache.py", "speaker_embed.py", "vad.py")
-    WARM = "aidub-warm"
+    WARM = "kodama-warm"
 
     def warmup(self, gpu: str = "T4", poll_s: float = 15.0, max_s: float = 1800.0) -> str:
         """A new session that runs only setup_runtime.sh, no job (docs/API.md `POST /v1/gpu/warmup`). Blocks until
@@ -572,7 +573,7 @@ print({mark!r} + json.dumps({{'state': st, 'alive': alive, 'size': size, 'log': 
 
 
 # ===================================================================== Kaggle
-KAGGLE_RUN = '''# AI Dub Studio: one job on a Kaggle GPU (generated by the engine; see engine/colab/remote_job.sh)
+KAGGLE_RUN = '''# Kodama: one job on a Kaggle GPU (generated by the engine; see engine/colab/remote_job.sh)
 import glob, os, shutil, subprocess, tarfile
 OUT, ROOT = "/kaggle/working", "/kaggle/working/cache"
 job = os.path.dirname(sorted(glob.glob("/kaggle/input/**/job/lines.json", recursive=True))[0])
@@ -659,7 +660,7 @@ class KaggleGPU(RemoteGPU):
 
     def start(self, job: Job, job_zip: Path, cache: Path | None) -> dict:
         user = self.user()
-        slug = f"aidub-{job.id.replace('_', '-')}"
+        slug = f"kodama-{job.id.replace('_', '-')}"
         ec = gpu_cache.get(self.id) if gpu_cache.enabled(self.id) else None
         src = (ec or {}).get("source")
         kslug = slug
@@ -676,7 +677,7 @@ class KaggleGPU(RemoteGPU):
             if src:
                 envc["ENV_CACHE_IN"] = "/kaggle/input"
                 h["env_cache_source"] = src
-        with tempfile.TemporaryDirectory(prefix="aidub_kaggle_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="kodama_kaggle_") as tmp:
             ds, kd = Path(tmp) / "ds", Path(tmp) / "kernel"
             ds.mkdir(), kd.mkdir()
             shutil.copy2(job_zip, ds / job_zip.name)

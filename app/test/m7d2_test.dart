@@ -1,12 +1,12 @@
 // M7d part 2: "This computer" as a GPU (only when the hardware check passes, download explained first, never
 // forced), wizard defaults from the hardware check, the pre-flight with language-model limits, jobs that wait for a
 // quota reset and continue by themselves, notifications asked once. Every screen at 1000×680.
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/platform/recommend.dart';
-import 'package:aidub_studio/core/prefs/app_prefs.dart';
-import 'package:aidub_studio/features/queue/presentation/queue_screen.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
-import 'package:aidub_studio/features/setup/presentation/setup_wizard.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/platform/recommend.dart';
+import 'package:kodama/core/prefs/app_prefs.dart';
+import 'package:kodama/features/queue/presentation/queue_screen.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/features/setup/presentation/setup_wizard.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;

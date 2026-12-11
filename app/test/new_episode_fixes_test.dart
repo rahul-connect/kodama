@@ -1,6 +1,6 @@
-import 'package:aidub_studio/core/ui/app_button.dart';
-import 'package:aidub_studio/app/window.dart';
-import 'package:aidub_studio/features/settings/presentation/settings_screen.dart';
+import 'package:kodama/core/ui/app_button.dart';
+import 'package:kodama/app/window.dart';
+import 'package:kodama/features/settings/presentation/settings_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/widgets.dart';

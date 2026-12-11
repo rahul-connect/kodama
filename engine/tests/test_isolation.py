@@ -18,7 +18,7 @@ def test_every_test_has_its_own_app_data_folder(home, tmp_path):
 
 
 def test_the_real_app_data_folder_is_refused_in_tests(monkeypatch):
-    monkeypatch.delenv("AIDUB_HOME")
+    monkeypatch.delenv("KODAMA_HOME")
     with pytest.raises(appdata.RealDataInTest):
         appdata.app_dir()
     with pytest.raises(appdata.RealDataInTest):
@@ -26,7 +26,7 @@ def test_the_real_app_data_folder_is_refused_in_tests(monkeypatch):
 
 
 def test_step_subprocesses_refuse_it_too(monkeypatch):
-    env = {k: v for k, v in os.environ.items() if k not in ("AIDUB_HOME", "PYTEST_CURRENT_TEST")}
+    env = {k: v for k, v in os.environ.items() if k not in ("KODAMA_HOME", "PYTEST_CURRENT_TEST")}
     r = subprocess.run([sys.executable, "-c", "from dubpoc.core import appdata; appdata.app_dir()"], env=env,
                        capture_output=True, text=True)
     assert r.returncode != 0 and "RealDataInTest" in r.stderr

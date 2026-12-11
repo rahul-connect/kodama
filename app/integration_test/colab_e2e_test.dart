@@ -1,17 +1,17 @@
 // End to end on a real engine and a real Colab GPU (costs ~0.2 compute units, ~15 min):
-//   cd app && AIDUB_E2E_VIDEO=/path/to/video.mkv flutter test integration_test/colab_e2e_test.dart -d macos
+//   cd app && KODAMA_E2E_VIDEO=/path/to/video.mkv flutter test integration_test/colab_e2e_test.dart -d macos
 // The app starts the engine, hands over keys, and the test drives the Library screen like a user:
 // add the video (the open panel is the only stub), "Only a clip" 13:30 + 80 s, GPU Colab, Dub,
 // then waits for live progress to reach Done and checks the MKV exists. Quitting stops the engine.
 import 'dart:io';
 
-import 'package:aidub_studio/core/api/models.dart';
-import 'package:aidub_studio/core/engine/engine_providers.dart';
-import 'package:aidub_studio/core/platform/desktop.dart';
-import 'package:aidub_studio/core/prefs/app_prefs.dart';
-import 'package:aidub_studio/features/queue/application/queue_controller.dart';
-import 'package:aidub_studio/features/settings/application/key_handover.dart';
-import 'package:aidub_studio/main.dart';
+import 'package:kodama/core/api/models.dart';
+import 'package:kodama/core/engine/engine_providers.dart';
+import 'package:kodama/core/platform/desktop.dart';
+import 'package:kodama/core/prefs/app_prefs.dart';
+import 'package:kodama/features/queue/application/queue_controller.dart';
+import 'package:kodama/features/settings/application/key_handover.dart';
+import 'package:kodama/main.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
@@ -37,7 +37,7 @@ Future<void> waitFor(WidgetTester t, bool Function() ok, Duration max, {String w
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const video = String.fromEnvironment('AIDUB_E2E_VIDEO',
+  const video = String.fromEnvironment('KODAMA_E2E_VIDEO',
       defaultValue: '/Users/someone/Desktop/anime-dub-poc/input/Hajime_no_Ippo_sample.mkv');
 
   testWidgets('dub the 1330 clip from the app on Colab', (t) async {
@@ -93,7 +93,7 @@ void main() {
     debugPrint('E2E output ${j.output}');
 
     await sup.stop();
-    expect(File('${Platform.environment['HOME']}/Library/Application Support/AIDubStudio/engine.json').existsSync(),
+    expect(File('${Platform.environment['HOME']}/Library/Application Support/Kodama/engine.json').existsSync(),
         isFalse);
   }, timeout: const Timeout(Duration(minutes: 55)));
 }
