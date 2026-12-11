@@ -351,6 +351,68 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
                     round(resume_at) if resume_at else None, n_parts, units)
 
 
+def batch(videos: list[dict], provider: str | None = None, meter: Meter | None = None,
+          now: float | None = None) -> dict:
+    """`POST /v1/estimate`: the pre-flight estimate of each video before it is added, and of the whole batch."""
+    from .. import source  # noqa: PLC0415
+    from .runner import clip_id_for  # noqa: PLC0415
+    from .store import Job  # noqa: PLC0415
+    from .states import State  # noqa: PLC0415
+
+    meter = meter or Meter()
+    provider = provider or "colab"
+    out, gpu_s, units, llm_need, llm_left, left_h, limited = [], 0.0, 0.0, 0, None, None, None
+    any_units = False
+    for v in videos:
+        f = str(v.get("file") or "")
+        try:
+            dur = v.get("duration")
+            full = float(source.probe(Path(f).expanduser())["duration_s"])
+            start = v.get("start") or None
+            subs = bool(v.get("subtitles_only"))
+            opts = {"full": start is None, "start": start, "duration": float(dur) if start and dur else full,
+                    **({"mode": "subtitles"} if subs else {})}
+            j = Job(id="", file=f, state=State.QUEUED, clip_id=clip_id_for(f, opts), options=opts, gpu_provider=provider)
+            e = estimate(j, gpu_provider=provider, meter=meter, now=now)
+        except (OSError, ValueError, KeyError) as ex:
+            out.append({"file": f, "error": {"code": "estimate_failed", "message": "This video could not be estimated.",
+                                             "action": "It is estimated again when the job starts.", "details": str(ex)}})
+            continue
+        g = 0.0 if subs else e.gpu_minutes
+        u = None if subs or e.colab_units is None else e.colab_units
+        out.append({"file": f, "video_s": e.video_s, "gpu_minutes": g, "colab_units": u,
+                    "llm_requests": e.llm_requests, "summary": e.summary, "limited_by": e.limited_by})
+        gpu_s += g * 60
+        if u is not None:
+            units, any_units = units + u, True
+        llm_need += e.llm_requests
+        llm_left = e.llm_requests_left if e.llm_requests_left is not None else llm_left
+        left_h = e.gpu_hours_left if e.gpu_hours_left is not None else left_h
+        if e.limited_by == "llm":
+            limited = "llm"
+    fits_gpu = left_h is None or gpu_s <= left_h * 3600
+    fits_llm = llm_left is None or llm_need <= llm_left
+    if not fits_gpu:
+        limited = "gpu"
+    elif not fits_llm:
+        limited = "llm"
+    gpu_min = round(gpu_s / 60, 1)
+    parts = [f"About {gpu_min:.0f} min GPU" if gpu_min >= 1 else "Under 1 min GPU" if gpu_min > 0 else "No GPU needed"]
+    if any_units:
+        parts.append(f"{units:.1f} Colab units")
+    parts.append("fits today's limit" if fits_gpu else "more than this week's GPU limit left: the rest waits")
+    note = None
+    if not fits_llm:
+        caps = quota.llm_capacity(_kinds(None), meter, time.time() if now is None else now)
+        at = quota.first_reset(caps) if caps else None
+        when = f" until {quota.when(at, now)}" if at else ""
+        note = (f"Language models: about {llm_need} requests are needed and {llm_left} are left today; "
+                f"some scripts wait{when}.")
+    return {"videos": out, "total": {"gpu_minutes": gpu_min, "colab_units": round(units, 1) if any_units else None,
+                                     "gpu_hours_left": left_h, "fits": fits_gpu and fits_llm, "limited_by": limited,
+                                     "text": " · ".join(parts), "llm_note": note}}
+
+
 def gpus_name(provider: str | None) -> str:
     return {"colab": "Colab", "kaggle": "Kaggle", "manual": "Colab"}.get(provider or "", provider or "GPU")
 

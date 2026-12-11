@@ -44,6 +44,14 @@ Future<void> dragTo(WidgetTester tester, String key) async {
 }
 
 /// A few frames, for screens with running progress (pumpAndSettle never settles there).
+/// Choose [value] in the `MenuPick` with key [menu].
+Future<void> pick(WidgetTester tester, String menu, Object value) async {
+  await tester.tap(find.descendant(of: find.byKey(Key(menu)), matching: find.byType(MacosPulldownButton)));
+  await frames(tester);
+  await tester.tap(find.byKey(ValueKey('menu-item-$value')).last);
+  await frames(tester);
+}
+
 Future<void> frames(WidgetTester tester) async {
   for (var i = 0; i < 15; i++) {
     await tester.pump(const Duration(milliseconds: 60));
@@ -174,15 +182,12 @@ void main() {
       await capture(tester, '${label}_library');
       await tester.tap(find.byKey(const Key('add-videos')));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('only-clip')));
-      await tester.pump();
-      await tester.enterText(find.byKey(const Key('clip-start')), '1:45');
+      await pick(tester, 'clip-0', 'clip');
+      await tester.enterText(find.byKey(const Key('clip-start-0')), '1:45');
       await capture(tester, '${label}_library_clip');
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await tester.pump();
+      await pick(tester, 'mode-0', 'subs');
       await capture(tester, '${label}_library_subtitles');
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await tester.pump();
+      await pick(tester, 'mode-0', 'dub');
       await tester.tap(find.byKey(const Key('series-change-0')));
       await tester.pump();
       await capture(tester, '${label}_library_series');
@@ -326,6 +331,41 @@ void main() {
 
   // The dark theme (run with --plain-name "dark theme screens"): Library cards and badges, Watch & review with an open
   // line, Settings → General with Appearance, and a dialog. Look at the PNGs for unreadable text.
+  for (final dark in [false, true]) {
+    testWidgets('add-videos list (${dark ? 'dark' : 'light'})', (tester) async {
+      final label = dark ? 'dark' : 'light';
+      final both = sourceJson(summary: 'Dubbing: Japanese (track 2) → English · English subtitles · English (track 1) kept');
+      both['audio'] = [
+        {'index': 1, 'language': 'en', 'tag': 'eng', 'detected': 'en', 'title': null, 'default': true, 'number': 1},
+        {'index': 2, 'language': 'ja', 'tag': 'jpn', 'detected': 'ja', 'title': null, 'default': false, 'number': 2},
+      ];
+      both['plan']['audio_track'] = 2;
+      final unsure = sourceJson(summary: 'Dubbing: Japanese (track 1) → English · no English subtitles — English will '
+          'be made from the speech', canSubtitle: true)..['plan']['sure'] = false;
+      final api = FakeEngineApi([])
+        ..estimateNote = 'Language models: about 30 requests are needed and 12 are left today; some scripts wait '
+            'until 09:00.';
+      api.sources
+        ..['/Users/me/Videos/[SubsPlease] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv'] = sourceJson()
+        ..['/Users/me/Videos/Black.Clover.S01E05.1080p.Dual-Audio.mkv'] = both
+        ..['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = unsure;
+      api.videoSeconds['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = 1380;
+      await pumpApp(tester, AppWindow.minSize, dark: dark, api: api, picked: api.sources.keys.toList());
+      await tester.tap(find.byKey(const Key('add-videos')));
+      await frames(tester);
+      await pick(tester, 'clip-0', 'clip');
+      await tester.enterText(find.byKey(const Key('clip-start-0')), '1:45');
+      await tester.enterText(find.byKey(const Key('clip-end-0')), '3:45');
+      await pick(tester, 'mode-2', 'subs');
+      await tester.pump(const Duration(milliseconds: 400));
+      await frames(tester);
+      await capture(tester, 'add_videos_$label');
+      await tester.dragFrom(Offset(AppWindow.minSize.width * 0.65, AppWindow.minSize.height * 0.6), const Offset(0, -400));
+      await frames(tester);
+      await capture(tester, 'add_videos_${label}_total');
+    });
+  }
+
   testWidgets('dark theme screens', (tester) async {
     final reset = DateTime.now().add(const Duration(hours: 3));
     final api = demoApi()

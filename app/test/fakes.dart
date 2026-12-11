@@ -104,6 +104,7 @@ class FakeEngineApi implements EngineApi {
       {String? outputDir, JobOptions options = const JobOptions(), bool start = false}) async {
     calls.add('create');
     lastCreate = {'files': files, 'output_dir': outputDir, 'options': options.toJson(), 'start': start};
+    creates.add(lastCreate!);
     if (failCreate != null) throw failCreate!;
     return [
       for (final f in files)
@@ -737,6 +738,33 @@ class FakeEngineApi implements EngineApi {
     calls.add(choice ? 'source $file track=$audioTrack lang=$language force=$force' : 'source $file');
     final k = '$file|${audioTrack ?? ''}|${language ?? ''}|$force';
     return SourceInfo.fromJson((choice ? replans[k] : null) ?? sources[file] ?? sourceJson());
+  }
+
+  final List<Map<String, dynamic>> creates = [];
+
+  /// `POST /v1/estimate`: 0.4 GPU min per video minute (whole videos: [videoSeconds], default 24 min), 0.03 units per
+  /// GPU min; subtitles-only needs none. [estimateNote] is the language-model note.
+  Map<String, double> videoSeconds = {};
+  String? estimateNote;
+  final List<List<EstimateRequest>> batchEstimates = [];
+
+  @override
+  Future<BatchEstimate> estimateVideos(List<EstimateRequest> videos, {String? gpu}) async {
+    batchEstimates.add(videos);
+    final rows = [
+      for (final v in videos)
+        VideoEstimate(
+            file: v.file,
+            gpuMinutes: v.subtitlesOnly ? 0 : (v.duration ?? videoSeconds[v.file] ?? 1440) / 60 * 0.4,
+            colabUnits: v.subtitlesOnly ? null : (v.duration ?? videoSeconds[v.file] ?? 1440) / 60 * 0.4 * 0.03),
+    ];
+    final g = rows.fold<double>(0, (a, r) => a + (r.gpuMinutes ?? 0));
+    final u = rows.fold<double>(0, (a, r) => a + (r.colabUnits ?? 0));
+    return BatchEstimate(
+        videos: rows,
+        text: g <= 0 ? 'No GPU needed · fits today\'s limit' : 'About ${g.round()} min GPU · ${u.toStringAsFixed(1)} Colab units · fits today\'s limit',
+        fits: estimateNote == null,
+        llmNote: estimateNote);
   }
 
   @override

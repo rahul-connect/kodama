@@ -25,6 +25,7 @@ import 'package:kodama/core/engine/runtime.dart' show RuntimePaths;
 
 import 'package:kodama/core/platform/background.dart';
 import 'fakes.dart';
+import 'review_helpers.dart' show pickMenu;
 
 const conn = EngineConnection(port: 1234, token: 't');
 
@@ -199,7 +200,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
-    expect(find.text('A.mkv'), findsOneWidget);
+    expect(find.text('A'), findsOneWidget); // the clean title (the file name on hover)
     expect(find.text('1 file(s) skipped: not a video.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('dub')));
     await settle(tester);
@@ -218,10 +219,9 @@ void main() {
     await pumpQueue(tester, api: api, desktop: FakeDesktop(picked: ['/v/Ippo.mkv']));
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('only-clip')));
-    await settle(tester);
-    await tester.enterText(find.byKey(const Key('clip-start')), '13:30');
-    await tester.enterText(find.byKey(const Key('clip-duration')), '80');
+    await pickMenu(tester, 'clip-0', 'clip');
+    await tester.enterText(find.byKey(const Key('clip-start-0')), '13:30');
+    await tester.enterText(find.byKey(const Key('clip-end-0')), '80');
     await tester.tap(find.byKey(const Key('dub')));
     await settle(tester);
     expect(api.lastCreate!['options'], containsPair('start', '13:30'));
@@ -281,7 +281,7 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('request-error')), findsOneWidget);
     expect(find.text('What to do: Check the file path.'), findsOneWidget);
-    expect(find.text('Dub'), findsOneWidget); // still staged: nothing lost
+    expect(find.descendant(of: find.byKey(const Key('dub')), matching: find.text('Dub')), findsOneWidget); // still staged
   });
 
   testWidgets('engine that cannot start: clear status, Dub disabled', (tester) async {

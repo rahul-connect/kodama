@@ -142,7 +142,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('unsure language shows "?" and never blocks; Kodama said English → "Dub anyway" wins',
+    testWidgets('unsure language shows "(probably)" and never blocks; Kodama said English → "Dub anyway" wins',
         (tester) async {
       final en = sourceJson(mode: 'english', summary: 'Dubbing: English (track 1) · no English subtitles',
           canDub: false, canSubtitle: true, reason: 'This video is already spoken in English, so there is nothing to dub.')
@@ -154,9 +154,9 @@ void main() {
       api.replans['/v/en.mkv|||true'] = sourceJson(summary: 'Dubbing: English (track 1) → English · dub anyway')
         ..['plan']['language'] = 'en';
       expect(find.text('Audio: English'), findsOneWidget);
-      expect(find.text('Audio: Japanese (?)'), findsOneWidget);
+      expect(find.text('Audio: Japanese (probably)'), findsOneWidget);
       expect(find.byKey(const Key('source-block-0')), findsNothing); // unsure: never blocked
-      expect(find.text('Dub'), findsOneWidget); // only the unsure one so far
+      expect(find.descendant(of: find.byKey(const Key('dub')), matching: find.text('Dub')), findsOneWidget); // only the unsure one so far
       await tester.tap(find.byKey(const Key('dub-anyway-1')));
       await settle(tester);
       expect(api.calls, contains('source /v/en.mkv track=null lang=null force=true'));

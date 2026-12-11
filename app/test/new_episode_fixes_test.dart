@@ -178,11 +178,10 @@ void main() {
         await pumpQueue(tester, api: api, desktop: FakeDesktop(picked: ['/v/Ippo.mkv']));
         await tester.tap(find.byKey(const Key('add-videos')));
         await settle(tester);
-        await tester.tap(find.byKey(const Key('only-clip')));
-        await settle(tester);
+        await pickMenu(tester, 'clip-0', 'clip');
         expect(find.text('end 3:45 or 120 s'), findsOneWidget); // the hint
-        await tester.enterText(find.byKey(const Key('clip-start')), '1:45');
-        await tester.enterText(find.byKey(const Key('clip-duration')), second);
+        await tester.enterText(find.byKey(const Key('clip-start-0')), '1:45');
+        await tester.enterText(find.byKey(const Key('clip-end-0')), second);
         await tester.tap(find.byKey(const Key('dub')));
         await settle(tester);
         expect(api.lastCreate!['options'], containsPair('start', '1:45'));
@@ -195,10 +194,9 @@ void main() {
       await pumpQueue(tester, api: api, desktop: FakeDesktop(picked: ['/v/Ippo.mkv']));
       await tester.tap(find.byKey(const Key('add-videos')));
       await settle(tester);
-      await tester.tap(find.byKey(const Key('only-clip')));
-      await settle(tester);
-      await tester.enterText(find.byKey(const Key('clip-start')), '3:45');
-      await tester.enterText(find.byKey(const Key('clip-duration')), '1:45');
+      await pickMenu(tester, 'clip-0', 'clip');
+      await tester.enterText(find.byKey(const Key('clip-start-0')), '3:45');
+      await tester.enterText(find.byKey(const Key('clip-end-0')), '1:45');
       await tester.tap(find.byKey(const Key('dub')));
       await settle(tester);
       expect(api.lastCreate, isNull);

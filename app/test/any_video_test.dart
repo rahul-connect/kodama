@@ -59,15 +59,14 @@ void main() {
         '/v/ja.mkv': sourceJson(),
       });
       expect(text(tester, 'source-block-0'), startsWith('This video is already spoken in English'));
-      expect(text(tester, 'source-block-0'), endsWith('Tick "Only English subtitles" for that.'));
-      expect(find.text('Dub'), findsOneWidget); // only the Japanese one
+      expect(text(tester, 'source-block-0'), endsWith('Choose "Only English subtitles" for that.'));
+      expect(find.descendant(of: find.byKey(const Key('dub')), matching: find.text('Dub')), findsOneWidget); // only the Japanese one
       await tester.tap(find.byKey(const Key('dub')));
       await settle(tester);
       expect(api.lastCreate!['files'], ['/v/ja.mkv']);
       expect(text(tester, 'source-block-0'), startsWith('This video is already spoken in English')); // stays staged
 
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await settle(tester);
+      await pickMenu(tester, 'mode-0', 'subs');
       expect(find.byKey(const Key('gpu-choice')), findsNothing); // no GPU for subtitles
       expect(find.byKey(const Key('source-block-0')), findsNothing);
       expect(find.text('Make subtitles'), findsOneWidget);
@@ -84,8 +83,7 @@ void main() {
       });
       expect(dubButton(tester).onPressed, isNull);
       expect(text(tester, 'source-block-0'), 'This video is already spoken in English, so there is nothing to dub.');
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await settle(tester);
+      await pickMenu(tester, 'mode-0', 'subs');
       expect(dubButton(tester).onPressed, isNull);
       expect(text(tester, 'source-block-0'), 'Skipped: it already has English subtitles.');
     });
@@ -96,8 +94,8 @@ void main() {
         '/v/nosubs.mkv': sourceJson(mode: 'transcribe', summary: 'Korean audio · no subtitles — English will be made '
             'from the speech', canSubtitle: true),
       });
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await settle(tester);
+      await pickMenu(tester, 'mode-0', 'subs');
+      await pickMenu(tester, 'mode-1', 'subs');
       expect(text(tester, 'source-block-0'), 'Skipped: it already has English subtitles.');
       await tester.tap(find.byKey(const Key('dub')));
       await settle(tester);
@@ -116,8 +114,8 @@ void main() {
             canSubtitle: true, reason: 'This video is already spoken in English, so there is nothing to dub.'),
       });
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const Key('subs-only')));
-      await settle(tester);
+      await pickMenu(tester, 'mode-0', 'subs');
+      await pickMenu(tester, 'clip-0', 'clip');
       expect(tester.takeException(), isNull);
     });
   });

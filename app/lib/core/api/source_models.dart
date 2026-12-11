@@ -136,3 +136,61 @@ const audioLanguages = {
   'vi': 'Vietnamese', 'tl': 'Filipino', 'es': 'Spanish', 'pt': 'Portuguese', 'fr': 'French', 'de': 'German',
   'it': 'Italian', 'ru': 'Russian', 'tr': 'Turkish', 'ar': 'Arabic', 'en': 'English',
 };
+
+/// One video of `POST /v1/estimate`: the whole video, or a clip (`start` + `duration` seconds).
+class EstimateRequest {
+  const EstimateRequest(this.file, {this.start, this.duration, this.subtitlesOnly = false});
+  final String file;
+  final String? start;
+  final double? duration;
+  final bool subtitlesOnly;
+
+  Map<String, dynamic> toJson() => {
+        'file': file,
+        if (start != null) 'start': start,
+        if (duration != null) 'duration': duration,
+        if (subtitlesOnly) 'subtitles_only': true,
+      };
+}
+
+/// One row's estimate (`videos[]` of `POST /v1/estimate`).
+class VideoEstimate {
+  const VideoEstimate({required this.file, this.gpuMinutes, this.colabUnits, this.failed = false});
+  final String file;
+  final double? gpuMinutes;
+  final double? colabUnits;
+  final bool failed;
+
+  factory VideoEstimate.fromJson(Map<String, dynamic> j) => VideoEstimate(
+        file: j['file'] as String? ?? '',
+        gpuMinutes: (j['gpu_minutes'] as num?)?.toDouble(),
+        colabUnits: (j['colab_units'] as num?)?.toDouble(),
+        failed: j['error'] != null,
+      );
+
+  /// "About 9 min GPU · 0.3 Colab units", "No GPU needed".
+  String get text {
+    final g = gpuMinutes ?? 0;
+    final gpu = g <= 0 ? 'No GPU needed' : g < 1 ? 'Under 1 min GPU' : 'About ${g.round()} min GPU';
+    return colabUnits == null || g <= 0 ? gpu : '$gpu · ${colabUnits!.toStringAsFixed(1)} Colab units';
+  }
+}
+
+/// `POST /v1/estimate`: every row and the batch ("About 12 min GPU · 0.8 Colab units · fits today's limit").
+class BatchEstimate {
+  const BatchEstimate({this.videos = const [], this.text = '', this.fits = true, this.llmNote});
+  final List<VideoEstimate> videos;
+  final String text;
+  final bool fits;
+  final String? llmNote;
+
+  factory BatchEstimate.fromJson(Map<String, dynamic> j) {
+    final t = (j['total'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return BatchEstimate(
+      videos: [for (final v in (j['videos'] as List?) ?? const []) VideoEstimate.fromJson((v as Map).cast<String, dynamic>())],
+      text: t['text'] as String? ?? '',
+      fits: t['fits'] as bool? ?? true,
+      llmNote: t['llm_note'] as String?,
+    );
+  }
+}

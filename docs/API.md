@@ -304,6 +304,23 @@ in `from` at `to`, then removes `from` if it is empty (a lone `.DS_Store` counts
 cancelled) and runs on that provider instead. → the job. `409 invalid_transition` once it is dubbing; `400
 bad_request` for an unknown provider.
 
+### `POST /v1/estimate`: the pre-flight estimate of videos before they are added
+For the add-videos list (nothing is created or saved). Body:
+`{"videos": [{"file": "/…/Ep 12.mkv", "start": "1:45" | null, "duration": 120 | null, "subtitles_only": false}],
+"gpu": "colab" | null}` (`gpu`: where voices are made, the app's "Dub on"; default `colab`).
+```json
+{"videos": [{"file": "/…/Ep 12.mkv", "video_s": 1420.0, "gpu_minutes": 9.2, "colab_units": 0.3, "llm_requests": 4,
+             "summary": "Can dub all 24 min now (…)", "limited_by": null}],
+ "total": {"gpu_minutes": 12.1, "colab_units": 0.8, "gpu_hours_left": 55.3, "fits": true, "limited_by": null,
+           "text": "About 12 min GPU · 0.8 Colab units · fits today's limit",
+           "llm_note": null | "Language models: about 30 requests are needed and 12 are left today; some scripts wait until 09:00."}}
+```
+Each video is the same `GET /v1/jobs/{id}/preflight` estimate as a job not prepared yet (the whole video's length from
+`POST /v1/source`, or the clip; a clip prepared before counts as prepared). Subtitles-only videos need no GPU
+(`gpu_minutes: 0`). `fits`: the whole batch fits the GPU quota left (`gpu_hours_left`, `null` = no limit) and the
+language models' requests left today; else `limited_by` `gpu` | `llm`. A file that cannot be read gets
+`{"file", "error": {…}}` and does not count. Errors: `400 bad_request` when `videos` is not a list.
+
 ### `POST /v1/source` (M6b): what a video can be dubbed from
 On adding a video, before any job (no GPU; the first call per file takes a few seconds: the spoken language of
 each audio track is detected from a short sample when its tag is missing or does not match the speech).

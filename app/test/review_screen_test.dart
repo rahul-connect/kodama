@@ -215,9 +215,8 @@ void main() {
       await settle(tester);
       await tester.tap(find.byKey(const Key('add-videos'))); // staged file with the clip fields open
       await settle(tester);
-      await tester.tap(find.byKey(const Key('only-clip')));
-      await settle(tester);
-      expect(find.byKey(const Key('clip-start')), findsOneWidget);
+      await pickMenu(tester, 'clip-0', 'clip');
+      expect(find.byKey(const Key('clip-start-0')), findsOneWidget);
       for (final path in ['/library', '/settings', '/review/j_done', '/review/j_part', '/setup']) {
         router.go(path);
         await settle(tester);

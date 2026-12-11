@@ -8,7 +8,7 @@ import '../../core/ui/app_button.dart';
 import '../../core/ui/brand.dart';
 
 /// The three style choices in the app's words.
-const honorificChoices = {'drop': 'Drop them ("Ippo")', 'keep': 'Keep them ("Ippo-san")'};
+const honorificChoices = {'drop': 'Drop them ("Tanaka")', 'keep': 'Keep them ("Tanaka-san")'};
 const registerChoices = {'casual': 'Casual', 'formal': 'Formal'};
 const languageChoices = {'mild': 'Mild', 'strong': 'Strong'};
 

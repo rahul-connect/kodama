@@ -141,7 +141,7 @@ void main() {
     expect(find.byKey(const Key('style-form')), findsOneWidget);
     await tester.tap(find.byKey(const Key('style-honorifics')));
     await settle(tester);
-    await tester.tap(find.text('Keep them ("Ippo-san")').last);
+    await tester.tap(find.text('Keep them ("Tanaka-san")').last);
     await settle(tester);
     await tester.tap(find.byKey(const Key('style-save')));
     await settle(tester);

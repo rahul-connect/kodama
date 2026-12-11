@@ -140,6 +140,9 @@ abstract class EngineApi {
   /// M8b: [audioTrack] / [language] / [force] are the user's choices on the add-video card (planned again).
   Future<SourceInfo> sourceInfo(String file, {int? audioTrack, String? language, bool force = false});
 
+  /// `POST /v1/estimate`: the pre-flight estimate of videos in the add-videos list (nothing is created).
+  Future<BatchEstimate> estimateVideos(List<EstimateRequest> videos, {String? gpu});
+
   /// M8b: prepare a finished job again (its dub cache was cleared), so Watch & review and Fix work.
   Future<Job> prepareAgain(String id);
   Future<SeriesInfo> setSeriesKeep(String id, bool keep);
@@ -597,6 +600,13 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<LocalGpu> removeLocalGpu() => _call(() => _dio.delete('/gpu/local'), (d) => LocalGpu.fromJson(_map(d)));
+
+  @override
+  Future<BatchEstimate> estimateVideos(List<EstimateRequest> videos, {String? gpu}) => _call(
+      () => _dio.post('/estimate',
+          data: {'videos': [for (final v in videos) v.toJson()], 'gpu': ?gpu},
+          options: Options(receiveTimeout: const Duration(minutes: 5))),
+      (d) => BatchEstimate.fromJson(_map(d)));
 
   @override
   Future<Preflight> preflight(String id) =>

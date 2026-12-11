@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'review_helpers.dart' show pickMenu;
 
 import 'package:kodama/core/api/models.dart';
 import 'package:kodama/core/engine/engine_supervisor.dart';
@@ -152,8 +153,7 @@ void main() {
     await settle(tester);
     expect(api.calls, isNot(contains('create')));
     // subtitles only needs no GPU
-    await tester.tap(find.byKey(const Key('subs-only')));
-    await settle(tester);
+    await pickMenu(tester, 'mode-0', 'subs');
     expect(find.byKey(const Key('setup-blocker')), findsNothing);
     await tester.tap(find.byKey(const Key('dub')));
     await settle(tester);

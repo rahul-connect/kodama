@@ -16,6 +16,7 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
+import '../../../core/ui/near_tooltip.dart';
 import '../../../core/permissions/permissions.dart';
 import '../../../core/platform/notify.dart';
 import '../../settings/presentation/keychain_notice.dart';
@@ -50,10 +51,19 @@ class QueueView extends ConsumerStatefulWidget {
 
 class _QueueViewState extends ConsumerState<QueueView> {
   final List<String> _staged = [];
-  final _start = TextEditingController();
-  final _duration = TextEditingController();
+  // per video: "Whole video / Only a clip" (start + end or seconds) and "Dub / Only English subtitles"
+  final Set<String> _clipOn = {};
+  final Map<String, TextEditingController> _startC = {};
+  final Map<String, TextEditingController> _endC = {};
+  final Set<String> _subs = {};
+  final Set<String> _off = {}; // rows the user unticked
+  final Set<String> _englishOk = {}; // "This video already has English audio. Dub anyway?" → yes
+  // the pre-flight estimate of the list (POST /v1/estimate), per row and in total
+  final Map<String, VideoEstimate> _rowEst = {};
+  BatchEstimate? _total;
+  Timer? _estTimer;
+  int _estRun = 0;
   bool _dragging = false;
-  bool _clip = false;
   bool _busy = false;
   bool _showActive = true;
   bool _showFinished = true;
@@ -67,7 +77,6 @@ class _QueueViewState extends ConsumerState<QueueView> {
   // M6b: what each staged file can be dubbed from (POST /v1/source); "Only English subtitles" mode
   final Map<String, SourceInfo> _source = {};
   final Set<String> _sourceFailed = {};
-  bool _subsOnly = false;
   // M8b: the user's choices per file on the card (audio track, spoken language, "Dub anyway")
   final Map<String, int> _track = {};
   final Map<String, String> _lang = {};
@@ -76,8 +85,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   @override
   void dispose() {
-    _start.dispose();
-    _duration.dispose();
+    for (final c in [..._startC.values, ..._endC.values]) {
+      c.dispose();
+    }
+    _estTimer?.cancel();
     _newSeries.dispose();
     super.dispose();
   }
@@ -99,6 +110,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
     try {
       final s = await api.sourceInfo(file);
       if (mounted) setState(() => _source[file] = s);
+      _estimateSoon();
       final tag = s.kodamaJob;
       if (tag != null && tag.known && !tag.isOutput) await _reconnect(file, tag);
     } on ApiError {
@@ -126,13 +138,77 @@ class _QueueViewState extends ConsumerState<QueueView> {
     }
   }
 
-  /// Whether a staged file goes into this run (English-only videos cannot be dubbed; videos with English
-  /// subtitles need no subtitles-only run). Unknown yet: it goes, and the engine decides.
-  bool _usable(String f) {
+  /// The video already has an English audio track next to the one Kodama dubs from (e.g. Japanese + English).
+  bool _hasEnglishAudio(String f) {
+    final s = _source[f];
+    if (s == null || _subs.contains(f) || !s.canDub) return false;
+    return s.dubbedTrack?.language != 'en' && s.audio.any((a) => a.language == 'en');
+  }
+
+  /// "Dub anyway" is still open for this row: an English-only video, or one with an English track already.
+  bool _asksDubAnyway(String f) {
+    final s = _source[f];
+    if (s == null || _subs.contains(f)) return false;
+    if (_hasEnglishAudio(f)) return !_englishOk.contains(f);
+    return !s.canDub && s.canForce && !_force.contains(f);
+  }
+
+  /// Whether this row can go into the run at all (English-only videos only after "Dub anyway"; videos with
+  /// English subtitles need no subtitles-only run). Unknown yet: it can, and the engine decides.
+  bool _possible(String f) {
     final s = _source[f];
     if (s == null) return true;
     if (s.kodamaJob?.known ?? false) return false; // a Kodama dub of a job in the Library: nothing to dub
-    return _subsOnly ? s.canSubtitle : s.canDub;
+    return _subs.contains(f) ? s.canSubtitle : s.canDub && !_asksDubAnyway(f);
+  }
+
+  /// The row is ticked: it goes into this run.
+  bool _usable(String f) => _possible(f) && !_off.contains(f);
+
+  TextEditingController _ctl(Map<String, TextEditingController> m, String f) =>
+      m.putIfAbsent(f, () => TextEditingController()..addListener(_estimateSoon));
+
+  /// The row's clip as (start, seconds); null for the whole video or a clip not filled in correctly yet.
+  (String, double)? _clipOf(String f) {
+    if (!_clipOn.contains(f)) return null;
+    final st = _ctl(_startC, f).text.trim();
+    final d = clipLength(st, _ctl(_endC, f).text);
+    return d == null ? null : (st, d);
+  }
+
+  /// Ask the engine for the list's estimate a moment after the last change.
+  void _estimateSoon() {
+    _estTimer?.cancel();
+    _estTimer = Timer(const Duration(milliseconds: 350), _estimate);
+  }
+
+  Future<void> _estimate() async {
+    final api = ref.read(engineApiProvider);
+    final files = _staged.where(_usable).toList();
+    final run = ++_estRun;
+    if (api == null || files.isEmpty) {
+      if (mounted) setState(() => _total = null);
+      return;
+    }
+    final req = [
+      for (final f in files)
+        if (_clipOf(f) case final c?)
+          EstimateRequest(f, start: c.$1, duration: c.$2, subtitlesOnly: _subs.contains(f))
+        else
+          EstimateRequest(f, subtitlesOnly: _subs.contains(f)),
+    ];
+    try {
+      final e = await api.estimateVideos(req, gpu: ref.read(prefsProvider).gpu);
+      if (!mounted || run != _estRun) return;
+      setState(() {
+        _total = e;
+        for (final v in e.videos) {
+          _rowEst[v.file] = v;
+        }
+      });
+    } on ApiError {
+      // no estimate: the job's own pre-flight still runs when it starts
+    }
   }
 
   String? _seriesOf(String f) => _chosen[f] ?? _guess[f]?.series.name;
@@ -172,6 +248,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
       }
       _note = skipped > 0 ? '$skipped file(s) skipped: not a video.' : null;
     });
+    _estimateSoon();
   }
 
   Future<void> _pick() async => _stage(await ref.read(desktopProvider).pickVideos());
@@ -184,7 +261,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   /// M7d: what must be set up before dubbing (no GPU provider, no language model), or null.
   String? _setupBlocker(AppPrefs prefs) {
-    if (_subsOnly) return null;
+    if (!_staged.any((f) => _usable(f) && !_subs.contains(f))) return null; // only subtitles: no GPU, no script
     if (prefs.noGpu) {
       return 'Choose where voices are made first (Settings → Where voices are made; Manual always works). '
           '"Only English subtitles" works without it.';
@@ -199,31 +276,28 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   Future<void> _dub() async {
     final prefs = ref.read(prefsProvider);
-    double? duration;
-    if (_clip) {
-      duration = clipLength(_start.text, _duration.text);
-      if (duration == null) {
-        setState(() => _note = 'For a clip, give a start (e.g. 1:45) and an end time (e.g. 3:45) or a length in '
-            'seconds (e.g. 120).');
-        return;
-      }
+    final bad = _staged.where(_usable).where((f) => _clipOn.contains(f) && _clipOf(f) == null).toList();
+    if (bad.isNotEmpty) {
+      setState(() => _note = 'For a clip of ${cleanTitle(p.basenameWithoutExtension(bad.first))}, give a start '
+          '(e.g. 1:45) and an end time (e.g. 3:45) or a length in seconds (e.g. 120).');
+      return;
     }
     setState(() => _busy = true);
-    final options = JobOptions(
-      gpu: prefs.gpu,
-      gpuFallback: prefs.fallback,
-      quality: prefs.quality,
-      start: _clip ? _start.text.trim() : null,
-      duration: duration,
-      subtitlesOnly: _subsOnly,
-      kaggleParallel: prefs.kaggleParallel,
-    );
-    // one request per series and per choice of track / language / Dub anyway
+    // one request per series, clip, mode and choice of track / language / Dub anyway
     final groups = <String, (JobOptions, List<String>)>{};
     for (final f in _staged.where(_usable)) {
-      final o = options.withSeries(_seriesOf(f)).forVideo(
+      final c = _clipOf(f);
+      final o = JobOptions(
+        gpu: prefs.gpu,
+        gpuFallback: prefs.fallback,
+        quality: prefs.quality,
+        start: c?.$1,
+        duration: c?.$2,
+        subtitlesOnly: _subs.contains(f),
+        kaggleParallel: prefs.kaggleParallel,
+      ).withSeries(_seriesOf(f)).forVideo(
           audioTrack: _track[f], sourceLanguage: _lang[f], dubAnyway: _force.contains(f));
-      final k = '${o.series}|${o.audioTrack}|${o.sourceLanguage}|${o.dubAnyway}';
+      final k = '${o.series}|${o.audioTrack}|${o.sourceLanguage}|${o.dubAnyway}|${o.start}|${o.duration}|${o.subtitlesOnly}';
       groups.putIfAbsent(k, () => (o, [])).$2.add(f);
     }
     final done = <String>[];
@@ -240,6 +314,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
       _busy = false;
       _staged.removeWhere(done.contains);
       for (final f in done) {
+        _forget(f);
         _guess.remove(f);
         _chosen.remove(f);
         _source.remove(f);
@@ -250,6 +325,26 @@ class _QueueViewState extends ConsumerState<QueueView> {
       }
       if (_editing != null && done.contains(_editing)) _editing = null;
     });
+    _estimateSoon();
+  }
+
+  /// A row left the list: drop its per-video choices.
+  void _forget(String f) {
+    _clipOn.remove(f);
+    _startC.remove(f)?.dispose();
+    _endC.remove(f)?.dispose();
+    _subs.remove(f);
+    _off.remove(f);
+    _englishOk.remove(f);
+    _rowEst.remove(f);
+  }
+
+  void _remove(String f) {
+    setState(() {
+      _staged.remove(f);
+      _forget(f);
+    });
+    _estimateSoon();
   }
 
   @override
@@ -459,19 +554,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
           child: Text('Any language → English for now', key: const Key('any-language'), style: t.caption1),
         ),
         for (final (i, f) in _staged.indexed) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(p.basename(f), style: t.body, overflow: TextOverflow.ellipsis),
-              ),
-              IconBtn(
-                icon: CupertinoIcons.xmark_circle,
-                tooltip: 'Remove from the list',
-                controlSize: ControlSize.small,
-                onPressed: () => setState(() => _staged.remove(f)),
-              ),
-            ],
-          ),
+          if (i > 0) Container(height: 1, margin: const EdgeInsets.symmetric(vertical: 7), color: Brand.border),
+          _titleRow(t, i, f),
+          if (!(_source[f]?.kodamaJob?.known ?? false)) _optionsLine(t, i, f),
           _sourceLine(t, i, f),
           if (!(_source[f]?.kodamaJob?.known ?? false)) _seriesLine(t, i, f),
           if (_editing == f) _seriesEditor(t, f),
@@ -499,58 +584,35 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  TickBox(
-                    key: const Key('subs-only'),
-                    value: _subsOnly,
-                    onChanged: (v) => setState(() => _subsOnly = v),
-                    label: Text('Only English subtitles (no dub)', style: t.body),
-                  ),
-                  if (!_subsOnly)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('Dub on ', style: t.body),
-                      MacosPopupButton<String>(
-                        key: const Key('gpu-choice'),
-                        value: prefs.gpu,
-                        onChanged: (v) => v == null ? null : ref.read(prefsProvider.notifier).setGpu(v),
-                        items: [
-                          for (final e in gpuChoices.entries) MacosPopupMenuItem(value: e.key, child: Text(e.value)),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TickBox(
-                        key: const Key('only-clip'),
-                        value: _clip,
-                        onChanged: (v) => setState(() => _clip = v),
-                        label: Text('Only a clip', style: t.body),
-                      ),
-                      if (_clip) ...[
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 80,
-                          child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
-                            key: const Key('clip-start'),
-                            controller: _start,
-                            placeholder: 'start 1:45',
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        SizedBox(
-                          width: 124,
-                          child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
-                            key: const Key('clip-duration'),
-                            controller: _duration,
-                            placeholder: 'end 3:45 or 120 s',
-                          ),
+                  if (_staged.any((f) => _usable(f) && !_subs.contains(f)))
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Dub on ', style: t.body),
+                        MacosPopupButton<String>(
+                          key: const Key('gpu-choice'),
+                          value: prefs.gpu,
+                          onChanged: (v) {
+                            if (v == null) return;
+                            ref.read(prefsProvider.notifier).setGpu(v);
+                            _estimateSoon();
+                          },
+                          items: [
+                            for (final e in gpuChoices.entries) MacosPopupMenuItem(value: e.key, child: Text(e.value)),
+                          ],
                         ),
                       ],
-                    ],
-                  ),
+                    ),
+                  if (_total != null && _staged.any(_usable))
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_total!.text, key: const Key('total-estimate'), style: t.body),
+                        if (_total!.llmNote case final n?)
+                          Text(n, key: const Key('llm-note'), style: t.caption1.copyWith(color: Brand.warning)),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -571,8 +633,122 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   String _actionLabel() {
     final n = _staged.where(_usable).length;
-    if (_subsOnly) return n <= 1 ? 'Make subtitles' : 'Make subtitles for $n videos';
+    if (n > 0 && _staged.where(_usable).every(_subs.contains)) {
+      return n <= 1 ? 'Make subtitles' : 'Make subtitles for $n videos';
+    }
     return n <= 1 ? 'Dub' : 'Dub $n videos';
+  }
+
+  /// ☑ "Tomb Raider King · S01E12" (the file name on hover) ✕. The tick says whether the row goes into this run;
+  /// a row that asks "Dub anyway?" is unticked until the user says yes.
+  Widget _titleRow(MacosTypography t, int i, String f) {
+    final tagged = _source[f]?.kodamaJob?.known ?? false;
+    var title = cleanTitle(p.basenameWithoutExtension(f));
+    if (title.isEmpty) title = p.basename(f);
+    return Row(
+      children: [
+        if (!tagged)
+          TickBox(
+            key: Key('include-$i'),
+            value: _usable(f),
+            onChanged: (v) {
+              setState(() {
+                if (v && _asksDubAnyway(f)) {
+                  _dubAnyway(f);
+                } else if (v) {
+                  _off.remove(f);
+                } else {
+                  _off.add(f);
+                }
+              });
+              _estimateSoon();
+            },
+          ),
+        if (!tagged) const SizedBox(width: 6),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: NearTooltip(
+              message: p.basename(f),
+              child: Text(title, key: Key('staged-title-$i'), style: t.body.copyWith(fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ),
+        IconBtn(
+          icon: CupertinoIcons.xmark_circle,
+          tooltip: 'Remove from the list',
+          controlSize: ControlSize.small,
+          onPressed: () => _remove(f),
+        ),
+      ],
+    );
+  }
+
+  /// The user said "Dub anyway" (an English-only video: planned again with `force`).
+  void _dubAnyway(String f) {
+    _off.remove(f);
+    if (_hasEnglishAudio(f)) {
+      _englishOk.add(f);
+    } else {
+      _force.add(f);
+      _replan(f);
+    }
+  }
+
+  /// [Whole video ▾] [start] [end] [Dub ▾] · "About 9 min GPU · 0.3 Colab units"
+  Widget _optionsLine(MacosTypography t, int i, String f) {
+    final clip = _clipOn.contains(f);
+    final est = _rowEst[f];
+    final grey = t.caption1.copyWith(color: Brand.grey);
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
+      child: Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        MenuPick<String>(
+          key: Key('clip-$i'),
+          icon: CupertinoIcons.scissors,
+          tooltip: 'Dub the whole video or only a part of it',
+          label: clip ? 'Only a clip' : 'Whole video',
+          value: clip ? 'clip' : 'whole',
+          items: const {'whole': 'Whole video', 'clip': 'Only a clip'},
+          onChanged: (v) {
+            setState(() => v == 'clip' ? _clipOn.add(f) : _clipOn.remove(f));
+            _estimateSoon();
+          },
+        ),
+        if (clip) ...[
+          SizedBox(
+            width: 80,
+            child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder,
+              key: Key('clip-start-$i'),
+              controller: _ctl(_startC, f),
+              placeholder: 'start 1:45',
+            ),
+          ),
+          SizedBox(
+            width: 124,
+            child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder,
+              key: Key('clip-end-$i'),
+              controller: _ctl(_endC, f),
+              placeholder: 'end 3:45 or 120 s',
+            ),
+          ),
+        ],
+        MenuPick<String>(
+          key: Key('mode-$i'),
+          icon: _subs.contains(f) ? CupertinoIcons.captions_bubble : CupertinoIcons.mic,
+          tooltip: 'Make an English dub, or only an English subtitle track (no GPU)',
+          label: _subs.contains(f) ? 'Only English subtitles' : 'Dub',
+          value: _subs.contains(f) ? 'subs' : 'dub',
+          items: const {'dub': 'Dub', 'subs': 'Only English subtitles'},
+          onChanged: (v) {
+            setState(() => v == 'subs' ? _subs.add(f) : _subs.remove(f));
+            _estimateSoon();
+          },
+        ),
+        if (_usable(f) && est != null && !est.failed) Text(est.text, key: Key('estimate-$i'), style: grey),
+      ]),
+    );
   }
 
   /// "Japanese audio · English subtitles", what may make it weaker, and why it cannot be dubbed.
@@ -589,23 +765,27 @@ class _QueueViewState extends ConsumerState<QueueView> {
     }
     final tag = s?.kodamaJob;
     if (s != null && tag != null && tag.known) return _taggedLine(t, i, f, tag);
-    final blocked = s != null && !_usable(f);
+    final blocked = s != null && !_possible(f) && !_hasEnglishAudio(f);
+    final english = _hasEnglishAudio(f) && !_englishOk.contains(f);
     return Padding(
       padding: const EdgeInsets.only(left: 12, bottom: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(text, key: Key('source-$i'), style: t.caption1),
-          if (s != null && s.audio.isNotEmpty) _audioChoices(t, i, f, s, blocked),
+          if (s != null && s.audio.isNotEmpty) _audioChoices(t, i, f, s),
           if (s?.trackNote != null) Text(s!.trackNote!, key: Key('track-note-$i'), style: grey),
           if (tag != null)
             Text('Made by Kodama earlier; that job is no longer in the Library.', key: Key('tagged-$i'), style: grey),
           if (s?.note != null && !blocked) Text(s!.note!, key: Key('source-note-$i'), style: grey),
+          if (english)
+            Text('This video already has English audio. Dub anyway?',
+                key: Key('english-audio-$i'), style: t.caption1.copyWith(color: Brand.warning)),
           if (blocked)
             Text(
-              _subsOnly
+              _subs.contains(f)
                   ? 'Skipped: it already has English subtitles.'
-                  : '${s.reason ?? 'It cannot be dubbed.'}${s.canSubtitle ? ' Tick "Only English subtitles" for that.' : ''}',
+                  : '${s.reason ?? 'It cannot be dubbed.'}${s.canSubtitle ? ' Choose "Only English subtitles" for that.' : ''}',
               key: Key('source-block-$i'),
               style: t.caption1.copyWith(color: Brand.warning),
             ),
@@ -616,7 +796,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   /// M8b: "Audio: Japanese ▾" (the user corrects the language), the track menu when there are several audio
   /// tracks, and "Dub anyway" when Kodama decided the video is already English. The user's choice wins.
-  Widget _audioChoices(MacosTypography t, int i, String f, SourceInfo s, bool blocked) {
+  Widget _audioChoices(MacosTypography t, int i, String f, SourceInfo s) {
     final lang = s.language;
     final name = lang == null ? '?' : audioLanguages[lang] ?? lang;
     return Padding(
@@ -625,8 +805,11 @@ class _QueueViewState extends ConsumerState<QueueView> {
         MenuPick<String>(
           key: Key('audio-language-$i'),
           icon: CupertinoIcons.waveform,
-          tooltip: 'The language spoken in the video (change it if Kodama got it wrong)',
-          label: 'Audio: $name${s.sure ? '' : ' (?)'}',
+          tooltip: s.sure
+              ? 'The language spoken in the video (change it if Kodama got it wrong)'
+              : 'Kodama isn\'t fully sure. Change it here if it\'s wrong.',
+          label: 'Audio: $name${s.sure ? '' : ' (probably)'}',
+          maxLabel: 34,
           value: lang,
           items: {
             ...audioLanguages,
@@ -660,13 +843,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
               _replan(f);
             },
           ),
-        if (s.canForce && blocked && !_subsOnly)
+        if (_asksDubAnyway(f))
           TextBtn(
             key: Key('dub-anyway-$i'),
             label: 'Dub anyway',
             onPressed: () {
-              setState(() => _force.add(f));
-              _replan(f);
+              setState(() => _dubAnyway(f));
+              _estimateSoon();
             },
           ),
       ]),
@@ -694,7 +877,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               controlSize: ControlSize.regular,
               secondary: true,
               onPressed: () {
-                setState(() => _staged.remove(f));
+                _remove(f);
                 GoRouter.of(context).go('/review/${tag.id}');
               },
               child: const Text('Watch & review'),
@@ -706,7 +889,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               secondary: true,
               onPressed: () async {
                 await ref.read(queueProvider.notifier).prepareAgain(tag.id);
-                if (mounted) setState(() => _staged.remove(f));
+                if (mounted) _remove(f);
               },
               child: const Text('Prepare again'),
             ),

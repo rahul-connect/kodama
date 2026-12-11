@@ -63,10 +63,12 @@ void main() {
 
     await t.tap(find.byKey(const Key('add-videos')));
     await t.pump(const Duration(milliseconds: 300));
-    await t.tap(find.byKey(const Key('only-clip')));
+    await t.tap(find.descendant(of: find.byKey(const Key('clip-0')), matching: find.byType(MacosPulldownButton)));
     await t.pump(const Duration(milliseconds: 300));
-    await t.enterText(find.byKey(const Key('clip-start')), '13:30');
-    await t.enterText(find.byKey(const Key('clip-duration')), '80');
+    await t.tap(find.byKey(const ValueKey('menu-item-clip')).last);
+    await t.pump(const Duration(milliseconds: 300));
+    await t.enterText(find.byKey(const Key('clip-start-0')), '13:30');
+    await t.enterText(find.byKey(const Key('clip-end-0')), '80');
     await t.tap(find.byKey(const Key('dub')));
     await waitFor(t, () => c.read(queueProvider).jobs.any((v) => !before.contains(v.job.id)),
         const Duration(minutes: 2), what: 'the new job');

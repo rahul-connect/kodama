@@ -1659,6 +1659,18 @@ async def guess_series(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(seriesmod.guess, f))
 
 
+@routes.post(f"/{API}/estimate")
+async def estimate_videos(request: web.Request) -> web.Response:
+    """The pre-flight estimate of videos before they are added (docs/API.md `POST /v1/estimate`)."""
+    b = await body(request)
+    vids = b.get("videos")
+    if not isinstance(vids, list) or not all(isinstance(v, dict) for v in vids):
+        raise service.BadRequest("bad_request", "\"videos\" must be a list of {\"file\": …}.",
+                                 "Example: {\"videos\": [{\"file\": \"/Users/me/Videos/Ep 01.mkv\"}]}.")
+    gpu = b.get("gpu") if isinstance(b.get("gpu"), str) else None
+    return web.json_response(await in_thread(preflight.batch, vids, gpu))
+
+
 @routes.post(f"/{API}/source")
 async def source_info(request: web.Request) -> web.Response:
     """M6b: the video's tracks and how its English is made (docs/API.md)."""

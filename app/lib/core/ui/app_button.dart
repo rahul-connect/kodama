@@ -174,7 +174,11 @@ class MenuPick<T> extends StatelessWidget {
     this.value,
     this.label,
     this.color,
+    this.maxLabel = 22,
   });
+
+  /// Longer labels are shortened with "…" (the menu itself shows the whole choice).
+  final int maxLabel;
 
   final IconData icon;
   final String tooltip;
@@ -203,7 +207,7 @@ class MenuPick<T> extends StatelessWidget {
               onTap: () => onChanged(e.key),
             ),
         ],
-      ).withLabel(text, strong, context),
+      ).withLabel(_short(text, maxLabel), strong, context),
     );
   }
 }
@@ -216,7 +220,7 @@ extension on MacosPulldownButton {
     return Row(mainAxisSize: MainAxisSize.min, children: [
       this,
       const SizedBox(width: 2),
-      Flexible(child: Text(_short(text, 22), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption1.copyWith(color: color))),
+      Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption1.copyWith(color: color))),
     ]);
   }
 }
