@@ -651,7 +651,7 @@ class _LineRow extends StatelessWidget {
               preselect: null,
               onPick: onFixMenu,
               onSuggested: (f) {
-                controller.addFixes({l.id: LineFix.fromChange(f.fields)});
+                controller.addFixes({l.id: LineFix.fromChange({...f.fields, 'suggested': f.label})});
                 onFix(); // closes the menu: the fix is in Fixes now
               },
             ),
@@ -920,24 +920,31 @@ class FixesTab extends StatelessWidget {
     ]);
   }
 
-  /// What will change, e.g. `Wrong words → "See you later, Haru."` · `Cut off → more time, new take`.
+  /// What will change, by the fix buttons' names: `Re-dub with more time` · `Re-dub in Yujin's voice` ·
+  /// `Wrong words → "See you later, Haru."`.
   static String _what(ReviewLine o, ReviewLine v, ReviewState s) {
     final f = s.fixes[o.id];
-    final take = [
-      if (f?.moreRoom == true) 'more time',
-      if (f?.newTake == true) 'new take',
-      if (f?.strongerEmotion == true) 'stronger emotion',
-      if (f?.emotionFrom != null) 'emotion like line ${f!.emotionFrom}',
-    ];
+    final take = f == null || !f.hasTake
+        ? null
+        : f.voiceBank == true
+            ? "Re-dub in ${v.character ?? 'the character'}'s voice"
+            : f.moreRoom == true
+                ? 'Re-dub with more time'
+                : f.strongerEmotion == true || f.emotionFrom != null
+                    ? 'Re-dub with stronger emotion${f.emotionFrom != null ? ' (like line ${f.emotionFrom})' : ''}'
+                    : f.newTake == true
+                        ? 'Re-dub (new take)'
+                        : null;
     final parts = <String>[
-      if (f?.dubText != null) 'Wrong words → "${v.dubText}"',
+      if (f?.suggested case final label? when f!.dubText != null) '$label → "${v.dubText}"'
+      else if (f?.dubText != null) 'Wrong words → "${v.dubText}"',
       if (f?.character != null || (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
         'Wrong voice → ${v.character ?? 'Unknown'}',
-      if (f?.skip == true) 'Keep the original voice',
+      if (f?.skip == true) f?.suggested ?? 'Keep the original voice',
       if (f?.skip == false) 'Dub again',
       if (f?.emotion != null) 'Emotion → ${f!.emotion}',
-      if (take.isNotEmpty) '${f?.moreRoom == true ? 'Cut off' : 'Re-dub'} → ${take.join(', ')}',
-      if (f?.lowerOriginal == true) 'Japanese heard → lower the original voice',
+      ?take,
+      if (f?.lowerOriginal == true) 'Lower the original voice',
       if (f?.lowerOriginal == false) 'Original voice back to normal',
     ];
     if (parts.isEmpty) parts.add(o.pending ? 'saved fix, not re-dubbed yet' : 'a name in this line sounds different');
@@ -1099,8 +1106,8 @@ class _FixMenu extends StatelessWidget {
     final t = MacosTheme.of(context).typography;
     final suggested = this.suggested;
     final problems = problemsLine(original) ?? (suggested != null ? 'Possible problem: shortened too much' : null);
-    // nothing preselected unless it is what the engine suggests
-    final chosen = preselect ?? suggested?.quickKind;
+    // a chip is highlighted only when the user picked it (the suggested fix is its own button)
+    final chosen = preselect;
     Widget b(String key, String label) => AppButton(
           key: Key('fixmenu-${line.id}-$key'),
           controlSize: ControlSize.small,

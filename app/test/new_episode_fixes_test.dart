@@ -31,9 +31,8 @@ void main() {
         "Possible problems: unclear words (heard 'Four times, Erky.') · starts or ends at the wrong moment");
     expect(find.textContaining('The AI thinks'), findsNothing);
     expect(find.text('Re-dub with more time'), findsOneWidget);
-    // the chips stay; only the one matching the suggested fix is preselected
-    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-cut_off'))).secondary, isFalse);
-    for (final k in ['wrong_words', 'wrong_voice', 'too_fast', 'wrong_emotion']) {
+    // the chips stay; none is highlighted by the suggested fix (only a click highlights one)
+    for (final k in ['cut_off', 'wrong_words', 'wrong_voice', 'too_fast', 'wrong_emotion']) {
       expect(tester.widget<AppButton>(find.byKey(Key('fixmenu-2-$k'))).secondary, isTrue, reason: k);
     }
     await tapKey(tester, 'fixmenu-2-wrong_words');
@@ -45,7 +44,7 @@ void main() {
     await tapKey(tester, 'suggested-2');
     expect(find.byKey(const Key('fixmenu-2')), findsNothing);
     await tab(tester, 'fixes');
-    expect(find.text('Cut off → more time, new take'), findsOneWidget);
+    expect(find.text('Re-dub with more time'), findsOneWidget); // by the button's name
     expect(api.redubs, isEmpty);
     await tab(tester, 'lines');
 

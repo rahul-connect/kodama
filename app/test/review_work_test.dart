@@ -190,6 +190,48 @@ void main() {
     expect(find.byKey(const Key('pending-4')), findsNothing);
   });
 
+  testWidgets('a voice-bank fix keeps voice_bank: Fixes tab by the button name, saved, restored, sent', (tester) async {
+    final api = problemsApi();
+    await pumpReview(tester, api);
+    await openLine(tester, 4);
+    await tapKey(tester, 'fix-4');
+    await tapKey(tester, 'suggested-4');
+    final saved = (api.reviewSaved['j_done']!['fixes'] as Map)['4'] as Map;
+    expect(saved, {'new_take': true, 'voice_bank': true, 'suggested': "Re-dub in Aoki's voice"});
+    await tab(tester, 'fixes');
+    expect(find.text("Re-dub in Aoki's voice"), findsOneWidget);
+    expect(find.textContaining('new take'), findsNothing);
+
+    // a fix waiting from before (saved without the button name) still says what it does and keeps voice_bank
+    await close(tester);
+    final older = problemsApi()
+      ..reviewSaved['j_done'] = {
+        'fixes': {
+          '4': {'new_take': true, 'voice_bank': true},
+          '2': {'new_take': true, 'more_room': true},
+          '3': {'lower_original': true},
+        },
+      };
+    await pumpReview(tester, older);
+    await tab(tester, 'fixes');
+    expect(find.text("Re-dub in Aoki's voice"), findsOneWidget);
+    expect(find.text('Re-dub with more time'), findsOneWidget);
+    expect(find.text('Lower the original voice'), findsOneWidget);
+    await tapKey(tester, 'apply');
+    await settle(tester);
+    final patch = older.patches.single.firstWhere((c) => c['id'] == 4);
+    expect(patch, {'id': 4, 'new_take': true, 'voice_bank': true}); // never the button name
+  });
+
+  testWidgets('choosing a suggested fix highlights no chip', (tester) async {
+    await pumpReview(tester, problemsApi());
+    await openLine(tester, 4);
+    await tapKey(tester, 'fix-4');
+    for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion', 'keep_original']) {
+      expect(tester.widget<AppButton>(find.byKey(Key('fixmenu-4-$k'))).secondary, isTrue, reason: k);
+    }
+  });
+
   testWidgets('Cancel in the editor drops the half-typed text', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);

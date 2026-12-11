@@ -22,7 +22,12 @@ class LineFix {
     this.moreRoom,
     this.lowerOriginal,
     this.voiceBank,
+    this.suggested,
   });
+
+  /// The suggested fix this came from, by its button name ("Re-dub in Yujin's voice"); shown in the Fixes tab,
+  /// saved with the review work, never sent in the PATCH.
+  final String? suggested;
 
   final String? dubText, character, emotion;
   final bool? skip, newTake, strongerEmotion, moreRoom, lowerOriginal, voiceBank;
@@ -51,6 +56,7 @@ class LineFix {
         moreRoom: o.moreRoom ?? moreRoom,
         lowerOriginal: o.lowerOriginal ?? lowerOriginal,
         voiceBank: o.voiceBank ?? voiceBank,
+        suggested: o.suggested ?? suggested,
       );
 
   /// Only the text / voice / keep-original part (the line editor's fields) replaced by [o]'s.
@@ -65,6 +71,7 @@ class LineFix {
         moreRoom: moreRoom,
         lowerOriginal: lowerOriginal,
         voiceBank: voiceBank,
+        suggested: suggested,
       );
 
   factory LineFix.fromChange(Map<String, Object?> c) => LineFix(
@@ -78,6 +85,7 @@ class LineFix {
         moreRoom: c['more_room'] as bool?,
         lowerOriginal: c['lower_original'] as bool?,
         voiceBank: c['voice_bank'] as bool?,
+        suggested: c['suggested'] as String?,
       );
 
   Map<String, Object?> toJson(int id) => {
@@ -93,6 +101,9 @@ class LineFix {
         'lower_original': ?lowerOriginal,
         'voice_bank': ?voiceBank,
       };
+
+  /// As saved in the engine's review work: the PATCH words + which suggested fix it came from.
+  Map<String, Object?> toSaved() => {...toJson(0)..remove('id'), 'suggested': ?suggested};
 
   /// The take part as the line will get it.
   LineTake? take(LineTake? was) {
@@ -341,7 +352,7 @@ class Review extends _$Review {
   }
 
   void _saveFixes(ReviewState s) => _save({
-        'fixes': {for (final e in s.fixes.entries) '${e.key}': e.value.toJson(e.key)..remove('id')},
+        'fixes': {for (final e in s.fixes.entries) '${e.key}': e.value.toSaved()},
         'names': {for (final e in s.nameFixes.entries) e.key: e.value},
       });
 
@@ -455,6 +466,7 @@ class Review extends _$Review {
         moreRoom: f.moreRoom,
         lowerOriginal: f.lowerOriginal,
         voiceBank: f.voiceBank,
+        suggested: f.suggested,
       );
       if (f.isEmpty) {
         fixes.remove(e.key);

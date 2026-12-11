@@ -55,7 +55,7 @@ void main() {
 
     await tab(tester, 'fixes');
     expect(find.text('Wrong words → "See you later, Haru."'), findsOneWidget);
-    expect(find.text('Cut off → more time, new take'), findsOneWidget);
+    expect(find.text('Re-dub with more time'), findsOneWidget);
     for (final k in ['orig', 'dub', 'edit', 'remove']) {
       expect(find.byKey(Key('fixrow-$k-4')), findsOneWidget, reason: k);
     }
@@ -71,13 +71,13 @@ void main() {
     expect(p.calls.first, 'audio 0'); // the current dub
 
     p.calls.clear();
-    await tester.tap(find.text('Cut off → more time, new take'));
+    await tester.tap(find.text('Re-dub with more time'));
     await settle(tester);
     expect(p.calls.where((c) => c.startsWith('seek')), isNotEmpty); // jumped to line 3
 
     // ✕ removes only that fix (Undo brings it back); Apply still applies all the rest
     await tapKey(tester, 'fixrow-remove-3');
-    expect(find.text('Cut off → more time, new take'), findsNothing);
+    expect(find.text('Re-dub with more time'), findsNothing);
     expect(text(tester, 'pending-count'), '1 fix waiting · 1 line to re-dub');
 
     // Edit: back in Lines with the line's editor open
