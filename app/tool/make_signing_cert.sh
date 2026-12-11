@@ -3,8 +3,7 @@
 # developer machine. It goes into your login keychain; macOS asks for your login password once to trust it for
 # code signing. Then build as usual: build_release_mac.sh and install_dev_app.sh use it by themselves.
 #   app/tool/make_signing_cert.sh            # writes app/build/signing/kodama-signing.p12 (+ its password file)
-# CI: add the p12 as the repo secret MACOS_SIGN_P12 (base64, printed at the end) and its password as
-# MACOS_SIGN_P12_PASSWORD; .github/workflows/release.yml imports it into a temporary keychain.
+# Local builds only: the GitHub release builds are ad hoc (no secrets in CI).
 # Keep the p12 safe and reuse it: a new certificate changes the signature once (users are asked once more).
 set -euo pipefail
 NAME="${KODAMA_SIGN_IDENTITY:-Kodama Local Signing}"
@@ -36,6 +35,3 @@ security import kodama-signing.p12 -k "$HOME/Library/Keychains/login.keychain-db
   -T /usr/bin/codesign
 security add-trusted-cert -r trustRoot -p codeSign -k "$HOME/Library/Keychains/login.keychain-db" cert.pem
 security find-identity -p codesigning | grep "\"$NAME\"" && echo "Ready: builds are now signed with \"$NAME\"."
-echo
-echo "For CI: secret MACOS_SIGN_P12 = the output of:  base64 -i $DIR/kodama-signing.p12"
-echo "        secret MACOS_SIGN_P12_PASSWORD = the content of $DIR/p12-password.txt"

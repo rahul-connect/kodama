@@ -1,10 +1,10 @@
-# Release on a tag v* (e.g. v1.0.0): the universal macOS dmg and the Windows installer, attached to the GitHub
-# Release with fixed names, so these links always give the newest version:
-#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-mac.dmg
-#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-Setup-windows.exe
-# Secrets (optional, M7d): MACOS_SIGN_P12 (base64) + MACOS_SIGN_P12_PASSWORD, the stable self-signed certificate made
-# by app/tool/make_signing_cert.sh, so the Keychain keeps trusting Kodama across updates. Without them the mac build
-# is signed ad hoc. Windows is unsigned. The release uses the workflow's own GITHUB_TOKEN.
+# Release on a tag v* (e.g. v1.0.0): the universal macOS app (ad-hoc signed, in a DMG) and the Windows zip, attached
+# to a GitHub Release with the notes of that version from CHANGELOG.md. The asset names never change, so these links
+# always give the newest version (the website and the README use them):
+#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-macOS.dmg
+#   https://github.com/rahul-connect/kodama/releases/latest/download/Kodama-Windows.zip
+# No secrets: the workflow's own GITHUB_TOKEN publishes the release. Neither build is notarized or code-signed with a
+# paid certificate (README "Install" explains Open Anyway).
 name: Release
 on:
   push:
@@ -20,8 +20,6 @@ env:
 jobs:
   mac:
     runs-on: macos-14
-    env:
-      MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}  # job level: a step's "if" can only see these
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -32,28 +30,21 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: Import the signing certificate (if the secret is set)
-        if: env.MACOS_SIGN_P12 != ''
-        env:
-          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
-        run: |
-          KC="$RUNNER_TEMP/kodama-sign.keychain-db"; PW="$(openssl rand -hex 16)"
-          echo "$MACOS_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
-          security create-keychain -p "$PW" "$KC"
-          security set-keychain-settings -lut 3600 "$KC"
-          security unlock-keychain -p "$PW" "$KC"
-          security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P "$MACOS_SIGN_P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -k "$PW" "$KC" >/dev/null
-          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          rm "$RUNNER_TEMP/sign.p12"
-          echo "KODAMA_SIGN_KEYCHAIN=$KC" >> "$GITHUB_ENV"
-      - run: app/tool/build_release_mac.sh
+      - name: Build (universal, ad hoc)
+        run: app/tool/build_release_mac.sh
         env:
           UV_VERSION: ${{ env.UV_VERSION }}
+      - name: Check the app
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/k" app/build/dist/Kodama-macOS.dmg
+          archs="$(lipo -archs "$RUNNER_TEMP/k/Kodama.app/Contents/MacOS/Kodama")"; echo "$archs"
+          [[ "$archs" == *x86_64* && "$archs" == *arm64* ]]
+          codesign --verify --deep --strict "$RUNNER_TEMP/k/Kodama.app"
+          hdiutil detach "$RUNNER_TEMP/k"
       - uses: actions/upload-artifact@v4
         with:
-          name: Kodama-mac.dmg
-          path: app/build/dist/Kodama-mac.dmg
+          name: Kodama-macOS.dmg
+          path: app/build/dist/Kodama-macOS.dmg
           if-no-files-found: error
 
   windows:
@@ -68,32 +59,42 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: Inno Setup
-        run: choco install innosetup -y --no-progress
-      - run: pwsh app/tool/build_release_windows.ps1
+      - name: Build (zip)
+        run: pwsh app/tool/build_release_windows.ps1
         env:
           UV_VERSION: ${{ env.UV_VERSION }}
       - uses: actions/upload-artifact@v4
         with:
-          name: Kodama-Setup-windows.exe
-          path: app/build/dist/Kodama-Setup-windows.exe
+          name: Kodama-Windows.zip
+          path: app/build/dist/Kodama-Windows.zip
           if-no-files-found: error
 
   publish:
     needs: [mac, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
       - name: Check the asset names
-        run: ls -l dist && test -f dist/Kodama-mac.dmg && test -f dist/Kodama-Setup-windows.exe
+        run: ls -l dist && test -f dist/Kodama-macOS.dmg && test -f dist/Kodama-Windows.zip
+      - name: Release notes from CHANGELOG.md
+        # the section "## [1.0.0] ..." for tag v1.0.0, up to the next "## "; fails if there is none
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '
+            /^## / { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section for $v"; exit 1; }
+          cat "$RUNNER_TEMP/notes.md"
       - uses: softprops/action-gh-release@v2
         with:
           name: Kodama ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/notes.md
           files: |
-            dist/Kodama-mac.dmg
-            dist/Kodama-Setup-windows.exe
+            dist/Kodama-macOS.dmg
+            dist/Kodama-Windows.zip
           fail_on_unmatched_files: true
-          generate_release_notes: true

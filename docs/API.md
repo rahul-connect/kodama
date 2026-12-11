@@ -290,6 +290,22 @@ and the engine continues it by itself after the reset (checked every minute).
   ended the run; after the reset it goes on from there (`waiting_gpu`).
 - At `resume_at` the engine resumes it and sends a `resumed` event (the app shows a notification).
 
+### Manual GPU (the user runs the notebook) (M8b)
+A job with `gpu_provider` `manual` waits in `waiting_gpu` until its results are brought back. Such a job has
+`manual`: `{"job_zip": "/Users/me/Library/Application Support/Kodama/data/output/Ep 3_full_job.zip", "exists": true,
+"in_drive": false}` (`in_drive`: the job zip was also copied to the Google Drive folder the notebook reads, when
+Google Drive for desktop is installed). Other jobs have `"manual": null`.
+
+`POST /v1/notebook` → `{"notebook": "<app-data>/notebook/Kodama GPU worker 1.0.0.ipynb", "version": "1.0.0",
+"colab_url": "https://colab.research.google.com/#create=true"}`: a fresh copy of the notebook that belongs to **this
+engine** (the one shipped with the running app version), written on every call; older copies in that folder are
+deleted, so the user is never handed a stored old notebook. The worker code itself always comes from the job zip.
+
+`POST /v1/jobs/{id}/results` `{"file": "/Users/me/Downloads/Ep 3_full_results.zip"}` → `202` + the job: imports the
+results zip the notebook saved, then assembles (and evaluates) like any other job. `400 bad_request` when the file is
+missing or not a `.zip`; `400` `results_invalid` / `results_wrong_job` / `results_empty` (plain words) when it is not this job's results (a job zip, another
+clip, no finished chunk); `409 invalid_transition` unless the job is `waiting_gpu` / `partial`.
+
 ### `POST /v1/jobs/{id}/output` (M7d fixes): "Locate file…"
 `{"file": "/Users/me/Movies/Old/Ep 1 [EN dub].mkv"}`: the dubbed video of a `done` / `partial` job was moved; the
 job points at the new place. → the job. `400 bad_request` when the file does not exist or is not an `.mkv`;

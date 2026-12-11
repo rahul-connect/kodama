@@ -23,6 +23,7 @@ from pathlib import Path
 from ..core.events import ErrorInfo
 from ..core.store import Job
 from ..core.usage import Meter
+from ..paths import DATA_ROOT
 
 
 class GPUProviderError(Exception):
@@ -63,6 +64,13 @@ class ManualGPU(GPUProvider):
         from ..drive import drive_dir  # noqa: PLC0415
 
         return drive_dir()
+
+    def where(self, job: Job) -> dict:
+        """Where the user finds this job's zip for the notebook (docs/API.md "Manual GPU")."""
+        z = DATA_ROOT / "output" / f"{job.clip_id}_job.zip"
+        d = self.target()
+        in_drive = bool(d is not None and (d / z.name).exists())
+        return {"job_zip": str(z), "exists": z.exists(), "in_drive": in_drive}
 
     def submit(self, job: Job, job_zip: Path) -> str:
         if not job_zip.exists():

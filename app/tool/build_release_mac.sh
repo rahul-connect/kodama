@@ -1,7 +1,7 @@
 #!/bin/bash
 # Kodama release build for macOS (M7b): one universal app (Apple silicon + Intel) that works without this repo,
 # signed with the stable Kodama certificate when there is one (M7d, tool/signing.sh; else ad hoc), in
-# build/dist/Kodama-mac.dmg (with an Applications shortcut).
+# build/dist/Kodama-macOS.dmg (with an Applications shortcut).
 #   app/tool/build_release_mac.sh            # from anywhere; needs flutter, uv, curl, hdiutil
 # The app bundles the engine's source (+ uv.lock) and uv; on first run it installs Python, the engine's packages and
 # ffmpeg into ~/Library/Application Support/Kodama/runtime (lib/core/engine/runtime.dart).
@@ -58,7 +58,7 @@ echo "Architectures: $(lipo -archs "$APP/Contents/MacOS/Kodama") (app), $(lipo -
 rm -rf "$OUT/stage" && mkdir -p "$OUT/stage"
 ditto "$APP" "$OUT/stage/Kodama.app"
 ln -s /Applications "$OUT/stage/Applications"
-rm -f "$OUT/Kodama-mac.dmg"
-hdiutil create -quiet -volname "Kodama" -srcfolder "$OUT/stage" -ov -format UDZO "$OUT/Kodama-mac.dmg"
+rm -f "$OUT/Kodama-macOS.dmg"
+hdiutil create -quiet -volname "Kodama" -srcfolder "$OUT/stage" -ov -format UDZO "$OUT/Kodama-macOS.dmg"
 rm -rf "$OUT/stage"
-echo "Built: $OUT/Kodama-mac.dmg ($(du -h "$OUT/Kodama-mac.dmg" | cut -f1))"
+echo "Built: $OUT/Kodama-macOS.dmg ($(du -h "$OUT/Kodama-macOS.dmg" | cut -f1))"

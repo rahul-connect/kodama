@@ -151,6 +151,7 @@ feature freeze: new ideas go to [`ROADMAP.md`](ROADMAP.md).
 | M7e | Model quality, translation style, troubleshooting, roadmap | Done 2026-12-11 |
 | v1 final | Final v1 fixes, then feature freeze (new ideas → `ROADMAP.md`) | Done 2026-12-11 |
 | M8a (release) | Prepare the repo for its first public push | Done 2026-12-11 |
+| M8b (release) | README, website and release builds | Done 2026-12-11 (not pushed; workflows not run yet) |
 | M7 | Polish: notifications, keep-awake, Developer ID signing + notarization; Windows tested on a real PC | Open: Developer ID signing + notarization, Windows on a real PC |
 
 Status rule: one short status line per milestone here, the details in `HISTORY.md`; no separate report files. Chat summaries stay short.
@@ -176,7 +177,7 @@ The plan after v1 is in [`ROADMAP.md`](ROADMAP.md); this list is known issues an
 - Everything planned after v1 (v2, Studio mode, later ideas, known weak spots, what was dropped): `docs/ROADMAP.md`.
 - About's links point at github.com/rahul-connect/kodama (not pushed yet).
 - "This computer" (M7d) has not run on a real NVIDIA PC or a 16 GB Apple silicon Mac yet: the install commands (uv venv, PyTorch cu128 / MPS, IndexTTS2 from GitHub main, audio-separator, faster-whisper, the weights) and MPS in IndexTTS2 need a check on real hardware; Windows needs no bash (the run is Python).
-- Keychain signing: the stable certificate is made on this Mac ("Kodama Local Signing"; builds use it), not yet in the repo secrets (CI builds stay ad hoc until `MACOS_SIGN_P12` is set).
+- Keychain signing: the stable certificate is made on this Mac ("Kodama Local Signing"; local builds use it). The GitHub release builds are ad hoc (no secrets in CI), so the Keychain asks once after each update.
 - Notifications on Windows (M7 polish); tokens used today are estimated from requests (providers do not all report them).
 - media_kit's plugins don't support Swift Package Manager yet (Flutter prints a warning on every macOS build): recheck when upgrading Flutter, before CocoaPods support is dropped.
 

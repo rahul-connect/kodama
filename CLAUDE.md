@@ -14,6 +14,7 @@ the relevant spec section first.
 | `docs/HISTORY.md` | Every finished milestone in detail (moved out of the spec). |
 | `docs/ACKNOWLEDGEMENTS.md` | Every model and tool, its licence and link; licence flags; weights are only downloaded at runtime. |
 | `LICENSE` | MIT (Kodama's own code). |
+| `website/` | The one-page website (static HTML + CSS, light/dark, no build step); `CHANGELOG.md` the release notes. |
 | `docs/API.md` | The engine ↔ app contract (v1, implemented in M3). |
 | `docs/PERMISSIONS.md` | M7d: every system / Google prompt, when and how often, the Kodama screen before it, what happens on a refusal; the Keychain signing trade-off. |
 | `docs/POC_SPEC.md` | The original proof-of-concept spec (history). |
@@ -39,7 +40,7 @@ uv run job start <id> --gpu colab     # or kaggle: runs remotely, imports by its
 uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <app-data>/engine.json
 cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
 app/tool/install_dev_app.sh  # build the app into ~/Applications (dev: uses this repo's engine)
-app/tool/build_release_mac.sh  # M7b: universal Kodama-mac.dmg that works without this repo (app/build/dist/)
+app/tool/build_release_mac.sh  # universal Kodama-macOS.dmg that works without this repo (app/build/dist/)
 app/tool/make_signing_cert.sh  # M7d, once per Mac: the stable self-signed signature (Keychain access survives updates)
 uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
 ```
@@ -47,8 +48,11 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 - Engine changes must keep `uv run pytest` and the evaluator passing.
 - No PyTorch on the Mac (8 GB M1). It is blocked by the `override-dependencies` setting in the
   root `pyproject.toml`. mlx-whisper, faster-whisper (CTranslate2) and ONNX are fine.
-- `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows) and the release on tags `v*`
-  (Kodama-mac.dmg + Kodama-Setup-windows.exe on the GitHub Release). Not pushed anywhere yet.
+- `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows), the release on tags `v*`
+  (ad-hoc `Kodama-macOS.dmg` + `Kodama-Windows.zip`, notes = that version's section of `CHANGELOG.md`; no secrets)
+  and the website (`website/` → GitHub Pages on push to main). Not pushed anywhere yet.
+- `README.md` screenshots (`docs/media/`, invented data only): `cd app && KODAMA_SHOTS=../docs/media flutter test
+  integration_test/readme_shots_test.dart -d macos`.
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`; M7d also `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`,
   `CUSTOM_LLM_API_KEY`) live in `.env` locally (dev), the app's Keychain items and Colab Secrets. They
   never go into a job zip, a log or a commit.

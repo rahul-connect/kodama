@@ -49,6 +49,14 @@ class JobTile extends ConsumerWidget {
       if (_canStart(j))
         _btn(_startLabel(j), () => q.act(j.id, 'start'),
             key: Key('start-${j.id}')),
+      if (j.manual != null && !j.running) ...[
+        // M8b manual GPU: 1. the notebook of this app version, 2. its job zip, 3. its results back
+        _btn('Open the notebook', () => q.openNotebook(ref.read(desktopProvider)), key: Key('manual-notebook-${j.id}')),
+        if (j.manual!.exists)
+          _btn('Show job zip', () => ref.read(desktopProvider).showInFinder(j.manual!.jobZip),
+              key: Key('manual-zip-${j.id}'), secondary: true),
+        _btn('Bring back results…', () => _results(ref, j), key: Key('manual-results-${j.id}'), secondary: true),
+      ],
       if (j.moveTo == 'colab')
         _btn('Move to Colab', () => q.act(j.id, 'move', gpu: 'colab'), key: Key('move-${j.id}')),
       if (j.redubbing && !j.outputMissing)  // a re-dub of fixes: the dub stays watchable meanwhile
@@ -216,7 +224,10 @@ class JobTile extends ConsumerWidget {
       JobState.failed => manual ? 'Stopped' : 'Stopped (was running on $p)',
       JobState.queued => manual ? 'Waiting to start (you will run the notebook)' : 'Waiting to start on $p',
       JobState.paused => manual ? 'Resume continues where it stopped' : 'Resume continues on your $p',
-      JobState.waitingGpu when manual => 'Waiting for you: run the notebook, then bring back the results',
+      JobState.waitingGpu when manual => (j.manual?.inDrive ?? false)
+          ? 'Waiting for you: open the notebook in Colab and run it (the job zip is in My Drive/anime-dub), '
+              'then bring back the results'
+          : 'Waiting for you: open the notebook in Colab, run it and upload the job zip, then bring back the results',
       // local steps say so; only the job holding the GPU says where it runs; a queued one when it starts
       JobState.preparing => 'Preparing on ${PlatformWords.thisComputer}',
       JobState.assembling || JobState.evaluating => 'Finishing on ${PlatformWords.thisComputer}',
@@ -234,6 +245,12 @@ class JobTile extends ConsumerWidget {
   /// The pre-flight is worth showing before the GPU starts (not for subtitles only or a waiting quota).
   static bool _preflightFor(Job j) =>
       !j.subtitlesOnly && j.resumeAt == null && (j.state == JobState.queued || j.state == JobState.preparing);
+
+  /// M8b manual GPU: the `…_results.zip` the notebook saved; the job assembles from it.
+  static Future<void> _results(WidgetRef ref, Job j) async {
+    final f = await ref.read(desktopProvider).pickResults();
+    if (f != null) await ref.read(queueProvider.notifier).importResults(j.id, f);
+  }
 
   /// "Locate file…": the user points at the moved video; the engine checks it and the job follows it.
   static Future<void> _remove(BuildContext context, Queue q, Job j) async {

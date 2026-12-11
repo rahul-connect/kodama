@@ -31,11 +31,12 @@ plain message is shown.
 ## Keychain and updates: the trade-off
 
 An ad-hoc signature has no certificate: its designated requirement is the build's own hash, so every new build is
-a "different app" to the Keychain and macOS asks again. Kodama is therefore signed with one self-signed
-code-signing certificate (`app/tool/make_signing_cert.sh`, used by `build_release_mac.sh` and `install_dev_app.sh`;
-CI imports it from the repo secrets `MACOS_SIGN_P12` / `MACOS_SIGN_P12_PASSWORD`). The requirement becomes "bundle id
-`io.github.rahul-connect.kodama`, signed by this certificate", which stays the same across builds and updates.
-- Gains: no Keychain (or Files and Folders) prompt after updates; no Apple account needed; works locally and in CI.
+a "different app" to the Keychain and macOS asks again. Local builds can therefore be signed with one self-signed
+code-signing certificate (`app/tool/make_signing_cert.sh`, used by `build_release_mac.sh` and `install_dev_app.sh`).
+The requirement becomes "bundle id `io.github.rahul-connect.kodama`, signed by this certificate", which stays the same
+across builds and updates. **The GitHub release builds (M8b) are ad hoc**: CI uses no secrets, so after each update
+macOS asks once more for the Keychain (Kodama says so first, "Kodama was updated"; README "Install").
+- Gains (local builds): no Keychain (or Files and Folders) prompt after updates; no Apple account needed.
 - Costs: Gatekeeper does not trust a self-signed certificate (first open: right-click → Open, as with ad hoc); the
   p12 must be kept safe and reused (a new certificate means one more prompt for every user); anyone with the p12
   could sign an app that reads Kodama's Keychain items, so it is a secret like any signing key.

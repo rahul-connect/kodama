@@ -35,6 +35,11 @@ class Desktop {
           acceptedTypeGroups: const [XTypeGroup(label: 'MKV video', extensions: ['mkv'])], confirmButtonText: 'Choose'))
       ?.path;
 
+  /// M8b manual GPU: the `…_results.zip` the notebook saved.
+  Future<String?> pickResults() async => (await openFile(
+          acceptedTypeGroups: const [XTypeGroup(label: 'Results zip', extensions: ['zip'])], confirmButtonText: 'Choose'))
+      ?.path;
+
   Future<String?> pickFolder({String? initial}) =>
       getDirectoryPath(initialDirectory: initial, confirmButtonText: 'Choose');
 

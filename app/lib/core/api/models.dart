@@ -131,6 +131,7 @@ class Job {
     this.outputExists,
     this.outputState,
     this.activity,
+    this.manual,
     this.llmChoice,
     this.fixesWaiting = 0,
     this.redubFixes,
@@ -189,6 +190,9 @@ class Job {
   /// M8b: `ok` | `deleted` (in the Trash or gone for good: "Video deleted", Remove) | `missing` (cannot be found:
   /// "Locate file…"); null when there is nothing to check. ("moved" is followed by the engine and the app.)
   final String? outputState;
+
+  /// M8b: a manual job waiting for its results: where its job zip is (null for every other job).
+  final ManualRun? manual;
 
   /// The dub was deleted (in the Trash, or removed): only Remove makes sense.
   bool get outputDeleted => outputState == 'deleted';
@@ -306,6 +310,7 @@ class Job {
       outputExists: j['output_exists'] as bool?,
       outputState: j['output_state'] as String?,
       activity: j['activity'] is Map ? JobActivity.fromJson((j['activity'] as Map).cast<String, dynamic>()) : null,
+      manual: j['manual'] is Map ? ManualRun.fromJson((j['manual'] as Map).cast<String, dynamic>()) : null,
       llmChoice: j['llm_choice'] is Map ? LlmChoice.fromJson((j['llm_choice'] as Map).cast<String, dynamic>()) : null,
       fixesWaiting: (j['fixes_waiting'] as num?)?.toInt() ?? 0,
       redubFixes: (j['redub_fixes'] as num?)?.toInt(),
@@ -642,6 +647,38 @@ String bytesText(int b) {
 }
 
 /// M8c `activity`: uploading / downloading, which part of how many.
+/// M8b `manual` (docs/API.md "Manual GPU"): the job zip the user gives the notebook.
+class ManualRun {
+  const ManualRun({required this.jobZip, this.exists = true, this.inDrive = false});
+
+  factory ManualRun.fromJson(Map<String, dynamic> j) => ManualRun(
+        jobZip: j['job_zip'] as String? ?? '',
+        exists: j['exists'] as bool? ?? false,
+        inDrive: j['in_drive'] as bool? ?? false,
+      );
+
+  final String jobZip;
+  final bool exists;
+
+  /// Also copied to the Google Drive folder the notebook reads (Google Drive for desktop).
+  final bool inDrive;
+}
+
+/// `POST /v1/notebook`: a fresh copy of this app version's notebook.
+class NotebookCopy {
+  const NotebookCopy({required this.path, required this.version, required this.colabUrl});
+
+  factory NotebookCopy.fromJson(Map<String, dynamic> j) => NotebookCopy(
+        path: j['notebook'] as String? ?? '',
+        version: j['version'] as String? ?? '',
+        colabUrl: j['colab_url'] as String? ?? 'https://colab.research.google.com/',
+      );
+
+  final String path;
+  final String version;
+  final String colabUrl;
+}
+
 class JobActivity {
   const JobActivity(this.kind, {this.part, this.of});
 

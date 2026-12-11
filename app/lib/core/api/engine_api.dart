@@ -59,6 +59,12 @@ abstract class EngineApi {
   /// M7d fixes: "Locate file…" — the finished job's video is now at [file].
   Future<Job> locateOutput(String id, String file);
 
+  /// M8b manual GPU: a fresh copy of this app version's notebook (`POST /v1/notebook`).
+  Future<NotebookCopy> notebook();
+
+  /// M8b manual GPU: the results zip the notebook saved (`POST /v1/jobs/{id}/results`).
+  Future<Job> importResults(String id, String file);
+
   Future<SystemInfo> system();
   Future<ProviderTest> testProvider(String id);
 
@@ -294,6 +300,14 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<void> deleteJob(String id) => _call(() => _dio.delete('/jobs/$id'), (_) {});
+
+  @override
+  Future<NotebookCopy> notebook() =>
+      _call(() => _dio.post('/notebook'), (d) => NotebookCopy.fromJson(_map(d)));
+
+  @override
+  Future<Job> importResults(String id, String file) =>
+      _call(() => _dio.post('/jobs/$id/results', data: {'file': file}), (d) => Job.fromJson(_map(d)));
 
   @override
   Future<Job> locateOutput(String id, String file) =>

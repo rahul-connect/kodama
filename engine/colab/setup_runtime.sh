@@ -19,7 +19,7 @@ unset GEMINI_API_KEY GROQ_API_KEY   # only the worker needs them
 JOB=/content/job
 RC="python3 $JOB/runtime_cache.py"
 MODE=${RUNTIME_CACHE_MODE:-off}; [ -z "${RUNTIME_CACHE:-}" ] && MODE=off
-FORMAT=2                       # bump when what goes into a cache part changes
+FORMAT=3                       # bump when what goes into a cache part changes (3: the M8a rename, /root/.cache/kodama + .kodama_ok)
 TTS=/content/index-tts
 CKPT=/content/indextts-checkpoints   # IndexTTS-2 weights (+ hf_cache helpers); TTS/checkpoints_2 links here
 LOGS=/content/setup_logs

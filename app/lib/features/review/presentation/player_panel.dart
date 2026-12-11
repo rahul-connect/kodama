@@ -10,7 +10,7 @@ import '../../../core/ui/brand.dart';
 import '../data/dub_player.dart';
 
 /// The video, the seek bar (one thin tick per line, marked lines and fixes highlighted, chapters; hover a tick
-/// for its text; drag across it to pick lines for a fix) and the controls: play, previous / next line, time,
+/// for its text; click or drag to seek) and the controls: play, previous / next line, time,
 /// chapter, audio and subtitle menus, shortcuts, the side panel and full screen.
 class PlayerPanel extends StatefulWidget {
   const PlayerPanel({
@@ -129,6 +129,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           ),
           const SizedBox(width: 6),
           Flexible(
+            flex: 6, // loose: only as wide as the text; ahead of the Spacer so "1:43 / 23:04" is never cut
             child: StreamBuilder<Duration>(
               stream: player.position,
               builder: (context, snap) => Text(

@@ -113,7 +113,8 @@ class Engine:
         t = self.threads.get(jid)
         return bool(t and t.is_alive())
 
-    def run_job(self, jid: str) -> None:
+    def run_job(self, jid: str, results: Path | None = None) -> None:
+        """Run the job in its own thread. `results`: a manual job's results zip to import first (then it goes on)."""
         prev = self.threads.get(jid)
 
         def work() -> None:
@@ -121,7 +122,8 @@ class Engine:
                 prev.join()  # e.g. resume right after pause: the old thread is still stopping
             st = Store(persist_events=False)
             try:
-                Runner(st, echo=False, stop=self.stop).run(jid)
+                r = Runner(st, echo=False, stop=self.stop)
+                r.import_results(jid, results) if results else r.run(jid)
                 self.next_batch(st, jid)
             except Exception as e:  # noqa: BLE001 - a bug must fail the job visibly, not kill the engine
                 log.exception("job %s", jid)
@@ -666,8 +668,35 @@ def job_out(eng: Engine, jid: str, orders: dict[str, int] | None = None) -> dict
             "resume_at": j.progress.get("resume_at"), "resume_reason": j.progress.get("resume_reason"),
             "output_exists": ostate == "ok" if ostate else None, "output_state": ostate,
             "activity": j.progress.get("activity"),
+            "manual": _manual_out(j),
             **_redub_out(eng, j),
             "llm_choice": j.progress.get("llm_choice") if j.progress.get("resume_reason") == "llm_choice" else None}
+
+
+def _manual_out(j) -> dict | None:
+    """A manual job waiting for its results: where its job zip is (docs/API.md "Manual GPU")."""
+    if j.gpu_provider != "manual" or j.state not in (S.WAITING_GPU, S.PARTIAL) or not j.clip_id:
+        return None
+    return gpus.ManualGPU().where(j)
+
+
+NOTEBOOK = "dub_generate.ipynb"
+
+
+def fresh_notebook(dest: Path | None = None) -> dict:
+    """The notebook of THIS engine (docs/API.md "Manual GPU"): copied anew on every call, older copies removed."""
+    from importlib.metadata import version  # noqa: PLC0415
+
+    from .paths import COLAB_DIR  # noqa: PLC0415
+
+    ver = version("kodama-engine")
+    d = dest or (app_dir() / "notebook")
+    d.mkdir(parents=True, exist_ok=True)
+    for old in d.glob("*.ipynb"):
+        old.unlink()
+    out = d / f"Kodama GPU worker {ver}.ipynb"
+    out.write_bytes((COLAB_DIR / NOTEBOOK).read_bytes())
+    return {"notebook": str(out), "version": ver, "colab_url": "https://colab.research.google.com/#create=true"}
 
 
 def _redub_out(eng: Engine, j) -> dict:
@@ -906,6 +935,30 @@ async def job_action(request: web.Request) -> web.Response:
         if not eng.running(j.id):  # nothing will notice: a cancelled re-dub of fixes goes back to the finished dub
             await in_thread(_with_store, lambda st: eng.next_batch(st, j.id))
     return web.json_response(job_out(eng, j.id))
+
+
+@routes.post(f"/{API}/notebook")
+async def notebook(request: web.Request) -> web.Response:
+    return web.json_response(await in_thread(fresh_notebook))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/results")
+async def job_results(request: web.Request) -> web.Response:
+    """A manual job: the results zip the notebook saved (docs/API.md "Manual GPU")."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    f = (await body(request)).get("file")
+    if j.state not in (S.WAITING_GPU, S.PARTIAL):
+        raise InvalidTransition(j.id, j.state, S.DUBBING)
+    if not isinstance(f, str) or not f.lower().endswith(".zip") or not Path(f).is_file():
+        raise service.BadRequest("bad_request", "That file does not exist or is not a .zip file.",
+                                 "Choose the …_results.zip file the notebook saved.")
+    try:
+        await in_thread(gpus.read_results, Path(f), j.clip_id)
+    except gpus.GPUProviderError as e:
+        return err(400, e.err.code, e.err.message, e.err.action)
+    eng.run_job(j.id, results=Path(f))
+    return web.json_response(job_out(eng, j.id), status=202)
 
 
 @routes.post(f"/{API}/jobs/{{id}}/output")

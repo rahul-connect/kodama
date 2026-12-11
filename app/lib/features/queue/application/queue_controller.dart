@@ -7,6 +7,7 @@ import '../../../core/api/engine_api.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/bookmarks.dart';
+import '../../../core/platform/desktop.dart';
 import '../../../core/platform/notify.dart';
 
 part 'queue_controller.g.dart';
@@ -286,6 +287,33 @@ class Queue extends _$Queue {
   }
 
   void dismissError() => state = state.copyWith(clearError: true);
+
+  /// M8b manual GPU "Open the notebook": a fresh copy of this version's notebook, shown in Finder, and Colab opened
+  /// to upload it. Never a stored old copy (the engine writes it anew each time).
+  Future<void> openNotebook(Desktop desktop) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final nb = await api.notebook();
+      await desktop.showInFinder(nb.path);
+      await desktop.openUrl(nb.colabUrl);
+      state = state.copyWith(clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
+
+  /// M8b manual GPU "Bring back results…" (`POST /v1/jobs/{id}/results`).
+  Future<void> importResults(String id, String file) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _put(await api.importResults(id, file));
+      state = state.copyWith(clearError: true);
+    } on ApiError catch (e) {
+      state = state.copyWith(lastError: e);
+    }
+  }
 
   /// "Locate file…": the job's dubbed video is now at [file] (`POST /v1/jobs/{id}/output`).
   Future<void> locate(String id, String file) async {

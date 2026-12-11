@@ -12,12 +12,12 @@
 # A Developer ID certificate (M7) replaces it later with the same mechanism and adds notarization.
 #
 # Usage (sourced by build_release_mac.sh / install_dev_app.sh):  source signing.sh; kodama_sign <app or binary>...
-# KODAMA_SIGN_IDENTITY: the certificate's name (default "Kodama Local Signing", made by make_signing_cert.sh; CI
-# imports it from the repo secret MACOS_SIGN_P12). Without it the build is signed ad hoc, with a warning.
+# KODAMA_SIGN_IDENTITY: the certificate's name (default "Kodama Local Signing", made by make_signing_cert.sh on a
+# developer Mac). Without it the build is signed ad hoc, with a warning (the GitHub release builds are ad hoc).
 KODAMA_SIGN_IDENTITY="${KODAMA_SIGN_IDENTITY:-Kodama Local Signing}"
 
 kodama_identity() {
-  if security find-identity -p codesigning ${KODAMA_SIGN_KEYCHAIN:+"$KODAMA_SIGN_KEYCHAIN"} 2>/dev/null \
+  if security find-identity -p codesigning 2>/dev/null \
       | grep -q "\"$KODAMA_SIGN_IDENTITY\""; then
     echo "$KODAMA_SIGN_IDENTITY"
   else
@@ -35,6 +35,6 @@ kodama_sign() {
     echo "Signing with \"$id\" (stable: Keychain access survives updates)"
   fi
   for target in "$@"; do
-    codesign --force --deep --timestamp=none --sign "$id" ${KODAMA_SIGN_KEYCHAIN:+--keychain "$KODAMA_SIGN_KEYCHAIN"} "$target"
+    codesign --force --deep --timestamp=none --sign "$id" "$target"
   done
 }

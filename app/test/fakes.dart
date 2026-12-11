@@ -217,6 +217,28 @@ class FakeEngineApi implements EngineApi {
   final Map<String, String> logs = {};
 
   @override
+  Future<NotebookCopy> notebook() async {
+    calls.add('notebook');
+    return const NotebookCopy(
+        path: '/Users/me/Library/Application Support/Kodama/notebook/Kodama GPU worker 1.0.0.ipynb',
+        version: '1.0.0',
+        colabUrl: 'https://colab.research.google.com/#create=true');
+  }
+
+  @override
+  Future<Job> importResults(String id, String file) async {
+    calls.add('results $id $file');
+    if (!file.endsWith('_results.zip')) {
+      throw const ApiError('results_invalid', 'job.zip is not a results zip.',
+          'Use the <clip>_results.zip the notebook saved, not the job zip.');
+    }
+    final j = jobs[id]!
+      ..['state'] = 'dubbing'
+      ..['manual'] = null;
+    return Job.fromJson(j);
+  }
+
+  @override
   Future<Job> locateOutput(String id, String file) async {
     calls.add('locate $id $file');
     final trash = file.contains('/.Trash/');
@@ -524,11 +546,15 @@ class FakeEngineApi implements EngineApi {
   List<Map<String, dynamic>> voicesJson = [];
   Map<String, dynamic>? voicesNoteJson;
 
+  /// `series` / `characters` of GET /lines (the README screenshots use invented ones).
+  Map<String, dynamic> linesSeries = {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo'};
+  List<String> charactersJson = ['Kamogawa', 'Ippo', 'Aoki'];
+
   LinesInfo _lines() => LinesInfo.fromJson({
         'dubbed': true,
         'evaluated': true,
-        'series': {'id': 's_hajime-no-ippo', 'name': 'Hajime no Ippo'},
-        'characters': ['Kamogawa', 'Ippo', 'Aoki'],
+        'series': linesSeries,
+        'characters': charactersJson,
         'speakers': speakersJson,
         'voices': voicesJson,
         'voices_note': voicesNoteJson,
@@ -1038,6 +1064,11 @@ class FakeDesktop extends Desktop {
 
   @override
   Future<String?> pickDub() async => dub;
+
+  String? results;
+
+  @override
+  Future<String?> pickResults() async => results;
 
   @override
   Future<void> openUrl(String url) async => calls.add('url $url');

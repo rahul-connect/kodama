@@ -37,7 +37,7 @@ import sys
 import time
 from pathlib import Path
 
-FORMAT = 1  # bump when what goes into the archive changes (a new key everywhere: the next run rebuilds)
+FORMAT = 2  # bump when what goes into the archive changes (a new key everywhere: the next run rebuilds; 2: .kodama_ok)
 IN = os.environ.get("ENV_CACHE_IN", "")
 OUT = os.environ.get("ENV_CACHE_OUT", "")
 PREFIX = os.environ.get("ENV_CACHE_PREFIX", "colab")

@@ -1,8 +1,10 @@
-# Kodama release build for Windows (M7b, experimental; not yet tested on a real Windows PC):
-# build/dist/Kodama-Setup-windows.exe (Inno Setup 6).
-#   pwsh app/tool/build_release_windows.ps1      # needs flutter, uv, Inno Setup 6 (ISCC.exe)
+# Kodama release build for Windows (early; not yet tested on a real Windows PC):
+# build/dist/Kodama-Windows.zip (a Kodama folder: unzip anywhere, run Kodama.exe).
+#   pwsh app/tool/build_release_windows.ps1              # needs flutter, uv
+#   pwsh app/tool/build_release_windows.ps1 -Installer   # also Kodama-Setup-windows.exe (needs Inno Setup 6)
 # Like the macOS build, the app bundles the engine's source (+ uv.lock) and uv.exe; on first run it installs Python,
 # the engine's packages and ffmpeg into %APPDATA%\Kodama\runtime.
+param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
 $App = Split-Path $PSScriptRoot -Parent
 $Repo = Split-Path $App -Parent
@@ -46,10 +48,28 @@ if ($want.ToLower() -ne $got) { throw "uv checksum mismatch ($zipName)" }
 Expand-Archive $zip -DestinationPath (Join-Path $tmp 'x') -Force
 Copy-Item (Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter uv.exe | Select-Object -First 1).FullName $Bin
 
-# 4. The installer.
+# 4. The Visual C++ runtime DLLs Flutter's Windows runner needs, so the zip works without installing them.
+foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+  $src = Join-Path $env:WINDIR "System32\$dll"
+  if (Test-Path $src) { Copy-Item $src $Rel -Force } else { Write-Warning "$dll not found; users may need the VC++ runtime" }
+}
+
+# 5. The zip (stable name for releases/latest/download/Kodama-Windows.zip).
+New-Item -ItemType Directory -Force $Out | Out-Null
+$stage = Join-Path ([IO.Path]::GetTempPath()) 'kodama-zip'
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item $Rel (Join-Path $stage 'Kodama') -Recurse
+$zipOut = Join-Path $Out 'Kodama-Windows.zip'
+if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
+Compress-Archive -Path (Join-Path $stage 'Kodama') -DestinationPath $zipOut
+Remove-Item $stage -Recurse -Force
+Write-Host "Built: $zipOut"
+if (-not $Installer) { return }
+
+# 6. Optional: the installer.
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found: install it (choco install innosetup).' }
-New-Item -ItemType Directory -Force $Out | Out-Null
 & $iscc "/DAppVersion=$Version" "/DSourceDir=$Rel" "/DOutputDir=$Out" (Join-Path $PSScriptRoot 'windows/kodama.iss')
 if ($LASTEXITCODE) { throw 'ISCC failed' }
 Write-Host "Built: $(Join-Path $Out 'Kodama-Setup-windows.exe')"
