@@ -111,6 +111,9 @@ abstract class EngineApi {
 
   /// The user's words → proposed fixes, never saved.
   Future<Described> describe(String id, String text, {double? atS});
+
+  /// M7e part 2 "Ask Kodama": a proposal of concrete changes (video seconds); nothing saved or run.
+  Future<AskAnswer> ask(String id, String text, {List<double>? range, double? atS, bool allowLower = false});
   Future<List<LineVersion>> lineVersions(String id, int line);
 
   /// The voice of an earlier version (WAV bytes).
@@ -137,7 +140,10 @@ abstract class EngineApi {
 
   /// One change: `{"rename": {...}}`, `{"merge": {...}}` or `{"reference": {...}}`.
   Future<SeriesVoices> patchVoices(String id, Map<String, Object?> change);
-  Future<Uint8List> voiceSample(String id, String character);
+  Future<Uint8List> voiceSample(String id, String character, {List<String>? clips});
+
+  /// M7e "I don't like this voice": 2–3 other voices of [character] from the series library.
+  Future<VoiceAlternatives> voiceAlternatives(String id, String character);
   Future<Uint8List> clipAudio(String id, String clip);
   Future<List<SeriesName>> seriesNames(String id);
   Future<List<SeriesName>> setSeriesNames(String id, Map<String, String?> say);
@@ -372,6 +378,13 @@ class HttpEngineApi implements EngineApi {
       (d) => Described.fromJson(_map(d)));
 
   @override
+  Future<AskAnswer> ask(String id, String text, {List<double>? range, double? atS, bool allowLower = false}) => _call(
+      () => _dio.post('/jobs/$id/ask',
+          data: {'text': text, 'range': ?range, 'at_s': ?atS, if (allowLower) 'allow_lower': true},
+          options: Options(receiveTimeout: const Duration(minutes: 3))),
+      (d) => AskAnswer.fromJson(_map(d)));
+
+  @override
   Future<List<LineVersion>> lineVersions(String id, int line) => _call(() => _dio.get('/jobs/$id/lines/$line/versions'),
       (d) => [for (final v in (_map(d)['versions'] as List?) ?? const []) LineVersion.fromJson(_map(v))]);
 
@@ -435,8 +448,14 @@ class HttpEngineApi implements EngineApi {
       _call(() => _dio.patch('/series/$id/voices', data: change), (d) => SeriesVoices.fromJson(_map(d)));
 
   @override
-  Future<Uint8List> voiceSample(String id, String character) =>
-      _bytes('/series/$id/voices/${Uri.encodeComponent(character)}/sample');
+  Future<Uint8List> voiceSample(String id, String character, {List<String>? clips}) =>
+      _bytes('/series/$id/voices/${Uri.encodeComponent(character)}/sample'
+          '${clips == null ? '' : '?clips=${Uri.encodeQueryComponent(clips.join(','))}'}');
+
+  @override
+  Future<VoiceAlternatives> voiceAlternatives(String id, String character) => _call(
+      () => _dio.get('/series/$id/voices/${Uri.encodeComponent(character)}/alternatives'),
+      (d) => VoiceAlternatives.fromJson(_map(d)));
 
   @override
   Future<Uint8List> clipAudio(String id, String clip) => _bytes('/series/$id/clips/$clip/audio');

@@ -214,6 +214,25 @@ void main() {
           },
         };
       voicesApi(api);
+      api.askJson = [
+        {
+          'reply': "I'll redo Ippo's lines with more fire and fix how Aoki is said.",
+          'proposal': [
+            {'id': 0, 'type': 'lines', 'lines': [2], 'change': {'new_take': true, 'stronger_emotion': true, 'emotion': 'fierce'},
+             'label': 'Re-do 1 line of Ippo (0:08-0:12), sounding fierce'},
+            {'id': 1, 'type': 'name', 'name': 'Aoki', 'say': 'Ah-oh-kee', 'lines': [4],
+             'label': 'Say "Aoki" as "Ah-oh-kee" (whole series)'},
+            {'id': 2, 'type': 'voice', 'character': 'Ippo', 'lines': [2],
+             'label': 'Choose another voice for Ippo (whole series; 1 line here)'},
+          ],
+          'estimate': {'lines': 2, 'total_s': 540, 'setup_s': 350, 'summary': 'about 9 min on the GPU'},
+          'note': '',
+        },
+      ];
+      api.alternativesJson['Ippo'] = [
+        {'id': 'alt1', 'clips': ['c_i3'], 'seconds': 5.2, 'episode': 'Hajime_no_Ippo_New_Challenger_24', 'text': 'Okay, here I go.'},
+        {'id': 'alt2', 'clips': ['c_i4', 'c_i5'], 'seconds': 6.1, 'episode': 'Hajime_no_Ippo_Rising_02', 'text': "I won't lose!"},
+      ];
       final router = await pumpApp(tester, size, api: api, dark: dark);
       await tester.pumpAndSettle();
       router.go('/review/j_done');
@@ -245,6 +264,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       await capture(tester, '${label}_review_fixes');
+      // M7e part 2: Ask Kodama with a proposal, then the voice choice
+      await tester.tap(find.byKey(const Key('tab-ask')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('ask-field')), "Ippo sounds too calm, Aoki is said wrong, and I don't like Ippo's voice");
+      await tester.tap(find.byKey(const Key('ask-go')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_ask');
+      await tester.ensureVisible(find.byKey(const Key('ask-voice-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ask-voice-2')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_voice_choice');
+      await tester.tap(find.byKey(const Key('voice-close')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('toggle-panel')));
       await tester.pumpAndSettle();
       await capture(tester, '${label}_review_no_panel');

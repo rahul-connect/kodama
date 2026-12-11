@@ -133,24 +133,25 @@ void main() {
     expect(api.redubs.single, [1, 2, 3, 4]);
   });
 
-  testWidgets('describe the problem: proposals are confirmed first, only the ticked ones are added', (tester) async {
-    final api = demoApi();
+  testWidgets('Ask Kodama: proposals are confirmed first, only the ticked ones are added', (tester) async {
+    final api = demoApi()..askJson = [askAnswer];
     await pumpReview(tester, api);
-    await tapKey(tester, 'describe-open');
-    await tester.enterText(find.byKey(const Key('describe')), 'Ippo sounds bored, keep line 3, Aoki is said wrong');
-    await tapKey(tester, 'describe-go');
-    expect(api.quick.single, startsWith('describe Ippo sounds bored'));
-    expect(find.byKey(const Key('proposal-0')), findsOneWidget);
-    expect(find.byKey(const Key('proposal-name-Aoki')), findsOneWidget);
-    expect(find.byKey(const Key('describe-note')), findsOneWidget);
+    await tapKey(tester, 'ask-open');
+    await tester.enterText(find.byKey(const Key('ask-field')), 'Ippo sounds bored, keep line 3, Aoki is said wrong');
+    await tapKey(tester, 'ask-go');
+    expect(api.asked.single['text'], startsWith('Ippo sounds bored'));
+    expect(find.byKey(const Key('ask-item-0')), findsOneWidget);
+    expect(find.byKey(const Key('ask-item-2')), findsOneWidget);
+    expect(find.byKey(const Key('ask-note')), findsOneWidget);
     // nothing is a fix yet
     expect(find.byKey(const Key('pending-2')), findsNothing);
     expect(find.byKey(const Key('apply-bar')), findsNothing);
 
-    await tapKey(tester, 'proposal-1'); // untick "keep line 3"
+    await tapKey(tester, 'ask-item-1'); // untick "keep line 3"
     expect(find.text('Add 2 fixes'), findsOneWidget);
-    await tapKey(tester, 'describe-add');
-    expect(find.byKey(const Key('describe-box')), findsNothing);
+    await tapKey(tester, 'ask-add');
+    expect(find.byKey(const Key('ask-added')), findsOneWidget);
+    await tab(tester, 'lines');
     expect(find.byKey(const Key('pending-2')), findsOneWidget);
     expect(find.byKey(const Key('pending-3')), findsNothing);
     await openLine(tester, 2);
@@ -180,18 +181,34 @@ void main() {
 
   testWidgets('quick fixes at the minimum window size (1000×680): menu, form and describe fit', (tester) async {
     final size = Size(AppWindow.minSize.width - 200, AppWindow.minSize.height - 52);
-    await pumpReview(tester, demoApi(), size: size);
+    await pumpReview(tester, demoApi()..askJson = [askAnswer], size: size);
     await dragOver(tester, 2.0, 16.0);
     expect(text(tester, 'quick-what'), 'Lines 1–3 (3):');
     await tapKey(tester, 'quick-wrong_words');
     expect(find.byKey(const Key('quick-form')), findsOneWidget);
-    await tapKey(tester, 'describe-open');
-    await tester.enterText(find.byKey(const Key('describe')), 'Ippo sounds bored');
-    await tapKey(tester, 'describe-go');
-    expect(find.byKey(const Key('describe-add')), findsOneWidget);
+    await tapKey(tester, 'ask-open');
+    await tester.enterText(find.byKey(const Key('ask-field')), 'Ippo sounds bored');
+    await tapKey(tester, 'ask-go');
+    await tester.scrollUntilVisible(find.byKey(const Key('ask-add')), 80,
+        scrollable: find.descendant(of: find.byKey(const Key('ask-kodama')), matching: find.byType(Scrollable)).first);
+    expect(find.byKey(const Key('ask-add')), findsOneWidget);
+    await tab(tester, 'lines');
     await tapKey(tester, 'quick-cancel');
     await tapAt(tester, 52.0);
     await tapKey(tester, 'quick-wrong_emotion');
     expect(find.byKey(const Key('qemotion')), findsOneWidget);
   });
 }
+
+/// What Ask Kodama proposes for "Ippo sounds bored, keep line 3, Aoki is said wrong".
+const askAnswer = <String, dynamic>{
+  'reply': 'Here is what I would change.',
+  'proposal': [
+    {'id': 0, 'type': 'lines', 'lines': [2], 'change': {'new_take': true, 'stronger_emotion': true, 'emotion': 'excited'},
+     'label': 'Re-do 1 line of Ippo (0:07-0:12), sounding excited'},
+    {'id': 1, 'type': 'lines', 'lines': [3], 'change': {'skip': true}, 'label': 'Keep the original voice for 1 line'},
+    {'id': 2, 'type': 'name', 'name': 'Aoki', 'say': 'Ah-oh-kee', 'lines': [3], 'label': 'Say "Aoki" as "Ah-oh-kee" (whole series)'},
+  ],
+  'estimate': {'lines': 2, 'total_s': 300, 'setup_s': 120, 'summary': 'about 5 min'},
+  'note': 'Only the lines you named.',
+};

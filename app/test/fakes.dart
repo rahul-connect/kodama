@@ -623,6 +623,17 @@ class FakeEngineApi implements EngineApi {
     return described;
   }
 
+  /// M7e part 2: what Ask Kodama answers (the next one first), and what it was asked.
+  List<Map<String, dynamic>> askJson = [];
+  final List<Map<String, Object?>> asked = [];
+
+  @override
+  Future<AskAnswer> ask(String id, String text, {List<double>? range, double? atS, bool allowLower = false}) async {
+    asked.add({'text': text, 'range': range, 'at_s': atS, 'allow_lower': allowLower});
+    if (askJson.isEmpty) return const AskAnswer(note: 'No change found in that.');
+    return AskAnswer.fromJson(askJson.length > 1 ? askJson.removeAt(0) : askJson.first);
+  }
+
   @override
   Future<List<LineVersion>> lineVersions(String id, int line) async =>
       [for (final v in versionJson[line] ?? const <Map<String, dynamic>>[]) LineVersion.fromJson(v)];
@@ -751,14 +762,31 @@ class FakeEngineApi implements EngineApi {
       }
       final secs = cands.where((x) => pick.contains(x['id'])).fold<double>(0, (a, x) => a + (x['seconds'] as num));
       c['reference'] = {'clips': pick, 'seconds': secs, 'quality': secs >= 6 ? 'good' : secs >= 3 ? 'usable' : 'none', 'auto': clips == null};
+      c['locked'] = clips != null;
+    } else if (change['lock'] case final Map l) {
+      final c = find(l['character'] as String);
+      c['locked'] = l['locked'] == true;
+      (c['reference'] as Map)['auto'] = l['locked'] != true;
     }
     return SeriesVoices.fromJson(v);
   }
 
   @override
-  Future<Uint8List> voiceSample(String id, String character) async {
-    played.add('sample $character');
+  Future<Uint8List> voiceSample(String id, String character, {List<String>? clips}) async {
+    played.add(clips == null ? 'sample $character' : 'sample $character ${clips.join(',')}');
     return Uint8List.fromList([1, 2, 3]);
+  }
+
+  /// M7e: other voices per character ("I don't like this voice").
+  Map<String, List<Map<String, dynamic>>> alternativesJson = {};
+
+  @override
+  Future<VoiceAlternatives> voiceAlternatives(String id, String character) async {
+    calls.add('alternatives $character');
+    final c = ((libVoices[id]?['characters'] as List?) ?? const []).cast<Map<String, dynamic>>()
+        .where((x) => x['name'] == character).firstOrNull;
+    return VoiceAlternatives.fromJson(
+        {'character': character, 'alternatives': alternativesJson[character] ?? const [], 'locked': c?['locked'] == true});
   }
 
   @override

@@ -73,9 +73,9 @@ void main() {
     for (final t in ['lines', 'ask', 'fixes']) {
       expect(find.byKey(Key('tab-$t')), findsOneWidget);
     }
-    // Ask Kodama: a placeholder with the Kodama mark (no sparkles)
+    // Ask Kodama (M7e): the request box with the Kodama mark (no sparkles)
     await tab(tester, 'ask');
-    expect(find.byKey(const Key('ask-placeholder')), findsOneWidget);
+    expect(find.byKey(const Key('ask-field')), findsOneWidget);
     await tab(tester, 'fixes');
     expect(find.byKey(const Key('no-fixes')), findsOneWidget);
     await tab(tester, 'lines');

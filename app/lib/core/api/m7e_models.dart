@@ -146,3 +146,116 @@ class Explained {
 /// The series id the engine uses (`s_<slug>`), also for a series named on the add-video card but not saved yet.
 String seriesIdOf(String name) =>
     's_${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '')}';
+
+// ---------------------------------------------------------------- M7e part 2 (docs/API.md "M7e part 2")
+
+/// One proposed change of Ask Kodama: `lines` (PATCH fields in [change]), `name`, `style` or `voice`.
+class AskItem {
+  const AskItem({
+    required this.id,
+    required this.type,
+    required this.label,
+    this.lines = const [],
+    this.change = const {},
+    this.name,
+    this.say,
+    this.style,
+    this.character,
+  });
+
+  final int id;
+  final String type, label;
+  final List<int> lines;
+  final Map<String, Object?> change;
+  final String? name, say, character;
+  final TranslationStyle? style;
+
+  factory AskItem.fromJson(Map<String, dynamic> j) => AskItem(
+    id: (j['id'] as num?)?.toInt() ?? 0,
+    type: j['type'] as String? ?? 'lines',
+    label: j['label'] as String? ?? '',
+    lines: [for (final i in (j['lines'] as List?) ?? const []) (i as num).toInt()],
+    change: _m(j['change']).cast<String, Object?>(),
+    name: j['name'] as String?,
+    say: j['say'] as String?,
+    style: j['style'] is Map ? TranslationStyle.fromJson(_m(j['style'])) : null,
+    character: j['character'] as String?,
+  );
+}
+
+class AskRefusal {
+  const AskRefusal(this.message, this.suggestion);
+
+  final String message, suggestion;
+}
+
+/// `POST /v1/jobs/{id}/ask`: a proposal only; nothing is saved or run.
+class AskAnswer {
+  const AskAnswer({
+    this.reply = '',
+    this.proposal = const [],
+    this.estimate,
+    this.note = '',
+    this.refused,
+    this.provider,
+    this.bestUnavailable,
+    this.bestBusy = false,
+  });
+
+  final String reply, note;
+  final List<AskItem> proposal;
+  final RedubEstimate? estimate;
+  final AskRefusal? refused;
+  final String? provider;
+
+  /// The best model did not answer: the same choice as a waiting job (continue with [LlmChoice.next]).
+  final LlmChoice? bestUnavailable;
+
+  /// The best model did not answer and there is no other model to offer.
+  final bool bestBusy;
+
+  factory AskAnswer.fromJson(Map<String, dynamic> j) => AskAnswer(
+    reply: j['reply'] as String? ?? '',
+    proposal: [for (final p in (j['proposal'] as List?) ?? const []) AskItem.fromJson(_m(p))],
+    estimate: j['estimate'] is Map ? RedubEstimate.fromJson(_m(j['estimate'])) : null,
+    note: j['note'] as String? ?? '',
+    refused: j['refused'] is Map
+        ? AskRefusal(_m(j['refused'])['message'] as String? ?? '', _m(j['refused'])['suggestion'] as String? ?? '')
+        : null,
+    provider: j['provider'] as String?,
+    bestUnavailable: _m(j['best_unavailable'])['next'] is Map ? LlmChoice.fromJson(_m(j['best_unavailable'])) : null,
+    bestBusy: j['best_unavailable'] is Map && _m(j['best_unavailable'])['next'] is! Map,
+  );
+}
+
+/// One other voice of a character from the series library ("I don't like this voice").
+class VoiceAlternative {
+  const VoiceAlternative({required this.id, required this.clips, this.seconds = 0, this.episode = '', this.text = ''});
+
+  final String id;
+  final List<String> clips;
+  final double seconds;
+  final String episode, text;
+
+  factory VoiceAlternative.fromJson(Map<String, dynamic> j) => VoiceAlternative(
+    id: j['id'] as String,
+    clips: [for (final c in (j['clips'] as List?) ?? const []) c as String],
+    seconds: (j['seconds'] as num?)?.toDouble() ?? 0,
+    episode: j['episode'] as String? ?? '',
+    text: j['text'] as String? ?? '',
+  );
+}
+
+class VoiceAlternatives {
+  const VoiceAlternatives({required this.character, this.alternatives = const [], this.locked = false});
+
+  final String character;
+  final List<VoiceAlternative> alternatives;
+  final bool locked;
+
+  factory VoiceAlternatives.fromJson(Map<String, dynamic> j) => VoiceAlternatives(
+    character: j['character'] as String? ?? '',
+    alternatives: [for (final a in (j['alternatives'] as List?) ?? const []) VoiceAlternative.fromJson(_m(a))],
+    locked: j['locked'] == true,
+  );
+}

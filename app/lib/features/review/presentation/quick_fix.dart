@@ -7,7 +7,6 @@ import '../../../core/ui/brand.dart';
 import '../../voices/presentation/voice_tools.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
-import '../../../core/ui/tick_box.dart';
 import '../application/review_controller.dart';
 import '../data/dub_player.dart';
 
@@ -67,11 +66,11 @@ class QuickMenu extends StatelessWidget {
                 ),
             if (onDescribe != null)
               AppButton(
-                key: const Key('quick-describe'),
+                key: const Key('quick-ask'),
                 controlSize: ControlSize.small,
                 secondary: true,
                 onPressed: onDescribe,
-                child: const Text('Describe the problem…'),
+                child: const Text('Ask Kodama'),
               ),
           ]),
         ),
@@ -240,7 +239,15 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
             if (_tools)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: VoiceTools(seriesId: widget.state.lines.seriesId!, character: lines.first.character!),
+                child: VoiceTools(
+                  seriesId: widget.state.lines.seriesId!,
+                  character: lines.first.character!,
+                  jobId: widget.jobId,
+                  lineIds: [
+                    for (final l in widget.state.lines.lines)
+                      if (l.character == lines.first.character && !l.skip) l.id
+                  ],
+                ),
               ),
           ],
         ]);
@@ -353,199 +360,6 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
 }
 
 String _short(String s) => s.length <= 32 ? s : '${s.substring(0, 31)}…';
-
-/// "Describe the problem": the LLM turns the user's words into proposed fixes, shown for confirmation.
-class DescribeBox extends ConsumerStatefulWidget {
-  const DescribeBox({super.key, required this.jobId, required this.state, required this.atS, required this.onClose,
-      this.initial = ''});
-
-  final String jobId;
-  final ReviewState state;
-
-  /// What the box starts with, e.g. "From 0:13 to 0:16 (lines 3–5): ".
-  final String initial;
-
-  /// The player position (video seconds), sent along so "here" and "now" make sense.
-  final double? Function() atS;
-  final VoidCallback onClose;
-
-  @override
-  ConsumerState<DescribeBox> createState() => _DescribeBoxState();
-}
-
-class _DescribeBoxState extends ConsumerState<DescribeBox> {
-  late final _text = TextEditingController(text: widget.initial)
-    ..selection = TextSelection.collapsed(offset: widget.initial.length);
-  bool _busy = false;
-  Described? _got;
-  String? _error;
-  final Set<int> _offFix = {};
-  final Set<String> _offName = {};
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  Future<void> _ask() async {
-    final api = ref.read(engineApiProvider);
-    final q = _text.text.trim();
-    if (api == null || q.isEmpty) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-      _got = null;
-    });
-    try {
-      final d = await api.describe(widget.jobId, q, atS: widget.atS());
-      if (mounted) {
-        setState(() {
-          _got = d;
-          _offFix.clear();
-          _offName.clear();
-        });
-      }
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = '${e.message} ${e.action}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _add() {
-    final d = _got;
-    if (d == null) return;
-    final c = ref.read(reviewProvider(widget.jobId).notifier);
-    final fixes = <int, LineFix>{};
-    for (final (i, f) in d.fixes.indexed) {
-      if (_offFix.contains(i)) continue;
-      fixes[f.line] = (fixes[f.line] ?? const LineFix()).merge(LineFix.fromChange(f.change));
-    }
-    c.addFixes(fixes, names: {for (final n in d.names) if (!_offName.contains(n.name)) n.name: n.say});
-    setState(() {
-      _got = null;
-      _text.clear();
-    });
-    widget.onClose();
-  }
-
-  String _change(ProposedFix f) {
-    final c = f.change;
-    final l = widget.state.lines.lines.where((x) => x.id == f.line).firstOrNull;
-    final parts = <String>[
-      if (c['character'] != null) 'voice of ${c['character']}',
-      if (c['dub_text'] != null) '"${c['dub_text']}"',
-      if (c['skip'] == true) 'keep the original voice',
-      if (c['new_take'] == true) 'new take',
-      if (c['stronger_emotion'] == true) 'stronger emotion',
-      if (c['emotion'] != null) 'sounding ${c['emotion']}',
-      if (c['more_room'] == true) 'more room',
-    ];
-    return '#${f.line}${l?.character != null ? ' ${l!.character}' : ''} · ${fixKindText(f.kind)}: ${parts.join(', ')}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final dim = CupertinoColors.systemGrey;
-    final d = _got;
-    final chosen = d == null ? 0 : d.fixes.length - _offFix.length + d.names.length - _offName.length;
-    return Container(
-      key: const Key('describe-box'),
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: CupertinoColors.systemPurple.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CupertinoColors.systemPurple.withValues(alpha: 0.3)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Describe the problem', style: t.headline),
-        const SizedBox(height: 4),
-        MacosTextField(
-          key: const Key('describe'),
-          controller: _text,
-          maxLines: 3,
-          minLines: 1,
-          placeholder: 'e.g. Ippo sounds bored at 12:40, and Sendo\'s name is wrong',
-          onSubmitted: (_) => _ask(),
-        ),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          AppButton(
-            key: const Key('describe-go'),
-            controlSize: ControlSize.regular,
-            onPressed: _busy ? null : _ask,
-            child: Text(_busy ? 'Thinking…' : 'Suggest fixes'),
-          ),
-          AppButton(
-            key: const Key('describe-close'),
-            controlSize: ControlSize.regular,
-            secondary: true,
-            onPressed: widget.onClose,
-            child: const Text('Close'),
-          ),
-          Text('Nothing changes until you add the fixes you want.', style: t.caption1.copyWith(color: dim)),
-        ]),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: ErrorLine(_error!, key: const Key('describe-error')),
-          ),
-        if (d != null) ...[
-          const SizedBox(height: 8),
-          if (d.fixes.isEmpty && d.names.isEmpty) Text('No fixes found.', style: t.body),
-          for (final (i, f) in d.fixes.indexed)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: TickBox(
-                key: Key('proposal-$i'),
-                value: !_offFix.contains(i),
-                onChanged: (v) => setState(() => v ? _offFix.remove(i) : _offFix.add(i)),
-                label: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(_change(f), style: t.body),
-                  if (f.why.isNotEmpty) Text(f.why, style: t.caption1.copyWith(color: dim)),
-                ]),
-              ),
-            ),
-          for (final n in d.names)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: TickBox(
-                key: Key('proposal-name-${n.name}'),
-                value: !_offName.contains(n.name),
-                onChanged: (v) => setState(() => v ? _offName.remove(n.name) : _offName.add(n.name)),
-                label: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Say "${n.name}" as "${n.say}" (whole series)', style: t.body),
-                  if (n.why.isNotEmpty) Text(n.why, style: t.caption1.copyWith(color: dim)),
-                ]),
-              ),
-            ),
-          if (d.note.isNotEmpty) Text(d.note, key: const Key('describe-note'), style: t.caption1.copyWith(color: dim)),
-          if (d.fixes.isNotEmpty || d.names.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 8, children: [
-              AppButton(
-                key: const Key('describe-add'),
-                controlSize: ControlSize.regular,
-                onPressed: chosen == 0 ? null : _add,
-                child: Text('Add $chosen fix${chosen == 1 ? '' : 'es'}'),
-              ),
-              AppButton(
-                key: const Key('describe-dismiss'),
-                controlSize: ControlSize.regular,
-                secondary: true,
-                onPressed: () => setState(() => _got = null),
-                child: const Text('Dismiss'),
-              ),
-            ]),
-          ],
-        ],
-      ]),
-    );
-  }
-}
 
 /// Earlier versions of a line: listen, or make one the pending fix again.
 class LineVersions extends ConsumerStatefulWidget {

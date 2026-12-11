@@ -766,6 +766,42 @@ No language model, or it fails: `source: "plain"` with the job's own message and
 **Actions for Ask Kodama.** `GET /v1/actions` → `{"actions": [{"id", "method", "path", "description", "params"}]}`:
 `set_translation_style`, `redub_for_style`, `improve_lines`, `explain_failure` — each one documented request above.
 
+### M7e part 2: Ask Kodama and character voices
+
+**`POST /v1/jobs/{id}/ask`** `{"text", "range": [from_s, to_s]?, "at_s"?, "allow_lower"?}` (video seconds) → a
+**proposal**, nothing saved or run:
+```json
+{"reply": "I'll redo Takamura's lines in the fight with more fire.",
+ "proposal": [
+   {"id": 0, "type": "lines", "lines": [41, 42], "change": {"new_take": true, "emotion": "fierce", "stronger_emotion": true},
+    "label": "Re-do 2 lines of Takamura (5:00-5:12), sounding fierce"},
+   {"id": 1, "type": "name", "name": "Sendo", "say": "Sen-doh", "lines": [3, 9], "label": "Say \"Sendo\" as \"Sen-doh\" (whole series)"},
+   {"id": 2, "type": "style", "style": {"honorifics": "keep", ...}, "series": "Hajime no Ippo", "lines": [3], "label": "…"},
+   {"id": 3, "type": "voice", "character": "Ippo", "lines": [1, 4], "label": "Choose another voice for Ippo (whole series; 2 lines here)"}],
+ "estimate": {…as GET …/redub, for every line the proposal re-dubs…} | null,
+ "note": "" , "refused": {"message", "suggestion"} | null, "provider": "gemini-3.8-flash", "calls": 1,
+ "best_unavailable": null | {…as job.llm_choice…}}
+```
+The language model (the user's chain; a quality step, so the part-1 rule applies; `allow_lower: true` after the user
+picked "Use <next model>") can only use Kodama's fixed actions: `find_lines` (by time, character, text; results go
+back to it), `edit_line`, `set_character`, `change_voice`, `keep_original`, `set_pronunciation`, `set_style`,
+`redo_range`, `refuse`. Anything else is never run (a `note` says so). At most 3 LLM requests per request; a bigger
+one stops with a short `note`. `lines` changes use the PATCH line fields; the app adds the ticked items to its pending
+fixes (`style` = `PUT …/style` at Apply, then its lines re-dub; `voice` opens the voice choice below), and nothing runs
+until Apply fixes. Out of scope (scenes, music, downloads, chat): `refused` with the closest thing Kodama can do.
+`POST /v1/jobs/{id}/describe` (M5b) stays for older apps; the app no longer uses it.
+
+**Character voices (per series, every future episode).** `GET /v1/series/{id}/voices` characters have `locked`
+(the user chose or kept the reference). `GET /v1/series/{id}/voices/{character}/alternatives` →
+`{"character", "locked", "reference", "alternatives": [{"id", "clips", "seconds", "episode", "text", "score"}]}`:
+2–3 other voices of the character (the best clips of one episode each, not the current reference).
+`GET …/voices/{character}/sample?clips=c_1,c_2` → a WAV sample of those clips. Choosing one:
+`PATCH /v1/series/{id}/voices {"reference": {"character", "clips"}}` (locked from then on); "Keep this voice":
+`{"lock": {"character", "locked": true}}` pins the current reference, `false` returns to the automatic choice.
+A locked voice is shipped to the GPU with `always: true` and used for every line of that character (not only when
+the episode has < 4 s of its own speech). The app then offers the re-dub of the episode's lines of that character
+(`GET …/redub?line_ids=…` for the estimate).
+
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).
 

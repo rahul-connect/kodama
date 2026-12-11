@@ -18,6 +18,7 @@ import '../application/review_controller.dart';
 import '../data/dub_player.dart';
 import 'player_panel.dart';
 import 'quick_fix.dart';
+import 'ask_kodama.dart';
 import 'review_panel.dart';
 
 /// Watch a finished or partial dub and fix lines (PRODUCT_SPEC §5.4, §5.5).
@@ -77,7 +78,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
   String? _kind;
 
   /// "Describe the problem" is open with this text to start from.
-  String? _describe;
+  AskPrefill? _ask;
 
   /// The side panel: shown, and its width once the user has dragged its edge.
   bool _panel = true;
@@ -313,7 +314,8 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     final sel = _sel;
     if (sel == null) return;
     setState(() {
-      _describe = describePrefill(sel.from, sel.to, sel.ids);
+      _ask = askPrefill(sel.from, sel.to, sel.ids);
+      _panel = true;
       _sel = null;
       _kind = null;
     });
@@ -393,9 +395,11 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       onJump: _jump,
       onPlayLine: _playLine,
       atS: () => _player.positionNow.inMilliseconds / 1000,
-      describe: _describe,
-      onDescribe: (text) => setState(() => _describe = text),
-      onDescribeClose: () => setState(() => _describe = null),
+      ask: _ask,
+      onAsk: (p) => setState(() {
+        _ask = p;
+        _panel = true;
+      }),
       onQuick: _quickLine,
       quickForm: _sel != null && _kind != null
           ? QuickFixForm(
@@ -410,7 +414,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     );
 
     // a seek-bar quick fix or "Describe a problem" opens in the panel: show it
-    final panelOn = _panel || _sel != null && _kind != null || _describe != null;
+    final panelOn = _panel || _sel != null && _kind != null;
     return Focus(
       focusNode: _focus,
       autofocus: true,

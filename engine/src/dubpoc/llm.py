@@ -148,7 +148,7 @@ def chain(light: bool = False) -> list[tuple[str, str]]:
 # when the user allows it ("When the best model isn't available": ask / wait / continue, or a provider they picked
 # for this job). Every other step (speaker naming, the name list, checks) takes any model in the user's order.
 QUALITY_STEPS = {"dub script", "word-range fixes", "translate subtitles", "rewrite (Mac, for a GPU without keys)",
-                 "improve lines"}
+                 "improve lines", "ask kodama"}
 
 
 class BestUnavailable(RuntimeError):
@@ -245,7 +245,7 @@ def _max_tokens(n: int, out_per_item: int) -> int:
 def ask(step: str, items: list, render: Callable[[list], str], schema: type[BaseModel], list_field: str = "lines",
         system: str | None = None, temperature: float = 0.0, rounds: int = 1, out_per_item: int = 60,
         thinking: bool = False, skip: Callable[[str], bool] | None = None,
-        light: bool = False) -> tuple[BaseModel, str]:
+        light: bool = False, allow_lower: bool = False) -> tuple[BaseModel, str]:
     """Answer for all items, parsed as `schema`, and the provider that gave it.
     `skip(provider)` can rule a provider out (e.g. a weak one when a strong answer is cached).
     `light`: a simple step; Gemini flash-lite is asked first (see chain).
@@ -254,7 +254,7 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
     last: Exception | None = None
     if not chain():
         raise RuntimeError(f"{step}: no language model is set up (LLM_NONE)")
-    guard = step in QUALITY_STEPS and policy() != "continue"
+    guard = step in QUALITY_STEPS and policy() != "continue" and not allow_lower  # allow_lower: the user said so
     top = best_grade() if guard else None
     first = os.environ.get("DUBPOC_LLM_FIRST")
     lower: list[tuple[str, str]] = []  # held back: a lower grade than the best set-up model (M7e)

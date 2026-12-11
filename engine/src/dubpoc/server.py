@@ -1120,6 +1120,29 @@ async def post_improve(request: web.Request) -> web.Response:
     return web.json_response(job_out(eng, j.id), status=202)
 
 
+@routes.post(f"/{API}/jobs/{{id}}/ask")
+async def ask_kodama(request: web.Request) -> web.Response:
+    """M7e part 2 "Ask Kodama": a proposal of concrete changes (fixed actions only); nothing is saved or run."""
+    from .core import ask  # noqa: PLC0415
+
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    rng, at = b.get("range"), b.get("at_s")
+    if rng is not None and not (isinstance(rng, list) and len(rng) == 2
+                                and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rng)):
+        raise service.BadRequest("bad_request", "\"range\" must be [from_s, to_s].", "Send the picked time range or leave it out.")
+    if at is not None and (not isinstance(at, (int, float)) or isinstance(at, bool)):
+        raise service.BadRequest("bad_request", "\"at_s\" must be seconds.", "Send the player position, or leave it out.")
+    hist = eng.store.history(j.id)
+
+    def run(st: Store) -> dict:
+        return ask.ask(j, b.get("text"), rng, at, bool(b.get("allow_lower")),
+                       estimate=lambda ids: review.redub_estimate(j, ids, hist, st))
+
+    return web.json_response(await in_thread(_with_store, run))
+
+
 @routes.post(f"/{API}/jobs/{{id}}/explain")
 async def explain_job(request: web.Request) -> web.Response:
     """"What happened?" for a failed job: plain explanation + next steps (scrubbed log lines to the LLM, or the
@@ -1211,7 +1234,8 @@ async def style_redub(request: web.Request) -> web.Response:
     return web.json_response({"jobs": started}, status=202)
 
 
-# Actions Ask Kodama (M8, next milestone) can call: each is one documented API request (docs/API.md "Actions").
+# Documented API requests behind Kodama's actions (docs/API.md "Actions"); Ask Kodama itself (core/ask.py) only
+# proposes changes the app applies with these and the line / name requests after the user's OK.
 ACTIONS = [
     {"id": "set_translation_style", "method": "PUT", "path": "/v1/series/{series}/style",
      "description": "Change a series' translation style (honorifics drop|keep, register casual|formal, "
@@ -1530,7 +1554,7 @@ async def patch_voices(request: web.Request) -> web.Response:
     bad = service.BadRequest("bad_request", "Send one change: {\"rename\": {\"from\", \"to\"}}, "
                              "{\"merge\": {\"from\", \"into\"}} or {\"reference\": {\"character\", \"clips\"}}.",
                              "See docs/API.md, Voice library.")
-    keys = [k for k in ("rename", "merge", "reference") if k in b]
+    keys = [k for k in ("rename", "merge", "reference", "lock") if k in b]
     if len(keys) != 1 or not isinstance(b[keys[0]], dict):
         raise bad
     c = b[keys[0]]
@@ -1543,6 +1567,10 @@ async def patch_voices(request: web.Request) -> web.Response:
             if not isinstance(c.get("from"), str) or not isinstance(c.get("into"), str):
                 raise bad
             await in_thread(voicelib.merge, name, c["from"], c["into"])
+        elif keys[0] == "lock":  # M7e "Keep this voice" / unlock
+            if not isinstance(c.get("character"), str) or not isinstance(c.get("locked"), bool):
+                raise bad
+            await in_thread(voicelib.lock, name, c["character"], c["locked"])
         else:
             if not isinstance(c.get("character"), str) or "clips" not in c:
                 raise bad
@@ -1554,11 +1582,31 @@ async def patch_voices(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(_voices, name))
 
 
+@routes.get(f"/{API}/series/{{id}}/voices/{{character}}/alternatives")
+async def voice_alternatives(request: web.Request) -> web.Response:
+    """M7e "I don't like this voice": 2-3 other voices of the character from the series library."""
+    name = _series(request)
+    ch = request.match_info["character"]
+    try:
+        alts = await in_thread(voicelib.alternatives, name, ch)
+    except voicelib.NotFound as e:
+        raise _lib_error(e) from None
+    entry = next((v for v in await in_thread(voicelib.voices, name) if v["name"].lower() == ch.lower()
+                  or ch.lower() in (a.lower() for a in v["aliases"])), None)
+    return web.json_response({"character": entry["name"] if entry else ch, "alternatives": alts,
+                              "locked": bool(entry and entry["locked"]),
+                              "reference": entry["reference"] if entry else None})
+
+
 @routes.get(f"/{API}/series/{{id}}/voices/{{character}}/sample")
 async def voice_sample(request: web.Request) -> web.Response:
     name = _series(request)
+    clips = [c for c in request.query.get("clips", "").split(",") if c.strip()]  # M7e: an alternative's sample
     try:
-        y = await in_thread(voicelib.reference_audio, name, request.match_info["character"])
+        if clips:
+            y = await in_thread(voicelib.clips_audio, name, request.match_info["character"], clips)
+        else:
+            y = await in_thread(voicelib.reference_audio, name, request.match_info["character"])
     except voicelib.NotFound as e:
         raise _lib_error(e) from None
     if y is None:

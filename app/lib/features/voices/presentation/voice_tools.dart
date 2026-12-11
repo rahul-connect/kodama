@@ -11,6 +11,7 @@ import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../review/data/dub_player.dart';
+import '../voice_choice.dart';
 
 /// The saved voice of one character of a series (M6 voice library), reached only from Refine → Wrong voice:
 /// ▶ Sample, Rename, Merge with another character, and which clips the voice copies (Automatic by default).
@@ -20,10 +21,14 @@ String episodeText(String e) => e.replaceAll('_', ' ');
 String secs(double s) => '${s.toStringAsFixed(1)} s';
 
 class VoiceTools extends ConsumerStatefulWidget {
-  const VoiceTools({super.key, required this.seriesId, required this.character});
+  const VoiceTools({super.key, required this.seriesId, required this.character, this.jobId, this.lineIds = const []});
 
   final String seriesId;
   final String character;
+
+  /// M7e: the episode being reviewed and its lines of this character (re-dub offer after choosing a new voice).
+  final String? jobId;
+  final List<int> lineIds;
 
   @override
   ConsumerState<VoiceTools> createState() => _VoiceToolsState();
@@ -182,6 +187,9 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
             key: Key('voice-ref-${c.name}'),
             style: t.body,
           ),
+          if (c.locked)
+            Text('Kept for the series: new episodes always use this voice.',
+                key: Key('voice-locked-${c.name}'), style: t.caption1),
           if (c.warning != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -199,6 +207,26 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
                 icon: CupertinoIcons.play_fill,
                 onPressed: r.quality == 'none' ? null : () => _play((api) => api.voiceSample(widget.seriesId, c.name)),
                 child: const Text('Sample'),
+              ),
+              AppButton(
+                key: Key('dislike-${c.name}'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () async {
+                  await showVoiceChoice(context,
+                      seriesId: widget.seriesId, character: c.name, jobId: widget.jobId, lineIds: widget.lineIds);
+                  await _load();
+                },
+                child: const Text("I don't like this voice"),
+              ),
+              AppButton(
+                key: Key('lock-${c.name}'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: _busy || r.quality == 'none'
+                    ? null
+                    : () => _patch({'lock': {'character': c.name, 'locked': !c.locked}}),
+                child: Text(c.locked ? 'Choose automatically' : 'Keep this voice'),
               ),
               AppButton(
                 key: Key('rename-${c.name}'),

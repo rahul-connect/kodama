@@ -105,7 +105,13 @@ class ReviewState {
     this.applying = false,
     this.error,
     this.undo = const [],
+    this.styleFix,
+    this.styleLines = const [],
   });
+
+  /// M7e Ask Kodama: a new translation style for the series, saved at Apply; [styleLines] re-dub with it.
+  final TranslationStyle? styleFix;
+  final List<int> styleLines;
 
   /// `null` while the job has no video (e.g. it is being re-dubbed and was never finished).
   final MediaInfo? media;
@@ -139,11 +145,12 @@ class ReviewState {
       ...fixes.keys,
       ...lines.lines.where((l) => l.pending).map((l) => l.id),
       for (final n in names.where((n) => nameFixes.containsKey(n.name))) ...n.lines,
+      if (styleFix != null) ...styleLines,
     };
     return ids.toList()..sort();
   }
 
-  int get pendingCount => fixes.length + nameFixes.length + lines.lines.where((l) => l.pending && !fixes.containsKey(l.id)).length;
+  int get pendingCount => fixes.length + nameFixes.length + (styleFix == null ? 0 : 1) + lines.lines.where((l) => l.pending && !fixes.containsKey(l.id)).length;
 
   /// The line as the user will get it (with the local fix applied).
   ReviewLine view(ReviewLine l) {
@@ -183,6 +190,9 @@ class ReviewState {
     ApiError? error,
     bool clearError = false,
     List<FixSnapshot>? undo,
+    TranslationStyle? styleFix,
+    List<int>? styleLines,
+    bool clearStyle = false,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -196,6 +206,8 @@ class ReviewState {
         applying: applying ?? this.applying,
         error: clearError ? null : (error ?? this.error),
         undo: undo ?? this.undo,
+        styleFix: clearStyle ? null : (styleFix ?? this.styleFix),
+        styleLines: clearStyle ? const [] : (styleLines ?? this.styleLines),
       );
 
   /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
@@ -412,10 +424,37 @@ class Review extends _$Review {
     }
   }
 
+  /// M7e Ask Kodama: a translation style for the series as a pending fix (saved at Apply, never before).
+  void addStyle(TranslationStyle style, List<int> lines) {
+    final s = _s;
+    if (s == null) return;
+    state = AsyncData(s.copyWith(styleFix: style, styleLines: lines, clearError: true));
+    _estimate();
+  }
+
+  void dropStyle() {
+    final s = _s;
+    if (s == null) return;
+    state = AsyncData(s.copyWith(clearStyle: true));
+    _estimate();
+  }
+
   /// Send the fixes and start one re-dub of only the affected lines.
   Future<bool> apply() async {
     final s = _s, api = ref.read(engineApiProvider);
-    if (s == null || api == null || s.redubIds.isEmpty) return false;
+    if (s == null || api == null) return false;
+    if (s.redubIds.isEmpty) {
+      // only a style change that alters no line of this episode: save it, nothing to re-dub
+      if (s.styleFix == null || s.lines.seriesId == null) return false;
+      try {
+        await api.setSeriesStyle(s.lines.seriesId!, s.styleFix!);
+        state = AsyncData(s.copyWith(clearStyle: true, clearEstimate: true));
+        return true;
+      } on ApiError catch (e) {
+        state = AsyncData(s.copyWith(error: e));
+        return false;
+      }
+    }
     state = AsyncData(s.copyWith(applying: true, clearError: true));
     try {
       final ids = s.redubIds;
@@ -426,11 +465,12 @@ class Review extends _$Review {
       }
       var names = s.names;
       if (s.nameFixes.isNotEmpty) names = await api.setNames(jobId, s.nameFixes);
+      if (s.styleFix case final st? when s.lines.seriesId != null) await api.setSeriesStyle(s.lines.seriesId!, st);
       final job = await api.redub(jobId, ids);
       ref.read(queueProvider.notifier).put(job);
       state = AsyncData(s.copyWith(
           lines: lines, names: names, fixes: const {}, nameFixes: const {}, applying: false, clearEstimate: true,
-          undo: const []));
+          undo: const [], clearStyle: true));
       return true;
     } on ApiError catch (e) {
       // what was saved stays saved in the engine (shown as pending after a reload)

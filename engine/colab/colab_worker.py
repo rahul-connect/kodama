@@ -683,7 +683,9 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                 a, b = int(by_all[i]["place"] * SR), int(by_all[i]["place_end"] * SR)
                 save_flac(ldir / f"{i}.flac", vocals[a:b].mean(axis=1))
             own_s = sum(feats[i]["dur"] for i in c["bank_lines"])
-            lc = library_char(lib, c["name"]) if own_s < LIB_OWN_S else None
+            lc = library_char(lib, c["name"])
+            if lc and own_s >= LIB_OWN_S and not lc[1].get("always"):  # M7e: a voice the user chose / kept is always used
+                lc = None
             if lc and lc[1].get("file") and (job / "library" / lc[1]["file"]).exists():
                 f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}_library.wav"
                 shutil.copy2(job / "library" / lc[1]["file"], f)
@@ -691,7 +693,9 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                         "snr_db": lc[1].get("snr_db"), "source": "library", "library_character": lc[0],
                         "library_clips": lc[1].get("clips", []), "own_clean_s": round(own_s, 2),
                         "excluded_noisy": c.get("excluded_noisy", []), "excluded_other_voice": c.get("excluded_other_voice", [])}
-                log("spk", f"{c['name']}: {own_s:.1f} s of its own clean speech: the series' library reference ({bank['seconds']} s)")
+                log("spk", f"{c['name']}: " + ("the voice chosen for the series" if lc[1].get("always") else
+                                               f"{own_s:.1f} s of its own clean speech: the series' library reference")
+                    + f" ({bank['seconds']} s)")
                 h = file_hash(f)
             elif c["bank_lines"]:
                 f = vdir / f"{k + 1:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['name']).strip('_') or 'voice'}.wav"

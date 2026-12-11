@@ -11,13 +11,15 @@ import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
 import '../application/marks.dart';
 import '../application/review_controller.dart';
+import 'ask_kodama.dart';
 import 'quick_fix.dart';
 
-/// The side panel of Watch & review: tabs **Lines** · **Ask Kodama** (placeholder until the next milestone) ·
+/// The side panel of Watch & review: tabs **Lines** · **Ask Kodama** (M7e: requests in the user's own words) ·
 /// **Fixes (n)**. Lines: compact rows (time · character · English), a virtualised list that follows playback and
 /// keeps the current line in view; click a row to expand it (original subtitle, Original, Dub, Fix, Mark).
 /// Search and a filter (character, marked, AI suggests checking). Fixes: the pending fixes, the estimate and
-/// "Apply fixes". A quick fix picked on the seek bar, or "Describe a problem", opens above the tabs.
+/// "Apply fixes". A quick fix picked on the seek bar opens above the tabs; "Ask Kodama" from the seek bar or a
+/// line's Fix menu opens that tab, prefilled with the time range.
 class ReviewPanel extends ConsumerStatefulWidget {
   const ReviewPanel({
     super.key,
@@ -29,16 +31,14 @@ class ReviewPanel extends ConsumerStatefulWidget {
     required this.busy,
     this.quickForm,
     this.atS,
-    this.describe,
-    this.onDescribe,
-    this.onDescribeClose,
+    this.ask,
+    this.onAsk,
     this.onQuick,
   });
 
-  /// "Describe the problem" is open with this text to start from (null: closed).
-  final String? describe;
-  final ValueChanged<String>? onDescribe;
-  final VoidCallback? onDescribeClose;
+  /// Open Ask Kodama with this text and time range (a new object each time it is opened).
+  final AskPrefill? ask;
+  final ValueChanged<AskPrefill>? onAsk;
 
   /// A quick fix picked for one line (from its Fix menu or one of its flags).
   final void Function(ReviewLine line, String kind)? onQuick;
@@ -46,7 +46,7 @@ class ReviewPanel extends ConsumerStatefulWidget {
   /// The details of a seek-bar quick fix, shown above the tabs while open.
   final Widget? quickForm;
 
-  /// The player position (video seconds) for "Describe the problem".
+  /// The player position (video seconds) for Ask Kodama.
   final double? Function()? atS;
 
   final String jobId;
@@ -83,9 +83,20 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   /// `all`, `marked`, `ai` or `char:<name>`.
   String _filter = 'all';
   DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
+  final _askSession = AskSession();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.ask case final p?) {
+      _askSession.prefill(p);
+      _tab = PanelTab.ask;
+    }
+  }
 
   @override
   void dispose() {
+    _askSession.dispose();
     _scroll.dispose();
     _search.dispose();
     super.dispose();
@@ -94,6 +105,10 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   @override
   void didUpdateWidget(ReviewPanel old) {
     super.didUpdateWidget(old);
+    if (widget.ask case final p? when !identical(p, old.ask)) {
+      _askSession.prefill(p);
+      _tab = PanelTab.ask;
+    }
     if (old.current != widget.current && widget.current != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
     }
@@ -153,15 +168,15 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     widget.onJump(l);
   }
 
-  /// A choice in a line's Fix menu: a quick fix, 'edit' (the editor) or 'describe'.
+  /// A choice in a line's Fix menu: a quick fix, 'edit' (the editor) or 'describe' (Ask Kodama).
   void _choose(ReviewLine l, String choice) {
     setState(() {
       _fixMenu = null;
       _editing = choice == 'edit' ? l.id : null;
     });
-    if (choice == 'describe') {
+    if (choice == 'ask') {
       final off = widget.state.media?.lineOffsetS ?? 0;
-      widget.onDescribe?.call(describePrefill(l.start + off, l.end + off, [l.id]));
+      widget.onAsk?.call(askPrefill(l.start + off, l.end + off, [l.id]));
     } else if (choice != 'edit') {
       widget.onQuick?.call(l, choice);
     }
@@ -180,21 +195,12 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           onTab: (t) => setState(() => _tab = t),
         ),
         const SizedBox(height: 8),
-        if (widget.quickForm != null || widget.describe != null)
+        if (widget.quickForm != null)
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: (h * 0.45).clamp(90.0, 420.0)),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                ?widget.quickForm,
-                if (widget.describe != null)
-                  DescribeBox(
-                    key: ValueKey('describe-${widget.describe}'),
-                    jobId: widget.jobId,
-                    state: s,
-                    initial: widget.describe!,
-                    atS: widget.atS ?? () => null,
-                    onClose: widget.onDescribeClose ?? () {},
-                  ),
+                widget.quickForm!,
                 const SizedBox(height: 8),
               ]),
             ),
@@ -202,7 +208,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
         Expanded(
           child: switch (_tab) {
             PanelTab.lines => _lines(context, s, c, h),
-            PanelTab.ask => const AskKodamaPlaceholder(),
+            PanelTab.ask => AskKodamaTab(jobId: widget.jobId, state: s, session: _askSession, atS: widget.atS),
             PanelTab.fixes => FixesTab(state: s, busy: widget.busy, controller: c, onJump: widget.onJump),
           },
         ),
@@ -265,12 +271,12 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
             if (f != 'ai' && s.onlyFlagged) c.setOnlyFlagged(false);
           }),
         ),
-        if (s.lines.dubbed && widget.describe == null)
+        if (s.lines.dubbed)
           IconBtn(
-            key: const Key('describe-open'),
+            key: const Key('ask-open'),
             icon: CupertinoIcons.text_bubble,
-            tooltip: 'Describe a problem in your own words',
-            onPressed: () => widget.onDescribe?.call(''),
+            tooltip: 'Ask Kodama in your own words',
+            onPressed: () => setState(() => _tab = PanelTab.ask),
           ),
       ]),
       const SizedBox(height: 6),
@@ -410,30 +416,6 @@ class PanelTabs extends StatelessWidget {
         one(PanelTab.ask, 'Ask Kodama', const KodamaMark(size: 14)),
         one(PanelTab.fixes, fixes > 0 ? 'Fixes ($fixes)' : 'Fixes', const Icon(CupertinoIcons.pencil, size: 13)),
       ]),
-    );
-  }
-}
-
-/// "Ask Kodama": filled in the next milestone.
-class AskKodamaPlaceholder extends StatelessWidget {
-  const AskKodamaPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    return Center(
-      key: const Key('ask-placeholder'),
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const KodamaMark(size: 40),
-          const SizedBox(height: 10),
-          Text('Ask Kodama', style: t.headline),
-          const SizedBox(height: 4),
-          Text('Coming soon: ask about this video and its dub in your own words.',
-              textAlign: TextAlign.center, style: t.caption1),
-        ]),
-      ),
     );
   }
 }
@@ -794,7 +776,7 @@ class FixesTab extends StatelessWidget {
     final failed = [for (final l in s.lines.lines) if (l.failed && !ids.contains(l.id)) l];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
-        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty
+        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty && s.styleFix == null
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -819,6 +801,23 @@ class FixesTab extends StatelessWidget {
                       onTap: () => onJump(l),
                     ),
                 ],
+                if (s.styleFix case final st?)
+                  Row(children: [
+                    Expanded(
+                      child: _FixRow(
+                        key: const Key('fixrow-style'),
+                        what: 'Translation style: ${st.summary} (whole series)',
+                        onTap: null,
+                      ),
+                    ),
+                    IconBtn(
+                      key: const Key('fixrow-style-remove'),
+                      icon: CupertinoIcons.xmark,
+                      tooltip: 'Remove this fix',
+                      controlSize: ControlSize.small,
+                      onPressed: controller.dropStyle,
+                    ),
+                  ]),
                 for (final e in s.nameFixes.entries)
                   _FixRow(
                     key: Key('fixrow-name-${e.key}'),
@@ -1016,17 +1015,11 @@ class _FixMenu extends StatelessWidget {
           for (final k in quickKinds)
             if (k != 'keep_original' || !original.skip) b(k, fixKindText(k)),
           b('edit', 'Edit text, voice or names…'),
-          b('describe', 'Describe the problem…'),
+          b('ask', 'Ask Kodama'),
         ]),
       ]),
     );
   }
-}
-
-/// "From 0:13 to 0:16 (lines 3–5): " — what "Describe the problem" starts with for a picked stretch (video times).
-String describePrefill(double from, double to, List<int> ids) {
-  final what = ids.isEmpty ? '' : ids.length == 1 ? ' (line ${ids.first})' : ' (lines ${ids.first}–${ids.last})';
-  return (to - from).abs() < 0.05 ? 'At ${clock(from)}$what: ' : 'From ${clock(from)} to ${clock(to)}$what: ';
 }
 
 /// Text, character, keep original, how to say the names in this line.

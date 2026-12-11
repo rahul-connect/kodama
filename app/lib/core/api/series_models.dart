@@ -135,9 +135,13 @@ class VoiceCharacter {
     this.reference = const VoiceReference(),
     this.warning,
     this.candidates = const [],
+    this.locked = false,
   });
 
   final String name;
+
+  /// M7e: the user chose or kept this voice: new episodes never pick another one.
+  final bool locked;
   final List<String> aliases;
   final int clips;
   final int episodes;
@@ -155,6 +159,7 @@ class VoiceCharacter {
         reference: j['reference'] is Map ? VoiceReference.fromJson(_m(j['reference'])) : const VoiceReference(),
         warning: j['warning'] as String?,
         candidates: [for (final c in (j['candidates'] as List?) ?? const []) VoiceClip.fromJson(_m(c))],
+        locked: j['locked'] == true,
       );
 }
 

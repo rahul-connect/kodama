@@ -87,11 +87,11 @@ void main() {
     expect(find.byKey(const Key('ainote-2-0')), findsOneWidget);
   });
 
-  testWidgets('Fix… menu: every quick fix, the editor, and Describe prefilled with the line\'s time', (tester) async {
+  testWidgets('Fix… menu: every quick fix, the editor, and Ask Kodama prefilled with the line\'s time', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
     await tapKey(tester, 'fix-3');
-    for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion', 'keep_original', 'edit', 'describe']) {
+    for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion', 'keep_original', 'edit', 'ask']) {
       expect(find.byKey(Key('fixmenu-3-$k')), findsOneWidget, reason: k);
     }
     await tapKey(tester, 'fixmenu-3-wrong_emotion');
@@ -99,25 +99,26 @@ void main() {
     await tapKey(tester, 'quick-cancel');
 
     await tapKey(tester, 'fix-3');
-    await tapKey(tester, 'fixmenu-3-describe');
-    expect(fieldText(tester, 'describe'), 'From 0:13 to 0:16 (line 3): '); // line 3: 12.0-14.5 + 1.2 s offset
-    await tester.enterText(find.byKey(const Key('describe')), '${fieldText(tester, 'describe')}Ippo sounds bored');
-    await tapKey(tester, 'describe-go');
-    expect(api.quick.single, startsWith('describe From 0:13 to 0:16 (line 3): Ippo sounds bored'));
+    await tapKey(tester, 'fixmenu-3-ask');
+    expect(fieldText(tester, 'ask-field'), 'From 0:13 to 0:16 (line 3): '); // line 3: 12.0-14.5 + 1.2 s offset
+    await tester.enterText(find.byKey(const Key('ask-field')), '${fieldText(tester, 'ask-field')}Ippo sounds bored');
+    await tapKey(tester, 'ask-go');
+    expect(api.asked.single['text'], 'From 0:13 to 0:16 (line 3): Ippo sounds bored');
+    expect(api.asked.single['range'], [13.2, 15.7]);
   });
 
-  testWidgets('timeline: Describe the problem from a drag or a click, prefilled with the time range', (tester) async {
+  testWidgets('timeline: Ask Kodama from a drag or a click, prefilled with the time range', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
     await dragOver(tester, 3.0, 7.0);
-    await tapKey(tester, 'quick-describe');
+    await tapKey(tester, 'quick-ask');
     expect(find.byKey(const Key('quick-menu')), findsNothing);
-    expect(fieldText(tester, 'describe'), 'From 0:03 to 0:07 (lines 1–2): ');
-    await tapKey(tester, 'describe-close');
+    expect(fieldText(tester, 'ask-field'), 'From 0:03 to 0:07 (lines 1–2): ');
+    expect(find.byKey(const Key('ask-range')), findsOneWidget);
 
-    await tapAt(tester, 30.0); // no line there: describing still works
-    await tapKey(tester, 'quick-describe');
-    expect(fieldText(tester, 'describe'), 'From 0:30 to 0:30: ');
+    await tapAt(tester, 30.0); // no line there: asking still works
+    await tapKey(tester, 'quick-ask');
+    expect(fieldText(tester, 'ask-field'), 'From 0:30 to 0:30: ');
   });
 
   testWidgets('speakers not identified / no good voice reference: a clear warning above the lines', (tester) async {
@@ -156,9 +157,9 @@ void main() {
     await pumpReview(tester, api, size: size);
     expect(find.byKey(const Key('speaker-warning')), findsOneWidget);
     await tapKey(tester, 'fix-2');
-    await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));
-    await tapKey(tester, 'fixmenu-2-describe');
-    expect(find.byKey(const Key('describe-box')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('fixmenu-2-ask')));
+    await tapKey(tester, 'fixmenu-2-ask');
+    expect(find.byKey(const Key('ask-kodama')), findsOneWidget);
   });
 
   group('clip length: the second field is an end time (with a colon) or seconds', () {

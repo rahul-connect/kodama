@@ -232,6 +232,84 @@ def set_reference(series: str, character: str, clips: list[str] | None) -> None:
     save(lib)
 
 
+# ------------------------------------------------------------------ M7e: other voices, lock
+ALT_MAX = 3
+ALT_S = 6.0  # seconds of speech per alternative (one or a few clips, one episode)
+
+
+def alternatives(series: str, character: str, n: int = ALT_MAX) -> list[dict]:
+    """2-3 other voices of a character from the series library: each the best clips of ONE episode (a voice can
+    sound different per episode), not the current reference; best first. [{"id", "clips", "seconds", "episode",
+    "text", "score"}]."""
+    lib = load(series)
+    name = canonical(lib, character)
+    if not name:
+        raise NotFound("character_not_found", character)
+    a = analyse(lib)[name]
+    current = {r["clip"]["id"] for r in a["chosen"]}
+    groups: dict[str, list[dict]] = {}
+    for r in a["ranked"]:
+        if r["other"] or r["clip"]["seconds"] < cb.MIN_LINE_S:
+            continue
+        groups.setdefault(r["clip"].get("stem") or r["clip"]["episode"], []).append(r)
+    out = []
+    for ep, rs in sorted(groups.items(), key=lambda kv: -kv[1][0]["q"]):
+        pick, total = [], 0.0
+        for r in rs:
+            if total >= ALT_S:
+                break
+            pick.append(r)
+            total += r["clip"]["seconds"]
+        ids = [r["clip"]["id"] for r in pick]
+        if set(ids) <= current:
+            continue
+        out.append({"id": f"alt{len(out) + 1}", "clips": ids, "seconds": round(total, 1), "episode": ep,
+                    "text": pick[0]["clip"].get("text", ""), "score": pick[0]["score"]})
+        if len(out) >= n:
+            break
+    if len(out) < 2:  # one episode only: different clips of it
+        rest = [r for r in a["ranked"] if not r["other"] and r["clip"]["id"] not in current
+                and all(r["clip"]["id"] not in o["clips"] for o in out)]
+        for r in rest[: n - len(out)]:
+            out.append({"id": f"alt{len(out) + 1}", "clips": [r["clip"]["id"]], "seconds": r["clip"]["seconds"],
+                        "episode": r["clip"].get("stem") or r["clip"]["episode"], "text": r["clip"].get("text", ""),
+                        "score": r["score"]})
+    return out
+
+
+def clips_audio(series: str, character: str, clips: list[str], sr: int = REF_SR) -> np.ndarray:
+    """A short sample of these clips of the character (what an alternative would sound like)."""
+    lib = load(series)
+    name = canonical(lib, character)
+    if not name:
+        raise NotFound("character_not_found", character)
+    by = {x["id"]: x for x in lib["characters"][name]["clips"]}
+    missing = [k for k in clips if k not in by]
+    if missing:
+        raise NotFound("clip_not_found", missing[0])
+    pieces = [load_audio(lib_dir(series) / by[k]["file"], sr) for k in clips]
+    return cb.assemble_bank([p for p in pieces if len(p)], sr)[: int(10.5 * sr)]
+
+
+def lock(series: str, character: str, locked: bool) -> list[str] | None:
+    """"Keep this voice": pin the clips of the current reference, so new episodes never pick another one (and the
+    GPU uses it for every line of the character). Unlocking returns to the automatic choice."""
+    lib = load(series)
+    name = canonical(lib, character)
+    if not name:
+        raise NotFound("character_not_found", character)
+    c = lib["characters"][name]
+    if not locked:
+        c["reference"] = None
+    else:
+        chosen = [r["clip"]["id"] for r in analyse(lib)[name]["chosen"]]
+        if not chosen:
+            raise ValueError("There is no voice of this character to keep yet.")
+        c["reference"] = chosen
+    save(lib)
+    return c["reference"]
+
+
 # ------------------------------------------------------------------ choosing
 def _unit(e) -> np.ndarray:
     v = np.asarray(e, dtype=np.float64)
@@ -329,7 +407,7 @@ def voices(series: str) -> list[dict]:
         ref = {"clips": [r["clip"]["id"] for r in a["chosen"]], "seconds": a["seconds"],
                "quality": quality(a["seconds"]) if a["chosen"] else "none", "auto": a["auto"]}
         inref = set(ref["clips"])
-        out.append({"name": n, "aliases": c.get("aliases", []), "clips": len(c["clips"]),
+        out.append({"name": n, "aliases": c.get("aliases", []), "clips": len(c["clips"]), "locked": bool(c.get("reference")),
                     "episodes": len({x.get("stem") or x["episode"] for x in c["clips"]}),
                     "seconds": round(sum(x["seconds"] for x in c["clips"]), 1), "reference": ref, "warning": a["warning"],
                     "candidates": [{"id": r["clip"]["id"], "seconds": r["clip"]["seconds"], "text": r["clip"].get("text", ""),
@@ -462,6 +540,8 @@ def ship(series: str, job: Path) -> int:
              "centroid": [round(float(v), 4) for v in a["centroid"]] if a["centroid"] is not None else None,
              "file": None, "seconds": 0.0, "clips": [r["clip"]["id"] for r in a["chosen"]],
              "snr_db": round(float(np.mean([r["clip"]["snr_db"] for r in a["chosen"]])), 1) if a["chosen"] else None}
+        if c.get("reference") and a["chosen"]:
+            e["always"] = True  # M7e: the user chose / kept this voice: the GPU uses it for every line of the character
         if a["chosen"]:
             y = reference_audio(series, name)
             if y is not None and len(y):

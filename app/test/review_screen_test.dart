@@ -189,7 +189,7 @@ void main() {
     await openLine(tester, 2);
     await tester.tap(find.byKey(const Key('fix-2')));
     await settle(tester);
-    await tester.ensureVisible(find.byKey(const Key('fixmenu-2-describe')));
+    await tester.ensureVisible(find.byKey(const Key('fixmenu-2-ask')));
     await settle(tester);
     expect(find.byKey(const Key('fixmenu-2-wrong_voice')), findsOneWidget);
     await tester.tap(find.byKey(const Key('fixmenu-2-edit')));
