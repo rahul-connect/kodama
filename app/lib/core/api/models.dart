@@ -780,8 +780,13 @@ class EnvCache {
 
 final _tagWords = RegExp(
     r'\b(?:\d{3,4}p|4K|UHD|BD|BDRip|Blu-?Ray|WEB(?:-?DL|-?Rip)?|HDTV|DVD(?:Rip)?|AV1|HEVC|AVC|x26[45]|H ?26[45]|'
-    r'AAC(?: ?2 ?0)?|FLAC|Opus|AC3|E-?AC-?3|DTS|10 ?bit|8 ?bit|Hi10P?|Dual[ -]Audio|Multi[ -]?Subs?|REPACK|Uncensored)\b',
+    r'AAC(?: ?2 ?0)?|FLAC|Opus|AC3|E-?AC-?3|DTS|10 ?bit|8 ?bit|Hi10P?|Dual[ -]Audio|Multi[ -]?Subs?|REPACK|Uncensored|'
+    r'PROPER|iNTERNAL|WEBRip|HDR(?:10)?|DDP?(?: ?\d(?: \d)?)?|[MEH]Subs?|Subbed|AMZN|DSNP|HIDIVE|ToonsHub|Erai-raws|'
+    r'SubsPlease|Judas|EMBER|ASW|Yameii|VARYG)\b',
     caseSensitive: false);
+
+/// Short release words that are only tags in capitals ("CR", "KOR"), so "Cr" or "Nf" inside a title stay.
+final _capsTags = RegExp(r'\b(?:CR|NF|ADN|KOR|JPN|JAP|ENG|CHI|SPA|FRE|GER|ITA|POR|RUS|ARA)\b');
 
 /// A video's name in words: "[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6]" → "Grand Blue · S01E01".
 /// Release groups and hashes in brackets, codecs, resolutions and sources are dropped; an episode number
@@ -789,14 +794,22 @@ final _tagWords = RegExp(
 String cleanTitle(String stem) {
   var s = stem.replaceAll(RegExp(r'\[[^\]]*\]'), ' '); // [Trix], [BE5A9AD6], [Multi Subs]
   s = s.replaceAllMapped(RegExp(r'\(([^)]*)\)'), (m) => _tagWords.hasMatch(m[1]!) ? ' ' : m[0]!); // (BD 1080p AV1)
-  s = s.replaceAll(RegExp(r'[_.]+'), ' ').replaceAll(_tagWords, ' ');
+  s = s.replaceAll(RegExp(r'[_.]+'), ' ');
+  final tagged = _tagWords.hasMatch(s) || _capsTags.hasMatch(s);
+  s = s.replaceAll(_tagWords, ' ').replaceAll(_capsTags, ' ');
   s = s.replaceAll(RegExp(r'\b[0-9A-F]{8}\b'), ' '); // a CRC without brackets
   s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // a release group glued on with a dash at the end ("x264-GRP", "MSubs-ToonsHub"), only in a name with release tags
+  if (tagged) s = s.replaceAll(RegExp(r'(?:^|\s|(?<=\S))-[A-Za-z0-9]+$'), '').trim();
   s = s.replaceAll(RegExp(r'^[-–·\s]+|[-–·\s]+$'), '');
   final ep = RegExp(r'^(.*?)\s*-?\s*\b(S\d{1,2}\s?E\d{1,4})\b\s*-?\s*(.*)$', caseSensitive: false).firstMatch(s);
   if (ep != null && ep[1]!.isNotEmpty) {
     final code = ep[2]!.toUpperCase().replaceAll(' ', '');
-    return [ep[1]!, code, if (ep[3]!.isNotEmpty) ep[3]!].join(' · ');
+    final name = ep[1]!;
+    // the series name repeated after the episode code ("Tomb Raider King S01E12 Tomb Raider King")
+    var rest = ep[3]!.replaceAll(RegExp(RegExp.escape(name), caseSensitive: false), ' ');
+    rest = rest.replaceAll(RegExp(r'\s+'), ' ').replaceAll(RegExp(r'^[-–·\s]+|[-–·\s]+$'), '');
+    return [name, code, if (rest.isNotEmpty) rest].join(' · ');
   }
   final dash = RegExp(r'^(.+?)\s+-\s+(\d{1,4})(?:\s*-?\s*(.*))?$').firstMatch(s);
   if (dash != null) {

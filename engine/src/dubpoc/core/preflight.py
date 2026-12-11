@@ -408,9 +408,18 @@ def batch(videos: list[dict], provider: str | None = None, meter: Meter | None =
         when = f" until {quota.when(at, now)}" if at else ""
         note = (f"Language models: about {llm_need} requests are needed and {llm_left} are left today; "
                 f"some scripts wait{when}.")
+    q = meter.quota(provider) or {}
+    limit = float(q["limit"]) if q.get("unit") not in (None, "hours") and q.get("limit") else None
+    share = round(units / limit, 3) if limit and any_units else None
+    large = any_units and (units > LARGE_UNITS or (share or 0) > LARGE_SHARE)
     return {"videos": out, "total": {"gpu_minutes": gpu_min, "colab_units": round(units, 1) if any_units else None,
                                      "gpu_hours_left": left_h, "fits": fits_gpu and fits_llm, "limited_by": limited,
-                                     "text": " · ".join(parts), "llm_note": note}}
+                                     "text": " · ".join(parts), "llm_note": note,
+                                     "units_limit": limit, "units_share": share, "large": bool(large)}}
+
+
+LARGE_UNITS = 10.0  # a batch above this many compute units, or this share of the month, is "large" (the app asks)
+LARGE_SHARE = 0.10
 
 
 def gpus_name(provider: str | None) -> str:

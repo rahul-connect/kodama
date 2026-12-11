@@ -75,3 +75,55 @@ def test_the_route(tmp_path, monkeypatch):
             await c.close()
 
     asyncio.run(go())
+
+
+def test_a_large_batch_says_its_share_of_the_month(tmp_path, monkeypatch):
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "app"))
+    monkeypatch.setattr(preflight, "DATA_ROOT", tmp_path)
+    fake_probe(monkeypatch, {f"Ep {i}.mkv": 1440.0 for i in range(1, 40)} | {"Short.mkv": 120.0})
+    small = preflight.batch([{"file": str(tmp_path / "Short.mkv")}], "colab")["total"]
+    assert small["large"] is False and small["units_limit"] == 100.0 and 0 < small["units_share"] < 0.1
+    big = preflight.batch([{"file": str(tmp_path / f"Ep {i}.mkv")} for i in range(1, 40)], "colab")["total"]
+    assert big["large"] is True and big["colab_units"] > 10
+    assert abs(big["units_share"] - big["colab_units"] / 100) < 0.01
+    kaggle = preflight.batch([{"file": str(tmp_path / "Ep 1.mkv")}], "kaggle")["total"]
+    assert kaggle["units_limit"] is None and kaggle["large"] is False  # Kaggle counts hours
+
+
+def test_drafts_are_kept_in_the_job_database(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path / "app"))
+    there = tmp_path / "Ep 1.mkv"
+    there.write_bytes(b"x")
+    H = {"Authorization": "Bearer t"}
+    rows = [{"file": str(there), "choices": {"ticked": True, "clip": {"start": "1:45", "end": "3:45"}, "series": "X"}},
+            {"file": str(tmp_path / "gone.mkv"), "choices": {"subtitles_only": True}}]
+
+    async def go():
+        c = TestClient(TestServer(server.make_app(server.Engine("t"))))
+        await c.start_server()
+        try:
+            r = await c.get("/v1/drafts", headers=H)
+            assert (await r.json()) == {"drafts": []}
+            r = await c.put("/v1/drafts", headers=H, json={"drafts": rows})
+            got = (await r.json())["drafts"]
+            assert [d["file"] for d in got] == [str(there), str(tmp_path / "gone.mkv")]
+            assert got[0]["choices"]["clip"] == {"start": "1:45", "end": "3:45"} and got[0]["exists"] is True
+            assert got[1]["exists"] is False
+            r = await c.put("/v1/drafts", headers=H, json={"drafts": "x"})
+            assert r.status == 400
+        finally:
+            await c.close()
+        # a new engine (restart) reads the same list from jobs.db
+        c = TestClient(TestServer(server.make_app(server.Engine("t"))))
+        await c.start_server()
+        try:
+            r = await c.get("/v1/drafts", headers=H)
+            assert [d["file"] for d in (await r.json())["drafts"]] == [str(there), str(tmp_path / "gone.mkv")]
+            await c.put("/v1/drafts", headers=H, json={"drafts": rows[1:]})
+            assert len((await (await c.get("/v1/drafts", headers=H)).json())["drafts"]) == 1
+        finally:
+            await c.close()
+
+    asyncio.run(go())

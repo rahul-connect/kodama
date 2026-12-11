@@ -744,7 +744,7 @@ class _SpeakerNoticeState extends State<SpeakerNotice> {
     final voices = [for (final v in widget.info.voices) if (v.warning != null) v];
     final again = sp?.namedAgain ?? const <int>[];
     if ((sp == null || !sp.hasWarning) && voices.isEmpty && again.isEmpty) return const SizedBox.shrink();
-    final color = Brand.isDark ? Brand.warning : const Color(0xFFC77700);
+    final color = Brand.warningText;
     String? action = sp?.warningAction;
     if (sp != null && sp.quota && sp.retryAt != null) {
       final when = sp.retryAt!.isAfter(DateTime.now()) ? ' (${localTime(sp.retryAt!)})' : ' (in a moment)';
@@ -876,7 +876,7 @@ class FixesTab extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
                     child: Text("Couldn't dub these lines (${failed.length}), so they keep the original audio. "
                         'Open one and choose Fix to try again.',
-                        key: const Key('not-dubbed-head'), style: t.caption1.copyWith(color: Brand.warning)),
+                        key: const Key('not-dubbed-head'), style: t.caption1.copyWith(color: Brand.warningText)),
                   ),
                   for (final l in failed)
                     _FixRow(

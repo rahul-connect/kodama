@@ -146,7 +146,7 @@ class JobTile extends ConsumerWidget {
             else if (view.warning != null && j.state.isActive)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: Brand.warning)),
+                child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: Brand.warningText)),
               ),
             if (j.outputMissing)
               Padding(

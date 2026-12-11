@@ -12,11 +12,13 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/ui/brand.dart';
 import '../../../core/api/models.dart';
+import '../../../core/api/engine_api.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../../core/ui/near_tooltip.dart';
+import '../../../core/ui/app_alert.dart';
 import '../../../core/permissions/permissions.dart';
 import '../../../core/platform/notify.dart';
 import '../../settings/presentation/keychain_notice.dart';
@@ -82,9 +84,112 @@ class _QueueViewState extends ConsumerState<QueueView> {
   final Map<String, String> _lang = {};
   final Set<String> _force = {};
   final Set<String> _reconnected = {};
+  // the list is kept in the engine's job database (GET / PUT /v1/drafts): restored once, saved after every change
+  bool _restored = false;
+  final Set<String> _missing = {}; // moved or deleted: "File not found"
+  final Set<String> _anywayPending = {}; // "Dub anyway" saved; which kind is known once the source is checked
+  Timer? _saveTimer;
+  EngineApi? _saveApi;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(engineApiProvider, (_, api) {
+      if (api != null) _connected(api);
+    }, fireImmediately: true);
+  }
+
+  /// An engine (first, or after a restart): restore the saved list once, afterwards hand it the current one.
+  Future<void> _connected(EngineApi api) async {
+    if (_restored) return _saveNow(api);
+    List<VideoDraft> saved;
+    try {
+      saved = await api.drafts();
+    } on ApiError {
+      return; // tried again with the next engine
+    }
+    if (!mounted || _restored) return;
+    final added = [..._staged]; // added while the list was loading: after the saved ones
+    setState(() {
+      _staged
+        ..clear()
+        ..addAll([for (final d in saved) d.file, ...added.where((f) => !saved.any((d) => d.file == f))]);
+      for (final d in saved) {
+        _apply(d);
+      }
+    });
+    _restored = true;
+    for (final d in saved) {
+      if (d.exists) {
+        _guessSeries(d.file);
+        _restoreSource(d.file);
+      }
+    }
+    if (added.isNotEmpty) _saveNow(api);
+    _estimateSoon();
+  }
+
+  /// A saved row's choices back on the row.
+  void _apply(VideoDraft d) {
+    final f = d.file;
+    if (!d.exists) _missing.add(f);
+    if (!d.ticked) _off.add(f);
+    if (d.clipStart != null) {
+      _clipOn.add(f);
+      _ctl(_startC, f).text = d.clipStart!;
+      _ctl(_endC, f).text = d.clipEnd ?? '';
+    }
+    if (d.subtitlesOnly) _subs.add(f);
+    if (d.language != null) _lang[f] = d.language!;
+    if (d.audioTrack != null) _track[f] = d.audioTrack!;
+    if (d.series != null) _chosen[f] = d.series!;
+    if (d.dubAnyway) _anywayPending.add(f);
+  }
+
+  Future<void> _restoreSource(String f) async {
+    await _checkSource(f);
+    if (!mounted || _source[f] == null) return;
+    if (_anywayPending.remove(f)) {
+      setState(() => _hasEnglishAudio(f) ? _englishOk.add(f) : _force.add(f));
+    }
+    if (_track[f] != null || _lang[f] != null || _force.contains(f)) await _replan(f);
+  }
+
+  List<VideoDraft> get _drafts => [
+        for (final f in _staged)
+          VideoDraft(
+            f,
+            ticked: !_off.contains(f),
+            clipStart: _clipOn.contains(f) ? _ctl(_startC, f).text : null,
+            clipEnd: _clipOn.contains(f) ? _ctl(_endC, f).text : null,
+            subtitlesOnly: _subs.contains(f),
+            language: _lang[f],
+            audioTrack: _track[f],
+            series: _chosen[f],
+            dubAnyway: _force.contains(f) || _englishOk.contains(f) || _anywayPending.contains(f),
+          ),
+      ];
+
+  void _saveSoon() {
+    if (!_restored) return;
+    _saveApi = ref.read(engineApiProvider);
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 300), () => _saveNow(_saveApi));
+  }
+
+  Future<void> _saveNow(EngineApi? api) async {
+    _saveTimer?.cancel();
+    if (api == null || !_restored) return;
+    try {
+      await api.putDrafts(_drafts);
+    } on ApiError {
+      // saved again with the next change or the next engine
+    }
+  }
 
   @override
   void dispose() {
+    if (_saveTimer?.isActive ?? false) _saveNow(_saveApi); // leaving the screen: nothing typed is lost
     for (final c in [..._startC.values, ..._endC.values]) {
       c.dispose();
     }
@@ -163,7 +268,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
   }
 
   /// The row is ticked: it goes into this run.
-  bool _usable(String f) => _possible(f) && !_off.contains(f);
+  bool _usable(String f) => !_missing.contains(f) && _possible(f) && !_off.contains(f);
 
   TextEditingController _ctl(Map<String, TextEditingController> m, String f) =>
       m.putIfAbsent(f, () => TextEditingController()..addListener(_estimateSoon));
@@ -176,8 +281,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
     return d == null ? null : (st, d);
   }
 
-  /// Ask the engine for the list's estimate a moment after the last change.
+  /// A change on the list: save it and ask the engine for the estimate a moment after the last change.
   void _estimateSoon() {
+    _saveSoon();
     _estTimer?.cancel();
     _estTimer = Timer(const Duration(milliseconds: 350), _estimate);
   }
@@ -227,6 +333,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         final name = _seriesPick == _newChoice ? _newSeries.text.trim() : _seriesPick;
         if (name != null && name.isNotEmpty) _chosen[f] = name;
         _editing = null;
+        _estimateSoon();
       });
 
   Future<void> _stage(Iterable<String> paths) async {
@@ -282,6 +389,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
           '(e.g. 1:45) and an end time (e.g. 3:45) or a length in seconds (e.g. 120).');
       return;
     }
+    if (!await _confirmLarge() || !mounted) return;
     setState(() => _busy = true);
     // one request per series, clip, mode and choice of track / language / Dub anyway
     final groups = <String, (JobOptions, List<String>)>{};
@@ -337,6 +445,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
     _off.remove(f);
     _englishOk.remove(f);
     _rowEst.remove(f);
+    _missing.remove(f);
+    _anywayPending.remove(f);
   }
 
   void _remove(String f) {
@@ -556,9 +666,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
         for (final (i, f) in _staged.indexed) ...[
           if (i > 0) Container(height: 1, margin: const EdgeInsets.symmetric(vertical: 7), color: Brand.border),
           _titleRow(t, i, f),
-          if (!(_source[f]?.kodamaJob?.known ?? false)) _optionsLine(t, i, f),
-          _sourceLine(t, i, f),
-          if (!(_source[f]?.kodamaJob?.known ?? false)) _seriesLine(t, i, f),
+          if (_missing.contains(f))
+            _missingLine(t, i, f)
+          else ...[
+            if (!(_source[f]?.kodamaJob?.known ?? false)) _optionsLine(t, i, f),
+            _sourceLine(t, i, f),
+            if (!(_source[f]?.kodamaJob?.known ?? false)) _seriesLine(t, i, f),
+          ],
           if (_editing == f) _seriesEditor(t, f),
         ],
         if (_setupBlocker(prefs) case final why?) ...[
@@ -608,9 +722,10 @@ class _QueueViewState extends ConsumerState<QueueView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_total!.text, key: const Key('total-estimate'), style: t.body),
+                        Text(_totalText(_total!), key: const Key('total-estimate'),
+                            style: t.body.copyWith(color: _total!.large ? Brand.warningText : null)),
                         if (_total!.llmNote case final n?)
-                          Text(n, key: const Key('llm-note'), style: t.caption1.copyWith(color: Brand.warning)),
+                          Text(n, key: const Key('llm-note'), style: t.caption1.copyWith(color: Brand.warningText)),
                       ],
                     ),
                 ],
@@ -631,6 +746,48 @@ class _QueueViewState extends ConsumerState<QueueView> {
     ),
   );
 
+  /// The total; a large batch also says its share of the month ("18.2 Colab units · about 18% of this month's 100").
+  String _totalText(BatchEstimate e) {
+    final share = e.shareText;
+    if (!e.large || share == null) return e.text;
+    return '${e.text.replaceFirst(' · fits today\'s limit', '')} · $share';
+  }
+
+  /// A large batch (more than 10 Colab units or 10 % of the month): ask once before dubbing.
+  Future<bool> _confirmLarge() async {
+    final e = _total;
+    if (e == null || !e.large) return true;
+    final pct = e.unitsShare == null ? null : (e.unitsShare! * 100).round();
+    final ok = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (c) => AppAlertDialog(
+        appIcon: const KodamaMark(size: 56),
+        title: const Text('A large batch'),
+        message: Text(
+          pct == null
+              ? 'This uses about ${e.colabUnits?.toStringAsFixed(1) ?? 'many'} Colab units. Dub anyway?'
+              : 'This uses about $pct% of your monthly Colab units. Dub anyway?',
+          key: const Key('large-question'),
+          textAlign: TextAlign.center,
+        ),
+        primaryButton: PushButton(
+          key: const Key('large-dub'),
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.of(c).pop(true),
+          child: const Text('Dub anyway'),
+        ),
+        secondaryButton: PushButton(
+          key: const Key('large-cancel'),
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(c).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    return ok ?? false;
+  }
+
   String _actionLabel() {
     final n = _staged.where(_usable).length;
     if (n > 0 && _staged.where(_usable).every(_subs.contains)) {
@@ -642,7 +799,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
   /// ☑ "Tomb Raider King · S01E12" (the file name on hover) ✕. The tick says whether the row goes into this run;
   /// a row that asks "Dub anyway?" is unticked until the user says yes.
   Widget _titleRow(MacosTypography t, int i, String f) {
-    final tagged = _source[f]?.kodamaJob?.known ?? false;
+    final tagged = (_source[f]?.kodamaJob?.known ?? false) || _missing.contains(f);
     var title = cleanTitle(p.basenameWithoutExtension(f));
     if (title.isEmpty) title = p.basename(f);
     return Row(
@@ -684,6 +841,21 @@ class _QueueViewState extends ConsumerState<QueueView> {
       ],
     );
   }
+
+  /// The file was moved or deleted since it was added.
+  Widget _missingLine(MacosTypography t, int i, String f) => Padding(
+        padding: const EdgeInsets.only(left: 12, top: 2, bottom: 4),
+        child: Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          WarningLine('File not found. It was moved or deleted.', key: Key('missing-$i')),
+          AppButton(
+            key: Key('missing-remove-$i'),
+            controlSize: ControlSize.small,
+            secondary: true,
+            onPressed: () => _remove(f),
+            child: const Text('Remove'),
+          ),
+        ]),
+      );
 
   /// The user said "Dub anyway" (an English-only video: planned again with `force`).
   void _dubAnyway(String f) {
@@ -747,6 +919,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
           },
         ),
         if (_usable(f) && est != null && !est.failed) Text(est.text, key: Key('estimate-$i'), style: grey),
+        if (_usable(f) && !clip && !_subs.contains(f) && (est?.videoS ?? 0) > 3600)
+          Text('Over an hour: "Only a clip" uses fewer Colab units.', key: Key('clip-hint-$i'), style: grey),
       ]),
     );
   }
@@ -780,14 +954,14 @@ class _QueueViewState extends ConsumerState<QueueView> {
           if (s?.note != null && !blocked) Text(s!.note!, key: Key('source-note-$i'), style: grey),
           if (english)
             Text('This video already has English audio. Dub anyway?',
-                key: Key('english-audio-$i'), style: t.caption1.copyWith(color: Brand.warning)),
+                key: Key('english-audio-$i'), style: t.caption1.copyWith(color: Brand.warningText)),
           if (blocked)
             Text(
               _subs.contains(f)
                   ? 'Skipped: it already has English subtitles.'
                   : '${s.reason ?? 'It cannot be dubbed.'}${s.canSubtitle ? ' Choose "Only English subtitles" for that.' : ''}',
               key: Key('source-block-$i'),
-              style: t.caption1.copyWith(color: Brand.warning),
+              style: t.caption1.copyWith(color: Brand.warningText),
             ),
         ],
       ),
@@ -820,6 +994,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
               _lang[f] = v;
               if (v != 'en') _force.remove(f);
             });
+            _estimateSoon();
             _replan(f);
           },
         ),
@@ -840,17 +1015,20 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 _track[f] = v;
                 _lang.remove(f); // the language of the other track comes from its own speech
               });
+              _estimateSoon();
               _replan(f);
             },
           ),
         if (_asksDubAnyway(f))
-          TextBtn(
+          AppButton(
             key: Key('dub-anyway-$i'),
-            label: 'Dub anyway',
+            controlSize: ControlSize.small,
+            secondary: true,
             onPressed: () {
               setState(() => _dubAnyway(f));
               _estimateSoon();
             },
+            child: const Text('Dub anyway'),
           ),
       ]),
     );

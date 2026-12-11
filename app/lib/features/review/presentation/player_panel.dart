@@ -107,7 +107,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text('Dubbed up to ${clock(media.dubEndS!)}; the rest is still the original.',
-              key: const Key('partial-note'), style: t.caption1.copyWith(color: Brand.warning)),
+              key: const Key('partial-note'), style: t.caption1.copyWith(color: Brand.warningText)),
         ),
       const SizedBox(height: 4),
       LayoutBuilder(builder: (context, c) {

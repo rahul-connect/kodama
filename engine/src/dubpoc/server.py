@@ -1659,6 +1659,29 @@ async def guess_series(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(seriesmod.guess, f))
 
 
+def _drafts_out(eng: "Engine") -> dict:
+    return {"drafts": [{**d, "exists": Path(d["file"]).expanduser().is_file()} for d in eng.store.drafts()]}
+
+
+@routes.get(f"/{API}/drafts")
+async def get_drafts(request: web.Request) -> web.Response:
+    """The add-videos list (docs/API.md drafts)."""
+    return web.json_response(_drafts_out(request.app[ENGINE]))
+
+
+@routes.put(f"/{API}/drafts")
+async def put_drafts(request: web.Request) -> web.Response:
+    eng: Engine = request.app[ENGINE]
+    b = await body(request)
+    ds = b.get("drafts")
+    if not isinstance(ds, list) or not all(isinstance(d, dict) and isinstance(d.get("file"), str) and d["file"]
+                                           and isinstance(d.get("choices", {}), dict) for d in ds):
+        raise service.BadRequest("bad_request", "\"drafts\" must be a list of {\"file\": …, \"choices\": {…}}.",
+                                 "Send the whole add-videos list.")
+    eng.store.put_drafts(ds)
+    return web.json_response(_drafts_out(eng))
+
+
 @routes.post(f"/{API}/estimate")
 async def estimate_videos(request: web.Request) -> web.Response:
     """The pre-flight estimate of videos before they are added (docs/API.md `POST /v1/estimate`)."""

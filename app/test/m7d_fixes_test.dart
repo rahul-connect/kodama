@@ -23,7 +23,14 @@ void main() {
   test('clean titles from release file names', () {
     expect(cleanTitle('[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6]'), 'Grand Blue · S01E01');
     expect(cleanTitle('[SubsPlease] Frieren - 05 (1080p) [A1B2C3D4]'), 'Frieren · Episode 5');
-    expect(cleanTitle('Show.Name.S02E10.1080p.WEB-DL.x264-GRP'), 'Show Name · S02E10 · GRP');
+    expect(cleanTitle('Show.Name.S02E10.1080p.WEB-DL.x264-GRP'), 'Show Name · S02E10'); // the group goes too
+    expect(cleanTitle('Tomb Raider King S01E12 Tomb Raider King 1080p CR WEB-DL KOR MSubs-ToonsHub'),
+        'Tomb Raider King · S01E12');
+    expect(cleanTitle('Tomb.Raider.King.S01E12.1080p.CR.WEB-DL.AAC2.0.H.264.KOR.MSubs-ToonsHub'),
+        'Tomb Raider King · S01E12');
+    expect(cleanTitle('Solo.Leveling.S02E03.REPACK.1080p.AMZN.WEB-DL.DDP2.0.H.264-VARYG'), 'Solo Leveling · S02E03');
+    expect(cleanTitle('Black Clover S01E05 The Boy Who Was Cursed 1080p'), 'Black Clover · S01E05 · The Boy Who Was Cursed');
+    expect(cleanTitle('Spider-Man'), 'Spider-Man'); // no release tags: a dash stays
     expect(cleanTitle('Hajime_no_Ippo_S03E02'), 'Hajime no Ippo · S03E02');
     expect(cleanTitle('Hajime_no_Ippo_sample'), 'Hajime no Ippo sample');
     expect(cleanTitle('My Holiday (2019)'), 'My Holiday (2019)'); // a year is not a tag

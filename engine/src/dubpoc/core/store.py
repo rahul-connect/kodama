@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS review (
     job_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS drafts (
+    pos INTEGER NOT NULL, file TEXT PRIMARY KEY, choices TEXT NOT NULL, updated_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS usage_by_day ON usage (kind, provider, day);
 CREATE INDEX IF NOT EXISTS events_by_job ON events (job_id, id);
 """
@@ -280,6 +283,24 @@ class Store:
                            (job_id, json.dumps(data, ensure_ascii=False), time.time()))
             else:
                 db.execute("DELETE FROM review WHERE job_id = ?", (job_id,))
+
+    # ------------------------------------------------------------------ the add-videos list (docs/API.md drafts)
+    def drafts(self) -> list[dict]:
+        """The videos added but not dubbed yet, in order, with the app's choices for each."""
+        return [{"file": r["file"], "choices": json.loads(r["choices"])}
+                for r in self.db.execute("SELECT file, choices FROM drafts ORDER BY pos")]
+
+    def put_drafts(self, drafts: list[dict]) -> None:
+        """Replace the whole list (a file listed twice keeps its first place)."""
+        now, seen = time.time(), set()
+        with self.tx() as db:
+            db.execute("DELETE FROM drafts")
+            for d in drafts:
+                if d["file"] in seen:
+                    continue
+                seen.add(d["file"])
+                db.execute("INSERT INTO drafts (pos, file, choices, updated_at) VALUES (?, ?, ?, ?)",
+                           (len(seen), d["file"], json.dumps(d.get("choices") or {}, ensure_ascii=False), now))
 
     def history(self, job_id: str) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM history WHERE job_id = ? ORDER BY ts, rowid", (job_id,))]

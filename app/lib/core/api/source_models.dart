@@ -155,8 +155,11 @@ class EstimateRequest {
 
 /// One row's estimate (`videos[]` of `POST /v1/estimate`).
 class VideoEstimate {
-  const VideoEstimate({required this.file, this.gpuMinutes, this.colabUnits, this.failed = false});
+  const VideoEstimate({required this.file, this.gpuMinutes, this.colabUnits, this.failed = false, this.videoS});
   final String file;
+
+  /// The video's (or the clip's) length in seconds.
+  final double? videoS;
   final double? gpuMinutes;
   final double? colabUnits;
   final bool failed;
@@ -166,6 +169,7 @@ class VideoEstimate {
         gpuMinutes: (j['gpu_minutes'] as num?)?.toDouble(),
         colabUnits: (j['colab_units'] as num?)?.toDouble(),
         failed: j['error'] != null,
+        videoS: (j['video_s'] as num?)?.toDouble(),
       );
 
   /// "About 9 min GPU · 0.3 Colab units", "No GPU needed".
@@ -178,8 +182,31 @@ class VideoEstimate {
 
 /// `POST /v1/estimate`: every row and the batch ("About 12 min GPU · 0.8 Colab units · fits today's limit").
 class BatchEstimate {
-  const BatchEstimate({this.videos = const [], this.text = '', this.fits = true, this.llmNote});
+  const BatchEstimate(
+      {this.videos = const [],
+      this.text = '',
+      this.fits = true,
+      this.llmNote,
+      this.colabUnits,
+      this.unitsLimit,
+      this.unitsShare,
+      this.large = false});
   final List<VideoEstimate> videos;
+  final double? colabUnits;
+
+  /// The monthly quota in Colab compute units and the share of it this batch uses (null: hours or no quota).
+  final double? unitsLimit;
+  final double? unitsShare;
+
+  /// More than 10 units or 10 % of the month: shown in orange, Dub asks first.
+  final bool large;
+
+  /// "about 18% of this month's 100".
+  String? get shareText {
+    if (unitsShare == null || unitsLimit == null) return null;
+    final pct = (unitsShare! * 100).round();
+    return '${pct < 1 ? 'under 1%' : 'about $pct%'} of this month\'s ${unitsLimit!.toStringAsFixed(0)}';
+  }
   final String text;
   final bool fits;
   final String? llmNote;
@@ -191,6 +218,68 @@ class BatchEstimate {
       text: t['text'] as String? ?? '',
       fits: t['fits'] as bool? ?? true,
       llmNote: t['llm_note'] as String?,
+      colabUnits: (t['colab_units'] as num?)?.toDouble(),
+      unitsLimit: (t['units_limit'] as num?)?.toDouble(),
+      unitsShare: (t['units_share'] as num?)?.toDouble(),
+      large: t['large'] as bool? ?? false,
     );
   }
+}
+
+/// One row of the add-videos list (`GET` / `PUT /v1/drafts`): the file and every choice on its row.
+class VideoDraft {
+  const VideoDraft(this.file,
+      {this.exists = true,
+      this.ticked = true,
+      this.clipStart,
+      this.clipEnd,
+      this.subtitlesOnly = false,
+      this.language,
+      this.audioTrack,
+      this.series,
+      this.dubAnyway = false});
+  final String file;
+
+  /// The file is still there (false: moved or deleted → "File not found").
+  final bool exists;
+  final bool ticked;
+
+  /// "Only a clip": as typed (null: the whole video).
+  final String? clipStart;
+  final String? clipEnd;
+  final bool subtitlesOnly;
+  final String? language;
+  final int? audioTrack;
+  final String? series;
+  final bool dubAnyway;
+
+  factory VideoDraft.fromJson(Map<String, dynamic> j) {
+    final c = (j['choices'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final clip = (c['clip'] as Map?)?.cast<String, dynamic>();
+    return VideoDraft(
+      j['file'] as String? ?? '',
+      exists: j['exists'] as bool? ?? true,
+      ticked: c['ticked'] as bool? ?? true,
+      clipStart: clip == null ? null : '${clip['start'] ?? ''}',
+      clipEnd: clip == null ? null : '${clip['end'] ?? ''}',
+      subtitlesOnly: c['subtitles_only'] as bool? ?? false,
+      language: c['language'] as String?,
+      audioTrack: (c['audio_track'] as num?)?.toInt(),
+      series: c['series'] as String?,
+      dubAnyway: c['dub_anyway'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'file': file,
+        'choices': {
+          'ticked': ticked,
+          'clip': clipStart == null ? null : {'start': clipStart, 'end': clipEnd ?? ''},
+          'subtitles_only': subtitlesOnly,
+          'language': language,
+          'audio_track': audioTrack,
+          'series': series,
+          'dub_anyway': dubAnyway,
+        },
+      };
 }

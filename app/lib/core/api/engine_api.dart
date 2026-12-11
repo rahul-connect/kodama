@@ -143,6 +143,10 @@ abstract class EngineApi {
   /// `POST /v1/estimate`: the pre-flight estimate of videos in the add-videos list (nothing is created).
   Future<BatchEstimate> estimateVideos(List<EstimateRequest> videos, {String? gpu});
 
+  /// `GET` / `PUT /v1/drafts`: the add-videos list, kept in the job database.
+  Future<List<VideoDraft>> drafts();
+  Future<List<VideoDraft>> putDrafts(List<VideoDraft> drafts);
+
   /// M8b: prepare a finished job again (its dub cache was cleared), so Watch & review and Fix work.
   Future<Job> prepareAgain(String id);
   Future<SeriesInfo> setSeriesKeep(String id, bool keep);
@@ -600,6 +604,17 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<LocalGpu> removeLocalGpu() => _call(() => _dio.delete('/gpu/local'), (d) => LocalGpu.fromJson(_map(d)));
+
+  @override
+  Future<List<VideoDraft>> drafts() => _call(() => _dio.get('/drafts'), _drafts);
+
+  @override
+  Future<List<VideoDraft>> putDrafts(List<VideoDraft> drafts) => _call(
+      () => _dio.put('/drafts', data: {'drafts': [for (final d in drafts) d.toJson()]}), _drafts);
+
+  static List<VideoDraft> _drafts(Object? d) => [
+        for (final x in ((d as Map)['drafts'] as List?) ?? const []) VideoDraft.fromJson((x as Map).cast<String, dynamic>())
+      ];
 
   @override
   Future<BatchEstimate> estimateVideos(List<EstimateRequest> videos, {String? gpu}) => _call(

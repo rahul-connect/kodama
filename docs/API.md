@@ -313,13 +313,29 @@ For the add-videos list (nothing is created or saved). Body:
              "summary": "Can dub all 24 min now (…)", "limited_by": null}],
  "total": {"gpu_minutes": 12.1, "colab_units": 0.8, "gpu_hours_left": 55.3, "fits": true, "limited_by": null,
            "text": "About 12 min GPU · 0.8 Colab units · fits today's limit",
-           "llm_note": null | "Language models: about 30 requests are needed and 12 are left today; some scripts wait until 09:00."}}
+           "llm_note": null | "Language models: about 30 requests are needed and 12 are left today; some scripts wait until 09:00.",
+           "units_limit": 100, "units_share": 0.008, "large": false}}
 ```
+`units_limit` / `units_share`: the provider's monthly quota in its own units (Colab compute units) and the share of it the
+batch uses (`null` for hour quotas or no quota). `large`: more than 10 units or more than 10 % of the monthly units.
 Each video is the same `GET /v1/jobs/{id}/preflight` estimate as a job not prepared yet (the whole video's length from
 `POST /v1/source`, or the clip; a clip prepared before counts as prepared). Subtitles-only videos need no GPU
 (`gpu_minutes: 0`). `fits`: the whole batch fits the GPU quota left (`gpu_hours_left`, `null` = no limit) and the
 language models' requests left today; else `limited_by` `gpu` | `llm`. A file that cannot be read gets
 `{"file", "error": {…}}` and does not count. Errors: `400 bad_request` when `videos` is not a list.
+
+### `GET /v1/drafts` · `PUT /v1/drafts`: the add-videos list
+The videos added but not dubbed yet, with every choice on their row, kept in the job database so the list survives
+switching screens, closing the window and restarting. The app owns `choices` (the engine stores it as given):
+```json
+{"drafts": [{"file": "/Users/me/Videos/Ep 12.mkv", "exists": true,
+             "choices": {"ticked": true, "clip": {"start": "1:45", "end": "3:45"} | null, "subtitles_only": false,
+                         "language": "ja" | null, "audio_track": 2 | null, "series": "Tomb Raider King" | null,
+                         "dub_anyway": false}}]}
+```
+`PUT` replaces the whole list (in its order) and answers like `GET`. `exists`: the file is still there (false: moved or
+deleted). A row leaves when the app removes it (✕) or dubs it. Errors: `400 bad_request` when `drafts` is not a list of
+`{"file": str, "choices": {}}`.
 
 ### `POST /v1/source` (M6b): what a video can be dubbed from
 On adding a video, before any job (no GPU; the first call per file takes a few seconds: the spoken language of

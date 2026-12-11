@@ -742,6 +742,26 @@ class FakeEngineApi implements EngineApi {
 
   final List<Map<String, dynamic>> creates = [];
 
+  /// `/v1/drafts`, as the engine keeps it (a new FakeEngineApi given the same list = an engine restart); files in
+  /// [missingFiles] answer `exists: false`.
+  List<Map<String, dynamic>> draftsJson = [];
+  Set<String> missingFiles = {};
+  int draftPuts = 0;
+
+  List<VideoDraft> _draftsOut() => [
+        for (final d in draftsJson) VideoDraft.fromJson({...d, 'exists': !missingFiles.contains(d['file'])})
+      ];
+
+  @override
+  Future<List<VideoDraft>> drafts() async => _draftsOut();
+
+  @override
+  Future<List<VideoDraft>> putDrafts(List<VideoDraft> drafts) async {
+    draftPuts++;
+    draftsJson = [for (final d in drafts) d.toJson()];
+    return _draftsOut();
+  }
+
   /// `POST /v1/estimate`: 0.4 GPU min per video minute (whole videos: [videoSeconds], default 24 min), 0.03 units per
   /// GPU min; subtitles-only needs none. [estimateNote] is the language-model note.
   Map<String, double> videoSeconds = {};
@@ -756,7 +776,8 @@ class FakeEngineApi implements EngineApi {
         VideoEstimate(
             file: v.file,
             gpuMinutes: v.subtitlesOnly ? 0 : (v.duration ?? videoSeconds[v.file] ?? 1440) / 60 * 0.4,
-            colabUnits: v.subtitlesOnly ? null : (v.duration ?? videoSeconds[v.file] ?? 1440) / 60 * 0.4 * 0.03),
+            colabUnits: v.subtitlesOnly ? null : (v.duration ?? videoSeconds[v.file] ?? 1440) / 60 * 0.4 * 0.03,
+            videoS: v.duration ?? videoSeconds[v.file] ?? 1440),
     ];
     final g = rows.fold<double>(0, (a, r) => a + (r.gpuMinutes ?? 0));
     final u = rows.fold<double>(0, (a, r) => a + (r.colabUnits ?? 0));
@@ -764,7 +785,11 @@ class FakeEngineApi implements EngineApi {
         videos: rows,
         text: g <= 0 ? 'No GPU needed · fits today\'s limit' : 'About ${g.round()} min GPU · ${u.toStringAsFixed(1)} Colab units · fits today\'s limit',
         fits: estimateNote == null,
-        llmNote: estimateNote);
+        llmNote: estimateNote,
+        colabUnits: u,
+        unitsLimit: 100,
+        unitsShare: u / 100,
+        large: u > 10);
   }
 
   @override

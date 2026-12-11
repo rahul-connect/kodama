@@ -46,6 +46,8 @@ Future<void> dragTo(WidgetTester tester, String key) async {
 /// A few frames, for screens with running progress (pumpAndSettle never settles there).
 /// Choose [value] in the `MenuPick` with key [menu].
 Future<void> pick(WidgetTester tester, String menu, Object value) async {
+  await tester.ensureVisible(find.byKey(Key(menu)));
+  await frames(tester);
   await tester.tap(find.descendant(of: find.byKey(Key(menu)), matching: find.byType(MacosPulldownButton)));
   await frames(tester);
   await tester.tap(find.byKey(ValueKey('menu-item-$value')).last);
@@ -346,23 +348,32 @@ void main() {
         ..estimateNote = 'Language models: about 30 requests are needed and 12 are left today; some scripts wait '
             'until 09:00.';
       api.sources
-        ..['/Users/me/Videos/[SubsPlease] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv'] = sourceJson()
+        ..['/Users/me/Videos/Tomb.Raider.King.S01E12.Tomb.Raider.King.1080p.CR.WEB-DL.KOR.MSubs-ToonsHub.mkv'] = sourceJson()
+        ..['/Users/me/Videos/Movie.2019.2160p.WEB-DL.mkv'] = sourceJson()
         ..['/Users/me/Videos/Black.Clover.S01E05.1080p.Dual-Audio.mkv'] = both
         ..['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = unsure;
       api.videoSeconds['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = 1380;
+      api.videoSeconds['/Users/me/Videos/Movie.2019.2160p.WEB-DL.mkv'] = 14 * 3600; // a large batch
+      api.missingFiles = {'/Users/me/Videos/Old_Episode_03.mkv'};
+      api.draftsJson = [{'file': '/Users/me/Videos/Old_Episode_03.mkv', 'choices': {'ticked': true}}];
       await pumpApp(tester, AppWindow.minSize, dark: dark, api: api, picked: api.sources.keys.toList());
       await tester.tap(find.byKey(const Key('add-videos')));
       await frames(tester);
-      await pick(tester, 'clip-0', 'clip');
-      await tester.enterText(find.byKey(const Key('clip-start-0')), '1:45');
-      await tester.enterText(find.byKey(const Key('clip-end-0')), '3:45');
-      await pick(tester, 'mode-2', 'subs');
+      await pick(tester, 'clip-1', 'clip');
+      await tester.enterText(find.byKey(const Key('clip-start-1')), '1:45');
+      await tester.enterText(find.byKey(const Key('clip-end-1')), '3:45');
+      await pick(tester, 'mode-4', 'subs');
       await tester.pump(const Duration(milliseconds: 400));
+      await frames(tester);
+      await tester.dragFrom(Offset(AppWindow.minSize.width * 0.65, AppWindow.minSize.height * 0.4), const Offset(0, 2000));
       await frames(tester);
       await capture(tester, 'add_videos_$label');
       await tester.dragFrom(Offset(AppWindow.minSize.width * 0.65, AppWindow.minSize.height * 0.6), const Offset(0, -400));
       await frames(tester);
       await capture(tester, 'add_videos_${label}_total');
+      await tester.tap(find.byKey(const Key('dub')));
+      await frames(tester);
+      await capture(tester, 'add_videos_${label}_large');
     });
   }
 

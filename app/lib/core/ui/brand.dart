@@ -79,6 +79,10 @@ abstract final class Brand {
   /// Warnings: orange with an icon.
   static Color get warning => _t(const Color(0xFFFF9500), const Color(0xFFFFB45C));
 
+  /// Warning TEXT: a darker orange in light so it passes WCAG AA (≥ 4.5) on the window and card greys; badges,
+  /// icons and marks keep [warning].
+  static Color get warningText => _t(const Color(0xFF9E5200), const Color(0xFFFFB45C));
+
   /// Colour rules: blue = working (Dubbing, Waiting), grey = done / nothing to report, green = only the engine's
   /// running dot, orange = warning, red = error / failed, vermilion = brand only (mark, selection, progress bar).
   static Color get engineGreen => _t(const Color(0xFF34C759), const Color(0xFF6AD997));
@@ -274,7 +278,7 @@ class WarningLine extends StatelessWidget {
         padding: const EdgeInsets.only(top: 1, right: 4),
         child: MacosIcon(Brand.errorIcon, color: Brand.warning, size: (s.fontSize ?? 12) - 1),
       ),
-      Flexible(child: Text(text, style: s.copyWith(color: Brand.warning))),
+      Flexible(child: Text(text, style: s.copyWith(color: Brand.warningText))),
     ]);
   }
 }
