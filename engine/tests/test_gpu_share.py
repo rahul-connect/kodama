@@ -282,3 +282,23 @@ def test_a_job_waits_for_a_warm_up_and_takes_its_session(setup, monkeypatch):  #
     assert server.start_warmup(eng) == "unavailable"
     colab_share.put_warm("s", "T4")
     assert server.start_warmup(eng) == "ready"
+
+
+def test_queue_says_when_each_job_starts_and_is_ready(setup, monkeypatch):  # noqa: F811
+    """v1 final: the job setting up the session has place 0 + setup_s; a waiting one wait_s + ready_s (> wait_s)."""
+    from dubpoc import server  # noqa: PLC0415
+
+    store, _ = setup
+    now = time.time()
+    monkeypatch.setattr(runner_mod.Runner, "gpu_est", lambda self, j: (900.0, 300.0))
+    hold = _waiting(store, "/v/a.mkv", now - 300)
+    store.update(hold.id, progress={**store.get(hold.id).progress, "colab_claim": now})
+    nxt = _waiting(store, "/v/b.mkv", now - 100)
+    eng = server.Engine.__new__(server.Engine)
+    eng.store = store
+    q = server.queue_out(eng, store.get(hold.id))
+    assert q == {"provider": "colab", "place": 0, "label": "Setting up the GPU", "setup_s": 300}
+    w = server.queue_out(eng, store.get(nxt.id))
+    assert w["place"] == 1 and w["wait_s"] is not None and w["ready_s"] > w["wait_s"]
+    queued = store.create("/v/d.mkv", {"full": True}, None, "colab", "d_full")
+    assert server.queue_out(eng, queued) is None  # not started: no place

@@ -22,7 +22,14 @@ def test_each_video_and_the_batch(tmp_path, monkeypatch):
     assert w["gpu_minutes"] > c["gpu_minutes"] > 0 and w["colab_units"] > 0  # the clip changes the estimate
     two = preflight.batch([{"file": str(tmp_path / "Ep 1.mkv")}, {"file": str(tmp_path / "Ep 2.mkv")}], "colab")
     t = two["total"]
-    assert abs(t["gpu_minutes"] - 2 * w["gpu_minutes"]) < 0.2 and t["colab_units"] > w["colab_units"]
+    # one Colab session for the batch: its setup counted once
+    assert t["setup_shared_minutes"] > 0
+    assert abs(t["gpu_minutes"] - (2 * w["gpu_minutes"] - t["setup_shared_minutes"])) < 0.2
+    assert t["colab_units"] > w["colab_units"]
+    k1 = preflight.batch([{"file": str(tmp_path / "Ep 1.mkv")}], "kaggle")
+    k2 = preflight.batch([{"file": str(tmp_path / "Ep 1.mkv")}, {"file": str(tmp_path / "Ep 2.mkv")}], "kaggle")
+    assert k2["total"]["setup_shared_minutes"] == 0  # Kaggle sets up every run
+    assert abs(k2["total"]["gpu_minutes"] - 2 * k1["videos"][0]["gpu_minutes"]) < 0.2
     assert t["text"].startswith("About ") and "Colab units" in t["text"]
     assert ("fits today's limit" in t["text"]) == (t["limited_by"] != "gpu")
 
@@ -127,3 +134,21 @@ def test_drafts_are_kept_in_the_job_database(tmp_path, monkeypatch):
             await c.close()
 
     asyncio.run(go())
+
+
+def test_a_cached_probe_gets_todays_wording(tmp_path, monkeypatch):
+    """An unsure language reads "Japanese audio (probably)", also for videos probed before the wording changed."""
+    import json
+
+    monkeypatch.setenv("DUBPOC_DATA_ROOT", str(tmp_path))
+    v = tmp_path / "Ep 1.mkv"
+    v.write_bytes(b"x")
+    audio = [{"index": 1, "language": "ja", "tag": None, "detected": "ja", "votes": {}, "sure": False, "note": None,
+              "number": 1, "title": None, "default": True}]
+    old = {"file": str(v), "duration_s": 60.0, "audio": audio, "subtitles": [],
+           "plan": {"summary": "Japanese audio (?) · no subtitles"}}
+    cp = source.cache_dir() / f"{source._key(v.resolve())}.json"
+    cp.parent.mkdir(parents=True)
+    cp.write_text(json.dumps(old))
+    p = source.probe(v)
+    assert "(probably)" in p["plan"]["summary"] and "(?)" not in p["plan"]["summary"]

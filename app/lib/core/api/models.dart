@@ -699,10 +699,30 @@ class JobSource {
 
 /// `job.queue`: a place in the line for the shared Colab session.
 class JobQueue {
-  const JobQueue({required this.place, required this.label, this.waitS});
+  const JobQueue({required this.place, required this.label, this.waitS, this.readyS, this.setupS});
 
-  /// 1 = runs next.
+  /// 1 = runs next; 0 = this job is setting up the session.
   final int place;
+
+  /// Until its dub is ready (the wait + its own GPU and finishing time); null: unknown.
+  final double? readyS;
+
+  /// place 0: how long the GPU setup takes.
+  final double? setupS;
+
+  static String _mins(double s) {
+    final m = (s / 60).round().clamp(1, 1 << 30);
+    return m < 60 ? '$m min' : '${m ~/ 60} h ${(m % 60).toString().padLeft(2, '0')} min';
+  }
+
+  /// Where the job stands, for the card: "On Colab: setting up the GPU (about 5 min)" or
+  /// "Starts in ~11 min · ready in ~16 min".
+  String get whereText {
+    if (place == 0) return 'On Colab: setting up the GPU${setupS == null ? '' : ' (about ${_mins(setupS!)})'}';
+    final w = waitS, r = readyS;
+    if (w == null) return '$label on Colab';
+    return 'Starts in ~${_mins(w)}${r == null ? '' : ' · ready in ~${_mins(r)}'}';
+  }
 
   /// "Next on Colab", "2nd in queue", …
   final String label;
@@ -712,6 +732,7 @@ class JobQueue {
 
   /// The label, plus the expected wait when it is known ("2nd in queue, about 25 min").
   String get text {
+    if (place == 0) return 'Setting up the GPU';
     final w = waitS;
     if (w == null || w < 60) return label;
     final m = (w / 60).round();
@@ -722,6 +743,8 @@ class JobQueue {
         place: (j['place'] as num?)?.toInt() ?? 1,
         label: j['label'] as String? ?? 'Waiting',
         waitS: (j['wait_s'] as num?)?.toDouble(),
+        readyS: (j['ready_s'] as num?)?.toDouble(),
+        setupS: (j['setup_s'] as num?)?.toDouble(),
       );
 }
 

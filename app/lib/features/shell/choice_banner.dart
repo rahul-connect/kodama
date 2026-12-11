@@ -7,12 +7,36 @@ import '../../core/api/models.dart';
 import '../../core/ui/app_button.dart';
 import '../queue/application/queue_controller.dart';
 import '../queue/presentation/m7e_dialogs.dart';
+import '../../core/engine/engine_providers.dart';
 
-/// "Waiting for your choice: the best language model is busy. Continues by itself at 13:30."
+/// "Waiting for your choice: Google Gemini's free daily limit is used up. Continues by itself at 13:30."
 String choiceText(Job j) => [
-      'Waiting for your choice: the best language model is busy.',
+      'Waiting for your choice: ${j.llmChoice?.why ?? 'the best language model isn\'t available'}.',
       if (j.resumeAt != null) 'Continues by itself ${atWhen(j.resumeAt!)}.',
     ].join(' ');
+
+/// One sentence for several videos: "5 videos are waiting: Google Gemini's free daily limit is used up, resets
+/// tomorrow 13:30".
+String batchChoiceText(List<Job> jobs) {
+  final c = jobs.first.llmChoice;
+  final at = [for (final j in jobs) if (j.resumeAt != null) j.resumeAt!]..sort();
+  return '${jobs.length} videos are waiting: ${c?.why ?? 'the best language model isn\'t available'}'
+      '${at.isEmpty ? '' : ', resets ${whenText(at.first)}'}';
+}
+
+/// Answer every waiting job with the same choice (the engine is asked once per job).
+Future<void> answerAll(Reader read, List<Job> jobs, String choice, {String? provider}) async {
+  final api = read(engineApiProvider);
+  if (api == null) return;
+  for (final j in jobs) {
+    try {
+      read(queueProvider.notifier).answered(await api.llmChoice(j.id, choice, provider: provider));
+    } on ApiError {
+      // that job moved on meanwhile
+    }
+  }
+  await read(queueProvider.notifier).refresh();
+}
 
 /// The orange question with Choose… (Watch & review's progress banner, the top of every other screen).
 class ChoiceBanner extends ConsumerWidget {
@@ -26,18 +50,9 @@ class ChoiceBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = MacosTheme.of(context).typography;
-    return Container(
+    return _Frame(
       key: Key('choice-banner-${job.id}'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-      decoration: BoxDecoration(
-        color: Brand.warning.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Brand.warning.withValues(alpha: 0.45)),
-      ),
-      child: Row(children: [
-        MacosIcon(CupertinoIcons.exclamationmark_triangle_fill, size: 14, color: Brand.warning),
-        const SizedBox(width: 8),
+      children: [
         Expanded(
           child: Text(withTitle ? '${job.title}: ${choiceText(job)}' : choiceText(job),
               key: Key('choice-text-${job.id}'), style: t.body),
@@ -49,26 +64,91 @@ class ChoiceBanner extends ConsumerWidget {
           onPressed: () => showLlmChoice(context, ref.read, job),
           child: const Text('Choose…'),
         ),
-      ]),
+      ],
     );
   }
 }
 
-/// Every screen but Watch & review of that job (which asks in its own progress banner): one banner per job that
-/// waits for the user's choice.
-class NeedsChoiceBanners extends ConsumerWidget {
+class _Frame extends StatelessWidget {
+  const _Frame({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: Brand.warning.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: Brand.warning.withValues(alpha: 0.45)),
+        ),
+        child: Row(children: [
+          MacosIcon(CupertinoIcons.exclamationmark_triangle_fill, size: 14, color: Brand.warning),
+          const SizedBox(width: 8),
+          ...children,
+        ]),
+      );
+}
+
+/// Every screen but Watch & review of that job (which asks in its own progress banner). One video: its banner.
+/// Several: ONE banner and one question for the batch — Continue all with the next model / Wait / Choose per video.
+class NeedsChoiceBanners extends ConsumerStatefulWidget {
   const NeedsChoiceBanners({super.key, required this.location});
 
   final String location;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NeedsChoiceBanners> createState() => _NeedsChoiceBannersState();
+}
+
+class _NeedsChoiceBannersState extends ConsumerState<NeedsChoiceBanners> {
+  bool _perVideo = false;
+
+  @override
+  Widget build(BuildContext context) {
     final jobs = ref.watch(queueProvider.select((q) => [for (final v in q.jobs) if (v.job.needsChoice) v.job]));
-    final shown = [for (final j in jobs) if (location != '/review/${j.id}') j];
+    final shown = [for (final j in jobs) if (widget.location != '/review/${j.id}') j];
     if (shown.isEmpty) return const SizedBox.shrink();
+    final t = MacosTheme.of(context).typography;
+    final next = shown.first.llmChoice?.next;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      child: Column(children: [for (final j in shown) ChoiceBanner(j, withTitle: true)]),
+      child: Column(children: [
+        if (shown.length == 1)
+          ChoiceBanner(shown.single, withTitle: true)
+        else ...[
+          _Frame(key: const Key('choice-batch'), children: [
+            Expanded(child: Text(batchChoiceText(shown), key: const Key('choice-batch-text'), style: t.body)),
+            const SizedBox(width: 8),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              if (next != null)
+                AppButton(
+                  key: const Key('choice-all-continue'),
+                  controlSize: ControlSize.regular,
+                  onPressed: () => answerAll(ref.read, shown, 'continue'),
+                  child: Text('Continue all with ${modelName(next.label)}'),
+                ),
+              AppButton(
+                key: const Key('choice-all-wait'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => answerAll(ref.read, shown, 'wait'),
+                child: const Text('Wait'),
+              ),
+              AppButton(
+                key: const Key('choice-per-video'),
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => setState(() => _perVideo = !_perVideo),
+                child: Text(_perVideo ? 'Hide videos' : 'Choose per video'),
+              ),
+            ]),
+          ]),
+          if (_perVideo)
+            for (final j in shown) ChoiceBanner(j, withTitle: true),
+        ],
+      ]),
     );
   }
 }

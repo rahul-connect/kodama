@@ -534,6 +534,24 @@ class Review extends _$Review {
   }
 
   /// Back to the pending fixes as they were before the last change.
+  /// Fix → Wrong voice → "Rename character": series-wide (every episode shows the new name, the voice stays, nothing
+  /// is re-dubbed). Returns the engine's error, or null.
+  Future<ApiError?> renameCharacter(String from, String to) async {
+    final s = _s, api = ref.read(engineApiProvider), series = s?.lines.seriesId;
+    final name = to.trim();
+    if (s == null || api == null || series == null || name.isEmpty || name == from) return null;
+    try {
+      await api.patchVoices(series, {
+        'rename': {'from': from, 'to': name, 'create': true},
+      });
+      final lines = await api.lines(jobId);
+      state = AsyncData((_s ?? s).copyWith(lines: lines));
+      return null;
+    } on ApiError catch (e) {
+      return e;
+    }
+  }
+
   void undo() {
     final s = _s;
     if (s == null || s.undo.isEmpty) return;

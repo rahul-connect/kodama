@@ -72,6 +72,25 @@ class RuntimePaths {
     return v != null && v['app'] == wanted['app'] && v['build'] == wanted['build'];
   }
 
+  /// Settings → Advanced: what Kodama's tools are and whether each is installed (with the version).
+  List<(String, String)> toolsStatus() {
+    String have(String path) => File(path).existsSync() ? 'installed' : 'not installed';
+    final v = installedVersion;
+    final build = (v?['build'] as String?) ?? '';
+    return [
+      ('Python ${RuntimeInstaller.pythonVersion}', have(python)),
+      ('Kodama engine', v == null || !File(engineExe).existsSync()
+          ? 'not installed'
+          : 'version ${v['app']}${build.isEmpty ? '' : ' (build $build)'}'),
+      ('ffmpeg and ffprobe', ['ffmpeg', 'ffprobe'].every((x) => File(p.join(bin, '$x$_exe')).existsSync())
+          ? 'installed'
+          : 'not installed'),
+      ('Colab and Kaggle tools', ['colab', 'kaggle'].every((x) => File(p.join(bin, '$x$_exe')).existsSync())
+          ? 'installed'
+          : 'not installed (only needed for that GPU)'),
+    ];
+  }
+
   /// M7d self-check: what is missing or broken in an installed runtime, in plain words (empty: fine, or nothing
   /// installed yet).
   List<String> problems() {

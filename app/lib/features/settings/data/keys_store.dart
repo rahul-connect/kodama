@@ -15,10 +15,29 @@ part 'keys_store.g.dart';
 /// "AIDubStudio" ones) are moved into it on the first read and deleted once the new item reads back.
 class KeysStore {
   KeysStore([FlutterSecureStorage? storage, FlutterSecureStorage? legacy])
-    : _s = storage ?? const FlutterSecureStorage(mOptions: _options),
+    : _s = storage ?? FlutterSecureStorage(mOptions: optionsFor(Platform.environment)),
       // The old items exist only on macOS (the Keychain service name changed). Elsewhere both would be the same
-      // store, and the migration would delete what it just read.
-      _legacy = legacy ?? (storage == null && Platform.isMacOS ? const FlutterSecureStorage(mOptions: _oldOptions) : null);
+      // store, and the migration would delete what it just read. Never with $KODAMA_HOME (a separate set of items).
+      _legacy = legacy ??
+          (storage == null && Platform.isMacOS && homeAccount(Platform.environment) == null
+              ? const FlutterSecureStorage(mOptions: _oldOptions)
+              : null);
+
+  /// `$KODAMA_HOME` isolates the keys too: their own Keychain items ("Kodama (home 1a2b3c4d)"), never the real ones.
+  static String? homeAccount(Map<String, String> env) {
+    final home = env['KODAMA_HOME'];
+    if (home == null || home.isEmpty) return null;
+    var h = 0x811c9dc5;
+    for (final c in home.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF;
+    }
+    return 'Kodama (home ${h.toRadixString(16).padLeft(8, '0')})';
+  }
+
+  static MacOsOptions optionsFor(Map<String, String> env) {
+    final account = homeAccount(env);
+    return account == null ? _options : MacOsOptions(usesDataProtectionKeychain: false, accountName: account);
+  }
 
   // The login keychain: no keychain-access-groups entitlement or provisioning profile needed.
   static const _options = MacOsOptions(usesDataProtectionKeychain: false, accountName: 'Kodama');

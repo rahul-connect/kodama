@@ -23,11 +23,19 @@ class LiveProgress {
 }
 
 class JobView {
-  const JobView(this.job, {this.live, this.warning});
+  const JobView(this.job, {this.live, this.warning, this.warningCode});
 
   final Job job;
   final LiveProgress? live;
   final String? warning;
+
+  /// The `warning` event's code: a wait (`wait_internet`, `wait_disk`, `quota_wait`, `llm_choice`, …) ends with it.
+  final String? warningCode;
+
+  /// Warning codes that say the job waits for something: they go as soon as the job no longer waits.
+  static bool isWait(String? code) =>
+      code != null &&
+      (code.startsWith('wait_') || const {'quota_wait', 'llm_choice', 'llm_best', 'interrupted'}.contains(code));
 
   /// True while the job is still in `s` (a state event for another state ends its warning).
   bool state(String s) => job.state == JobState.parse(s);
@@ -35,9 +43,12 @@ class JobView {
   int? get chunk => live?.chunk ?? job.chunk;
   int? get chunks => live?.chunks ?? job.chunks;
 
-  JobView copyWith({Job? job, LiveProgress? live, String? warning, bool clearLive = false, bool clearWarning = false}) =>
+  JobView copyWith(
+          {Job? job, LiveProgress? live, String? warning, String? warningCode, bool clearLive = false, bool clearWarning = false}) =>
       JobView(job ?? this.job,
-          live: clearLive ? null : (live ?? this.live), warning: clearWarning ? null : (warning ?? this.warning));
+          live: clearLive ? null : (live ?? this.live),
+          warning: clearWarning ? null : (warning ?? this.warning),
+          warningCode: clearWarning ? null : (warningCode ?? this.warningCode));
 }
 
 class QueueState {
@@ -111,7 +122,7 @@ class Queue extends _$Queue {
       });
       final old = {for (final v in state.jobs) v.job.id: v};
       state = state.copyWith(jobs: [
-        for (final j in jobs) old[j.id]?.copyWith(job: j) ?? JobView(j),
+        for (final j in jobs) old[j.id] == null ? JobView(j) : _merge(old[j.id]!, j),
       ]);
       unawaited(_follow(jobs));
     } on ApiError catch (e) {
@@ -176,13 +187,22 @@ class Queue extends _$Queue {
     if (i < 0) {
       list.insert(0, JobView(j));
     } else {
-      // every pause / wait warning belongs to the state it was said in: when that state ends, so does the warning
-      // (card, Watch & review, menu-bar menu all read it from here)
-      final old = list[i].job;
-      final over = old.state != j.state || old.resumeReason != j.resumeReason;
-      list[i] = list[i].copyWith(job: j, clearLive: clearLive, clearWarning: clearWarning || over);
+      list[i] = _merge(list[i], j, clearLive: clearLive, clearWarning: clearWarning);
     }
     state = state.copyWith(jobs: list);
+  }
+
+  /// A fresh copy of the job (event, action or the 5 s re-read). Every pause / wait warning belongs to the state it
+  /// was said in: when that state ends, so does the warning (card, Watch & review, menu-bar menu all read it from
+  /// here); a wait warning also goes once the job no longer waits (online again during a GPU run: same state).
+  static JobView _merge(JobView v, Job j, {bool clearLive = false, bool clearWarning = false}) {
+    final old = v.job;
+    final waitOver = JobView.isWait(v.warningCode) &&
+        j.resumeReason == null &&
+        j.state != JobState.paused &&
+        j.notice?.message != v.warning;
+    final over = old.state != j.state || old.resumeReason != j.resumeReason || waitOver;
+    return v.copyWith(job: j, clearLive: clearLive, clearWarning: clearWarning || over);
   }
 
   void _update(String id, JobView Function(JobView v) f) {
@@ -210,7 +230,7 @@ class Queue extends _$Queue {
                 etaS: e.etaS,
                 message: e.message ?? (e.stage == v.live?.stage ? v.live?.message : null))));
       case 'warning' when id != null:
-        _update(id, (v) => v.copyWith(warning: e.message));
+        _update(id, (v) => v.copyWith(warning: e.message, warningCode: e.code ?? ''));
       case 'resumed' when id != null: // M7d: a quota reset: the job goes on by itself
         _update(id, (v) => v.copyWith(clearWarning: true));
         _refreshJob(id);

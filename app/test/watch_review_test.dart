@@ -191,9 +191,11 @@ void main() {
     expect(p.calls.single, startsWith('seek 40.'));
     expect(find.byKey(const Key('quick-menu')), findsNothing);
 
+    // a drag scrubs (it never selects a range: v1 final)
+    p.calls.clear();
     await dragOver(tester, 3.0, 7.0);
-    expect(text(tester, 'quick-what'), 'Lines 1–2 (2):');
-    expect(text(tester, 'quick-title'), 'Fix');
+    expect(find.byKey(const Key('quick-menu')), findsNothing);
+    expect(p.calls.last, startsWith('seek '));
   });
 
   testWidgets('a 2 h video: 1500 compact rows, virtualised; the current line stays highlighted and in view', (tester) async {

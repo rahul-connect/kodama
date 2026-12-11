@@ -119,8 +119,12 @@ def test_a_remote_run_is_never_lost_while_this_computer_is_offline(long_job, mon
         return False
 
     monkeypatch.setattr(r.stop, "wait", wait)
+    seen_events: list = []
+    store.bus.subscribe(seen_events.append)
     r.run(j.id)
     assert runner_mod.OFFLINE_NOTICE in notices  # "Waiting for internet… (the GPU keeps working)"
+    # online again: a `resumed` event ends the app's warning although the state never changed (v1 final, item 6)
+    assert any(e.type == "resumed" and e.job == j.id and e.data.get("reason") == "internet" for e in seen_events)
     assert len(prov.starts) == 5 and imported and store.get(j.id).progress.get("notice") is None
     assert all(h.get("remote_state") != "lost" for h in [store.get(j.id).progress.get("remote") or {}])
 

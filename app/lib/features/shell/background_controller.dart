@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:kodama/core/ui/app_alert.dart';
 
+import 'choice_banner.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'dart:ui' show AppExitType;
@@ -42,12 +43,14 @@ class BackgroundController {
   void _askChoices(QueueState q) {
     final need = {for (final v in q.jobs) if (v.job.needsChoice) v.job.id: v.job};
     _asked.removeWhere((id) => !need.containsKey(id)); // answered: a later question asks again
-    for (final j in need.values) {
-      if (!_asked.add(j.id) || inFront()) continue;
-      final n = ref.read(notificationsProvider);
-      unawaited(n.show('Kodama needs your choice', '${j.title}: the best language model is busy.', action: 'choice:${j.id}'));
-      unawaited(n.bounce());
-    }
+    final fresh = [for (final j in need.values) if (_asked.add(j.id)) j];
+    if (fresh.isEmpty || inFront()) return;
+    // one question per batch: one notification for every video that started waiting now
+    final n = ref.read(notificationsProvider);
+    final j = fresh.first;
+    final body = need.length > 1 ? '${batchChoiceText(need.values.toList())}.' : '${j.title}: ${j.llmChoice?.why ?? 'the best language model isn\'t available'}.';
+    unawaited(n.show('Kodama needs your choice', body, action: 'choice:${j.id}'));
+    unawaited(n.bounce());
   }
 
   /// The user clicked the notification (macOS brought the window back): open the choice.

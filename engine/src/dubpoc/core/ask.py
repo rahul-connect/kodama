@@ -65,6 +65,8 @@ Rules:
 - Every change is only a proposal: the user decides. Propose exactly what was asked, nothing more.
 - For a mood or delivery problem over a stretch ("too calm in the fight") use redo_range with the character and the
   emotion. For "redo everything after 15:00" use redo_range up to the end of the episode.
+- A line spoken by the wrong character ("line 7 is Kamogawa, not Takamura", "that's Ippo talking at 3:10") is
+  set_character with that line and the right character.
 - A name said wrong in the whole episode is set_pronunciation (names are listed with how the voice says them now).
 - Anything else (adding or removing scenes, changing music or sound effects, downloading episodes, other videos,
   general chat or questions unrelated to this dub) is out of scope: call refuse with a polite message and the
@@ -269,6 +271,19 @@ def _proposal(video: _Video, call: _Call, notes: list[str]) -> dict | None:
     return None
 
 
+_SPEAKER_FIX = re.compile(
+    r"^\s*(?:line\s*#?|#)(\d+)\s+(?:is|should be|is spoken by|is said by)\s+([A-Za-z][\w' .-]{0,40}?)"
+    r"(?:\s*,?\s*(?:not|instead of)\s+([A-Za-z][\w' .-]{0,40}?))?\s*[.!]?\s*$", re.I)
+
+
+def _speaker_fix(video: _Video, text: str) -> dict | None:
+    """A request that only says who speaks a line ("line 7 is Kamogawa, not Takamura") → a set_character proposal."""
+    m = _SPEAKER_FIX.match(text)
+    if not m:
+        return None
+    return _proposal(video, _Call(tool="set_character", args={"lines": [int(m[1])], "character": m[2].strip()}), [])
+
+
 def ask(j, text: str, range_s: list | None = None, at_s: float | None = None, allow_lower: bool = False,
         estimate=None) -> dict:
     """POST /v1/jobs/{id}/ask. `estimate(line_ids)` gives the re-dub estimate (needs the store)."""
@@ -277,6 +292,11 @@ def ask(j, text: str, range_s: list | None = None, at_s: float | None = None, al
         raise service.BadRequest("bad_request", f"Ask in a sentence or two (up to {MAX_TEXT} characters).",
                                  "For example: \"Takamura sounds too calm in the fight\".")
     video = _Video(j)
+    if direct := _speaker_fix(video, text):  # "line 7 is Kamogawa, not Takamura": no model needed
+        ids = direct["lines"]
+        return {"reply": f"Line {ids[0]} will be spoken by {direct['change']['character']}.",
+                "proposal": [{"id": 0, **direct}], "estimate": estimate(ids) if estimate else None, "note": "",
+                "refused": None, "provider": None, "calls": 0, "best_unavailable": None}
     lo, hi = (_num(range_s[0]), _num(range_s[1])) if isinstance(range_s, list) and len(range_s) == 2 else (None, None)
     head = video.summary()
     if lo is not None:
@@ -302,6 +322,11 @@ def ask(j, text: str, range_s: list | None = None, at_s: float | None = None, al
         try:
             out, prov = _ask()("ask kodama", [text], render, _Answer, list_field="calls", system=system,
                                temperature=0.2, out_per_item=600, allow_lower=allow_lower)
+        except llm.AllFailed as e:  # name the real reasons, not "busy"
+            why = "; ".join(e.reasons) or "no language model answered"
+            raise service.Unavailable("llm_unavailable", f"Kodama couldn't ask a language model: {why}.",
+                                      "Try again in a little while, or add another provider in Settings → AI "
+                                      "services.") from None
         except llm.BestUnavailable as e:
             return {"reply": "", "proposal": [], "estimate": None, "note": "", "refused": None, "provider": None,
                     "calls": calls_used, "best_unavailable": e.info}

@@ -607,14 +607,29 @@ def run_orders(eng: Engine) -> dict[str, int]:
 
 
 def queue_out(eng: Engine, j) -> dict | None:
+    """docs/API.md job.queue: a place in the Colab line (with wait_s / ready_s), or place 0 for the job that is
+    setting up the session (setup_s)."""
+    from .core import progress as jobprogress  # noqa: PLC0415
+
     q = colab_share.place(eng.store, j)
+    r = Runner(eng.store, echo=False)
     if q is None:
-        return None
+        if j.state != S.WAITING_GPU or j.gpu_provider != "colab":
+            return None
+        try:
+            _, setup = r.gpu_est(j)
+        except Exception:  # noqa: BLE001
+            setup = None
+        return {"provider": "colab", "place": 0, "label": "Setting up the GPU",
+                "setup_s": round(setup) if setup else None}
     try:
-        w = Runner(eng.store, echo=False).colab_wait_s(j)  # GPU estimates are cached per job
+        w = r.colab_wait_s(j)  # GPU estimates are cached per job
+        g, setup = r.gpu_est(j)
+        st = jobprogress.stage_seconds(j, g, setup)
+        ready = w + st[S.DUBBING] + st[S.ASSEMBLING] + st[S.EVALUATING] if w is not None else None
     except Exception:  # noqa: BLE001 - the place matters more than the wait
-        w = None
-    return {**q, "wait_s": round(w) if w is not None else None}
+        w = ready = None
+    return {**q, "wait_s": round(w) if w is not None else None, "ready_s": round(ready) if ready is not None else None}
 
 
 def public_event(d: dict) -> dict:
@@ -1762,7 +1777,7 @@ async def patch_voices(request: web.Request) -> web.Response:
         if keys[0] == "rename":
             if not isinstance(c.get("from"), str) or not isinstance(c.get("to"), str):
                 raise bad
-            await in_thread(voicelib.rename, name, c["from"], c["to"])
+            await in_thread(voicelib.rename, name, c["from"], c["to"], bool(c.get("create")))
         elif keys[0] == "merge":
             if not isinstance(c.get("from"), str) or not isinstance(c.get("into"), str):
                 raise bad

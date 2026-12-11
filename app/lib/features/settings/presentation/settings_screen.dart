@@ -478,11 +478,29 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ],
         ),
         const SizedBox(height: 12),
-        _info(t, 'Engine log', _home(p.join(appSupportDir(), 'logs', 'engine.log'))),
+        Row(children: [
+          Expanded(child: _info(t, 'Engine log', _home(p.join(appSupportDir(), 'logs', 'engine.log')))),
+          TextBtn(
+            key: const Key('engine-log-finder'),
+            label: 'Show in ${PlatformWords.fileManager}',
+            onPressed: () => ref.read(desktopProvider).showInFinder(p.join(appSupportDir(), 'logs', 'engine.log')),
+          ),
+        ]),
         _savedVoices(t),
-        if (ref.watch(runtimePathsProvider) case final rt?) ...[
+        // the engine runs from a development copy (this repo, with uv): the bundled tools are not used
+        if (EngineLaunch.findEngineDir(prefs.engineDir) case final dev?) ...[
           const SizedBox(height: 6),
-          _info(t, 'Kodama\'s tools', '${_home(rt.root)} · ${rt.installedVersion?['app'] ?? 'not installed'}'),
+          _info(t, 'Kodama\'s tools', 'Development copy: the engine runs from ${_home(dev)} with uv (Python and '
+              'the speech tools in its own environment, ffmpeg from this computer).'),
+        ] else if (ref.watch(runtimePathsProvider) case final rt?) ...[
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('Kodama\'s tools, in ${_home(rt.root)}: Python, the engine with its speech and audio tools, '
+                'ffmpeg, and the Colab and Kaggle command-line tools.', style: t.caption1),
+          ),
+          for (final (what, state) in rt.toolsStatus())
+            KeyedSubtree(key: Key('tool-$what'), child: _info(t, what, state)),
           Align(
             alignment: Alignment.centerLeft,
             child: AppButton(

@@ -102,6 +102,18 @@ class AboutView extends ConsumerWidget {
       controller: scrollController,
       padding: const EdgeInsets.all(24),
       children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AppButton(
+            key: const Key('about-back'),
+            controlSize: ControlSize.regular,
+            secondary: true,
+            icon: CupertinoIcons.chevron_left,
+            onPressed: () => context.go('/settings'),
+            child: const Text('Settings'),
+          ),
+        ),
+        const SizedBox(height: 14),
         Row(children: [
           const KodamaMark(key: Key('about-mark'), size: 64),
           const SizedBox(width: 16),

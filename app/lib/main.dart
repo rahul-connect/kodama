@@ -18,6 +18,7 @@ import 'core/prefs/app_prefs.dart';
 import 'core/prefs/output_move.dart';
 import 'features/queue/application/queue_controller.dart';
 import 'core/uninstall.dart';
+import 'core/prefs/file_prefs.dart';
 import 'features/settings/data/keys_store.dart';
 import 'features/settings/application/key_handover.dart';
 import 'features/shell/background_controller.dart';
@@ -26,12 +27,14 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (args.contains('--uninstall')) {
     // Windows uninstaller (tool/windows/kodama.iss): the same removal as Settings → Uninstall, without a window.
+    await useHomePrefs();
     final prefs = await SharedPreferences.getInstance();
     await Uninstaller(keys: KeysStore(), prefs: prefs).run({'app_data', 'keys', 'models'});
     exit(0);
   }
   await const MacosWindowUtilsConfig().apply();
   MediaKit.ensureInitialized(); // the review player (mpv)
+  await useHomePrefs(); // $KODAMA_HOME: settings in <KODAMA_HOME>/app_settings.json, never the real ones
   final prefs = await SharedPreferences.getInstance();
   final container = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(prefs)]);
   unawaited(container.read(engineSupervisorProvider).start());

@@ -203,6 +203,7 @@ enum PrefsMigration {
   static let doneKey = "flutter.migrated_from_ai_dub_studio"
 
   static func run() {
+    if KodamaHome.dir != nil { return }  // $KODAMA_HOME: the settings live in its own file, nothing to copy
     let d = UserDefaults.standard
     if d.object(forKey: doneKey) != nil { return }
     let oldOutput = NSHomeDirectory() + "/Movies/AI Dub Studio"
@@ -284,6 +285,30 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate {
   }
 }
 
+/// `$KODAMA_HOME` isolates everything: the app's own native values (bookmarks) go to `<KODAMA_HOME>/native.plist`
+/// instead of this app's UserDefaults.
+enum KodamaHome {
+  static let dir: String? = {
+    let h = ProcessInfo.processInfo.environment["KODAMA_HOME"] ?? ""
+    return h.isEmpty ? nil : h
+  }()
+  static var file: String { (dir ?? "") + "/native.plist" }
+  static func data(_ key: String) -> Data? {
+    guard dir != nil else { return UserDefaults.standard.data(forKey: key) }
+    return (NSDictionary(contentsOfFile: file) as? [String: Any])?[key] as? Data
+  }
+  static func set(_ value: Data?, _ key: String) {
+    guard let dir = dir else {
+      if let v = value { UserDefaults.standard.set(v, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+      return
+    }
+    var all = (NSDictionary(contentsOfFile: file) as? [String: Any]) ?? [:]
+    all[key] = value
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    (all as NSDictionary).write(toFile: file, atomically: true)
+  }
+}
+
 /// M8b: follow moved dubs. Channel "kodama/bookmarks": remember {id, path} keeps a bookmark of the dubbed video
 /// (in this app's UserDefaults, "kodama.bookmark.<id>"); resolve {id} → the file's path now (also when it was
 /// moved or renamed, or is in the Trash) or nil; forget {id}. No security scope: the app is not sandboxed.
@@ -295,28 +320,27 @@ enum Bookmarks {
     ch.setMethodCallHandler { call, result in
       let a = call.arguments as? [String: Any] ?? [:]
       guard let id = a["id"] as? String else { result(nil); return }
-      let d = UserDefaults.standard
       switch call.method {
       case "remember":
         guard let path = a["path"] as? String,
               let data = try? URL(fileURLWithPath: path).bookmarkData(
                 options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         else { result(false); return }
-        d.set(data, forKey: key(id))
+        KodamaHome.set(data, key(id))
         result(true)
       case "resolve":
-        guard let data = d.data(forKey: key(id)) else { result(nil); return }
+        guard let data = KodamaHome.data(key(id)) else { result(nil); return }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI], relativeTo: nil,
                                  bookmarkDataIsStale: &stale),
               FileManager.default.fileExists(atPath: url.path)
         else { result(nil); return }
         if stale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-          d.set(fresh, forKey: key(id))
+          KodamaHome.set(fresh, key(id))
         }
         result(url.path)
       case "forget":
-        d.removeObject(forKey: key(id))
+        KodamaHome.set(nil, key(id))
         result(true)
       default:
         result(FlutterMethodNotImplemented)

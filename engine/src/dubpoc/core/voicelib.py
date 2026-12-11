@@ -152,14 +152,23 @@ class NotFound(KeyError):
         self.code, self.what = code, what
 
 
-def rename(series: str, old: str, new: str) -> None:
+def rename(series: str, old: str, new: str, create: bool = False) -> None:
+    """Series-wide: every episode shows the new name (`service.lines` maps the old one, now an alias), later dubs that
+    say the old name use the same voice. `create`: a character of the episode with no saved voice yet (e.g. just
+    added with "New character…") gets an entry holding the alias, so the rename still holds."""
     lib = load(series)
     n = canonical(lib, old)
     new = " ".join(str(new or "").split())[:60]
-    if not n:
-        raise NotFound("character_not_found", old)
     if not new:
         raise ValueError("The new name is empty.")
+    if not n and create and " ".join(str(old or "").split()):
+        if canonical(lib, new):
+            raise ValueError(f"{new} is already a character of this series: merge them instead.")
+        lib["characters"][new] = {"aliases": [" ".join(old.split())[:60]], "clips": [], "reference": None}
+        save(lib)
+        return
+    if not n:
+        raise NotFound("character_not_found", old)
     other = canonical(lib, new)
     if other and other != n:
         raise ValueError(f"{new} is already a character of this series: merge them instead.")

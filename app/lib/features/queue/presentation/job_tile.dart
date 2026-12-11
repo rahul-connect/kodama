@@ -9,6 +9,7 @@ import 'package:kodama/core/ui/app_button.dart';
 import 'package:kodama/core/platform/words.dart';
 
 import '../../../core/api/models.dart';
+import '../../../core/ui/app_alert.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/queue_controller.dart';
@@ -82,7 +83,7 @@ class JobTile extends ConsumerWidget {
       if (canRemove)
         NearTooltip(
           message: 'Remove from Library (the file stays)',
-          child: _btn('Remove', () => q.remove(j.id), key: Key('remove-${j.id}'), secondary: true),
+          child: _btn('Remove', () => _remove(context, q, j), key: Key('remove-${j.id}'), secondary: true),
         ),
     ];
 
@@ -186,7 +187,7 @@ class JobTile extends ConsumerWidget {
     if (j.resumeAt != null && j.state == JobState.paused && (j.resumeReason ?? '').startsWith('llm_')) {
       // M7e: the best language model isn't available for the script
       return j.llmChoice != null
-          ? 'Waiting for your choice: the best language model is busy. Continues by itself ${atWhen(j.resumeAt!)}.'
+          ? 'Waiting for your choice: ${j.llmChoice!.why}. Continues by itself ${atWhen(j.resumeAt!)}.'
           : 'Waiting for the best language model. Continues by itself ${atWhen(j.resumeAt!)}.';
     }
     if (j.resumeAt != null && (j.state == JobState.paused || j.state == JobState.partial)) {
@@ -216,6 +217,11 @@ class JobTile extends ConsumerWidget {
       JobState.queued => manual ? 'Waiting to start (you will run the notebook)' : 'Waiting to start on $p',
       JobState.paused => manual ? 'Resume continues where it stopped' : 'Resume continues on your $p',
       JobState.waitingGpu when manual => 'Waiting for you: run the notebook, then bring back the results',
+      // local steps say so; only the job holding the GPU says where it runs; a queued one when it starts
+      JobState.preparing => 'Preparing on ${PlatformWords.thisComputer}',
+      JobState.assembling || JobState.evaluating => 'Finishing on ${PlatformWords.thisComputer}',
+      JobState.waitingGpu when j.queue != null => j.queue!.whereText,
+      JobState.waitingGpu => 'Getting a GPU on $p',
       _ => manual ? 'Preparing on ${PlatformWords.thisComputer}' : 'Running on your $p',
     };
   }
@@ -230,6 +236,37 @@ class JobTile extends ConsumerWidget {
       !j.subtitlesOnly && j.resumeAt == null && (j.state == JobState.queued || j.state == JobState.preparing);
 
   /// "Locate file…": the user points at the moved video; the engine checks it and the job follows it.
+  static Future<void> _remove(BuildContext context, Queue q, Job j) async {
+    // a job with fixes waiting asks first ("3 fixes waiting will be lost.")
+    if (j.fixesWaiting > 0) {
+      final n = j.fixesWaiting;
+      final ok = await showMacosAlertDialog<bool>(
+        context: context,
+        builder: (ctx) => AppAlertDialog(
+          appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
+          title: Text('Remove ${j.title}?'),
+          message: Text('$n fix${n == 1 ? '' : 'es'} waiting will be lost. The video file stays.',
+              key: Key('remove-warning-${j.id}')),
+          primaryButton: PushButton(
+            key: Key('confirm-remove-${j.id}'),
+            controlSize: ControlSize.large,
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+          secondaryButton: PushButton(
+            key: Key('cancel-remove-${j.id}'),
+            controlSize: ControlSize.large,
+            secondary: true,
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+        ),
+      );
+      if (ok != true) return;
+    }
+    await q.remove(j.id);
+  }
+
   static Future<void> _locate(BuildContext context, WidgetRef ref, Job j) async {
     final f = await ref.read(desktopProvider).pickDub();
     if (f == null) return;

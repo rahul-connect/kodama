@@ -162,6 +162,8 @@ void main() {
     await tapKey(tester, 'fixmenu-2-wrong_voice');
     final tools = find.byKey(const Key('voice-tools-open'));
     if (tools.evaluate().isNotEmpty) {
+      await tester.ensureVisible(tools); // below the character buttons (New character…, Rename…)
+      await tester.pump();
       await tester.tap(tools);
       await settle(tester);
     }

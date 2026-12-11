@@ -3,6 +3,10 @@
 What is planned after v1, in order where the order matters. The product spec (`PRODUCT_SPEC.md`) stays the source
 for what is built; this file is what comes next. Each item gets its own milestone session when it starts.
 
+**Feature freeze (2026-12-11).** v1 is feature-complete with the "Final v1 fixes". From now on a new idea goes into
+this file (the right section below, or "New ideas since the freeze"), it is not built. Fixes to what v1 already does
+are still fine.
+
 ## v2, in order
 
 1. **Series setup agent.** When the first episode of a new series is added: find the characters, their name
@@ -41,6 +45,16 @@ Drive environment cache ("Speed up GPU setup" on Colab, see `PRODUCT_SPEC.md` §
 - Quality experiments: pyannote diarization, WhisperX, Bandit v2 — keep each only if it is measurably better.
 - Face thumbnails in Fix (also to help speaker recognition).
 - Anime4K toggle in the player.
+
+## New ideas since the freeze
+
+- Fix several lines at once from the seek bar again (the range drag was removed in v1 for being too easy to trigger
+  by accident); if it comes back, a modifier key (Shift-drag) rather than a plain drag.
+- Show "GPU setup counted once" next to the add-videos total when several videos share one Colab session (the
+  engine already sends `setup_shared_minutes`).
+- "Rename character" for a single episode only (v1 renames for the whole series).
+- Name the language model that answered an Ask Kodama request in the answer, and let the user pick one for the next
+  request.
 
 ## Known weak spots
 

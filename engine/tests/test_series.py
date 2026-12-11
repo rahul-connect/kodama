@@ -319,3 +319,18 @@ def test_a_wrongly_guessed_series_merges_into_the_right_one(lib_env):
     assert {x["episode"] for x in lib["characters"]["Ippo"]["clips"]} == {"Ippo_full", "S03E02_full"}
     d = voicelib.lib_dir("Hajime no Ippo")
     assert all((d / x["file"]).exists() for c in lib["characters"].values() for x in c["clips"])
+
+
+def test_rename_character_for_the_series_shows_everywhere(lib_env, monkeypatch):
+    """v1 final, Fix → Wrong voice → Rename character: series-wide, also a character with no saved voice yet."""
+    from types import SimpleNamespace
+
+    from dubpoc.core import review, service
+
+    monkeypatch.setattr(review, "series", lambda j: {"id": "s_x", "name": "Hajime no Ippo"})
+    voicelib.rename("Hajime no Ippo", "Announcer", "Opponent's coach", create=True)  # no clips of him yet
+    show = service._series_names(SimpleNamespace(options={}))
+    assert show("Announcer") == "Opponent's coach" and show("announcer") == "Opponent's coach"
+    assert show("Ippo") == "Ippo" and show(None) is None
+    with pytest.raises(voicelib.NotFound):
+        voicelib.rename("Hajime no Ippo", "Nobody", "X")  # without create: still 404

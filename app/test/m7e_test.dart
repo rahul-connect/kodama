@@ -26,6 +26,8 @@ void main() {
       ],
       'reset_at': reset.millisecondsSinceEpoch ~/ 1000,
       'policy': 'ask',
+      'reason': 'daily_limit',
+      'reason_text': "Google Gemini's free daily limit is used up",
     };
 
   testWidgets('Settings: a quality grade per provider and the fallback setting', (tester) async {
@@ -48,7 +50,7 @@ void main() {
       (tester) async {
     final api = FakeEngineApi([waiting('j_a'), waiting('j_b'), waiting('j_c')]);
     await pumpQueue(tester, api: api);
-    expect(find.textContaining('Waiting for your choice: the best language model is busy. Continues by itself '),
+    expect(find.textContaining("Waiting for your choice: Google Gemini's free daily limit is used up. Continues by itself "),
         findsNWidgets(3));
     expect(find.textContaining('gemini-3.8-flash'), findsNothing); // never a raw model id
     expect(find.byKey(const Key('resume-j_a')), findsNothing); // the choice replaces Resume

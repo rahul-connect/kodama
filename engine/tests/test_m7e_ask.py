@@ -150,7 +150,7 @@ def test_a_picked_range_and_the_best_model_rule(ep, monkeypatch):
     monkeypatch.setattr(ask, "ASK", busy)
     out = ask.ask(ep, "anything")
     assert out["best_unavailable"]["next"]["provider"] == "groq" and out["proposal"] == []
-    assert "ask kodama" in llm.QUALITY_STEPS
+    assert "ask kodama" not in llm.QUALITY_STEPS  # v1 final: the whole fallback chain, like any proposal step
 
 
 def test_ask_api(eng, ep, monkeypatch):  # noqa: F811
@@ -243,3 +243,34 @@ def test_voices_api(lib_env, monkeypatch):  # noqa: F811
         assert bad.status == 400
 
     api(e, go)
+
+
+def test_a_speaker_correction_becomes_a_speaker_change(ep, monkeypatch):
+    """v1 final: "line 2 is Kamogawa, not Takamura" → set_character for that line (no model needed)."""
+    def never(*a, **kw):
+        raise AssertionError("no model for a plain speaker correction")
+
+    for text in ("line 2 is Kamogawa, not Takamura", "Line #2 should be kamogawa.", "#2 is Kamogawa instead of Takamura"):
+        out = run(ep, monkeypatch, never, text)
+        assert out["proposal"] == [{"id": 0, "type": "lines", "lines": [2], "change": {"character": "Kamogawa"},
+                                    "label": "1 line (5:00-5:02) spoken by Kamogawa"}], text
+        assert out["reply"] == "Line 2 will be spoken by Kamogawa." and out["estimate"]["lines"] == 1
+    # said another way, the model is told it is set_character
+    s = Script({"reply": "ok", "calls": [{"tool": "set_character", "args": {"lines": [3], "character": "Ippo"}}]})
+    out = run(ep, monkeypatch, s, "the guy shouting at 5:10 is actually Ippo")
+    assert out["proposal"][0]["change"] == {"character": "Ippo"} and "set_character" in s.kw[0]["system"]
+
+
+def test_ask_uses_the_whole_chain_and_names_the_real_reasons(ep, monkeypatch):
+    from dubpoc.core import service  # noqa: PLC0415
+
+    def down(*a, **kw):
+        raise llm.AllFailed("ask kodama: no provider answered", ["Google Gemini's free daily limit is used up",
+                                                                 "Groq isn't answering right now"])
+
+    monkeypatch.setattr(ask, "ASK", down)
+    with pytest.raises(service.Unavailable) as e:
+        ask.ask(ep, "make Ippo louder")
+    msg = str(e.value.args) + getattr(e.value, "message", "")
+    assert "Google Gemini's free daily limit is used up; Groq isn't answering right now" in msg
+    assert "busy" not in msg

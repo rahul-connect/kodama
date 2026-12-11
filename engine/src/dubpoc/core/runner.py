@@ -284,8 +284,9 @@ class Runner:
             return None
         at = float(info.get("reset_at") or time.time() + 900)
         ask = info.get("policy", "ask") == "ask"
-        msg = (f"Waiting for your choice: the best language model is busy. Continues by itself {quota.at_when(at)}."
-               if ask else f"Waiting for the best language model. Continues by itself {quota.at_when(at)}.")
+        why = info.get("reason_text") or "the best language model isn't available"
+        msg = (f"Waiting for your choice: {why}. Continues by itself {quota.at_when(at)}."
+               if ask else f"Waiting for the best language model: {why}. Continues by itself {quota.at_when(at)}.")
         p = {**{k: v for k, v in j.progress.items() if k != "activity"}, "resume_at": round(at),
              "resume_reason": "llm_choice" if ask else "llm_best", "notice": {"message": msg, "details": None}}
         if not ask:
@@ -742,7 +743,8 @@ class Runner:
                     raise Stopped("the engine is shutting down; the remote run goes on")
                 continue
             if (cur.progress.get("notice") or {}).get("message") == OFFLINE_NOTICE:
-                self.set_notice(cur, None)
+                self.set_notice(cur, None)  # online again: the warning ends too (the app shows nothing for it)
+                self.store.bus.resumed(j.id, "internet", f"{Path(j.file).stem}: continues now (the internet is back).")
             fails = h.get("poll_failures", 0)
             h = prov.poll(me(cur), h)
             if h.get("poll_failures", 0) > fails and not lifecycle.online(0):

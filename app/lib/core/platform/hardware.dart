@@ -31,7 +31,8 @@ abstract final class Minimum {
   static const diskGb = 10.0; // Kodama's tools (~2.5 GB with the speech model) + a few dubs
 }
 
-enum CheckLevel { ok, warning, blocker }
+/// `info`: a limitation that is fine (e.g. no local GPU: the voices are made on a cloud GPU).
+enum CheckLevel { ok, info, warning, blocker }
 
 class HardwareCheck {
   const HardwareCheck(this.label, this.text, this.level);

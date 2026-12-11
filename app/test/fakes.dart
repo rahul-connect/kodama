@@ -629,11 +629,15 @@ class FakeEngineApi implements EngineApi {
 
   /// M7e part 2: what Ask Kodama answers (the next one first), and what it was asked.
   List<Map<String, dynamic>> askJson = [];
+
+  /// The engine's error for the next ask (every model failed: the real reasons).
+  ApiError? askError;
   final List<Map<String, Object?>> asked = [];
 
   @override
   Future<AskAnswer> ask(String id, String text, {List<double>? range, double? atS, bool allowLower = false}) async {
     asked.add({'text': text, 'range': range, 'at_s': atS, 'allow_lower': allowLower});
+    if (askError case final e?) throw e;
     if (askJson.isEmpty) return const AskAnswer(note: 'No change found in that.');
     return AskAnswer.fromJson(askJson.length > 1 ? askJson.removeAt(0) : askJson.first);
   }
@@ -847,13 +851,22 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<SeriesVoices> patchVoices(String id, Map<String, Object?> change) async {
     voicePatches.add(change);
+    if (change['rename'] case final Map r) {
+      // series-wide: every episode's lines show the new name (the engine maps the old one, now an alias)
+      for (final l in lineJson) {
+        if (l['character'] == r['from']) l['character'] = r['to'];
+      }
+      if (libVoices[id] == null && r['create'] == true) return SeriesVoices.fromJson({'series': {'id': id, 'name': id}, 'characters': <Object>[]});
+    }
     final v = libVoices[id]!;
     final chars = (v['characters'] as List).cast<Map<String, dynamic>>();
     Map<String, dynamic> find(String n) => chars.firstWhere((c) => c['name'] == n);
     if (change['rename'] case final Map r) {
-      final c = find(r['from'] as String);
-      c['aliases'] = [...(c['aliases'] as List), r['from']];
-      c['name'] = r['to'];
+      final c = chars.where((c) => c['name'] == r['from']).firstOrNull;
+      if (c != null) {
+        c['aliases'] = [...(c['aliases'] as List), r['from']];
+        c['name'] = r['to'];
+      }
     } else if (change['merge'] case final Map m) {
       final a = find(m['from'] as String), b = find(m['into'] as String);
       chars.remove(a);

@@ -224,10 +224,14 @@ def lines(j: Job) -> dict:
                 and (p.get("character") or None) != (ln.get("character") or None):
             row["character"], row["pending"] = p.get("character"), True
         out.append(row)
+    rename = _series_names(j)
+    for row in out:
+        row["character"] = rename(row["character"])
     both = overlapping(out) if report else set()
     for row in out:
         row["suggested_fix"] = None if row.get("pending") else suggest_fix(row["checks"], row, row["id"] in both)
-    chars = [s["name"] for s in report.get("speakers") or [] if s.get("type", "character") == "character" and s.get("name")]
+    chars = list(dict.fromkeys(rename(s["name"]) for s in report.get("speakers") or []
+                               if s.get("type", "character") == "character" and s.get("name")))
     for row in out:
         if row["character"] and row["character"] not in chars:
             chars.append(row["character"])
@@ -244,6 +248,26 @@ def lines(j: Job) -> dict:
             "improve": improve.offer(j, out) if report else None,
             "characters": chars, "speakers": speakers_info(job, out, j), "voices": vs, "voices_note": voices_note(vs),
             "lines": out}
+
+
+def _series_names(j):
+    """A character renamed for the series ("Announcer" → "Opponent's coach", PATCH …/voices rename) shows by its new
+    name in every episode: the old name is an alias in the series' voice library (same voice, nothing re-dubbed).
+    Returns name → the name to show."""
+    ser = (review.series(j) or {}).get("name")
+    lib = None
+    if ser:
+        from . import voicelib  # noqa: PLC0415
+
+        try:
+            lib = voicelib.load(ser)
+        except (OSError, ValueError):
+            lib = None
+    if not lib or not lib.get("characters"):
+        return lambda n: n
+    from . import voicelib  # noqa: PLC0415
+
+    return lambda n: (voicelib.canonical(lib, n) or n) if n else n
 
 
 # ---------------------------------------------------------------------- dub quality: checks, one fix, clarity

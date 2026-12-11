@@ -9,7 +9,7 @@ import 'package:macos_ui/macos_ui.dart';
 
 import 'fakes.dart';
 import 'queue_screen_test.dart' show fakeScope, pumpQueue, settle, text;
-import 'quick_fix_test.dart' show dragOver, tapAt, tapKey;
+import 'quick_fix_test.dart' show dragOver, tapKey;
 import 'review_helpers.dart';
 import 'review_screen_test.dart' show pumpReview;
 
@@ -116,18 +116,12 @@ void main() {
     expect(api.asked.single['range'], [13.2, 15.7]);
   });
 
-  testWidgets('timeline: Ask Kodama from a drag or a click, prefilled with the time range', (tester) async {
+  testWidgets('the seek bar never selects a range (v1 final): a drag only scrubs, no Fix menu opens', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
     await dragOver(tester, 3.0, 7.0);
-    await tapKey(tester, 'quick-ask');
     expect(find.byKey(const Key('quick-menu')), findsNothing);
-    expect(fieldText(tester, 'ask-field'), 'From 0:03 to 0:07 (lines 1–2): ');
-    expect(find.byKey(const Key('ask-range')), findsOneWidget);
-
-    await tapAt(tester, 30.0); // no line there: asking still works
-    await tapKey(tester, 'quick-ask');
-    expect(fieldText(tester, 'ask-field'), 'From 0:30 to 0:30: ');
+    expect(find.byKey(const Key('ask-range')), findsNothing);
   });
 
   testWidgets('speakers not identified / no good voice reference: a clear warning above the lines', (tester) async {

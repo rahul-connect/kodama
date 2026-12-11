@@ -390,6 +390,15 @@ def batch(videos: list[dict], provider: str | None = None, meter: Meter | None =
         left_h = e.gpu_hours_left if e.gpu_hours_left is not None else left_h
         if e.limited_by == "llm":
             limited = "llm"
+    # one session for the batch (Colab, this computer): its setup is paid once, not once per video
+    dubs = sum(1 for v in out if "error" not in v and v["gpu_minutes"] > 0)
+    shared_s = 0.0
+    if provider in SHARED_SESSION and dubs > 1:
+        sp = speed_for(DEFAULT_GPU, DATA_ROOT, provider)
+        shared_s = (dubs - 1) * sp.session_fixed_s
+        gpu_s = max(0.0, gpu_s - shared_s)
+        if any_units:
+            units = max(0.0, units - shared_s / 3600 * meter.units_per_hour(provider, DEFAULT_GPU))
     fits_gpu = left_h is None or gpu_s <= left_h * 3600
     fits_llm = llm_left is None or llm_need <= llm_left
     if not fits_gpu:
@@ -415,9 +424,11 @@ def batch(videos: list[dict], provider: str | None = None, meter: Meter | None =
     return {"videos": out, "total": {"gpu_minutes": gpu_min, "colab_units": round(units, 1) if any_units else None,
                                      "gpu_hours_left": left_h, "fits": fits_gpu and fits_llm, "limited_by": limited,
                                      "text": " · ".join(parts), "llm_note": note,
-                                     "units_limit": limit, "units_share": share, "large": bool(large)}}
+                                     "units_limit": limit, "units_share": share, "large": bool(large),
+                                     "setup_shared_minutes": round(shared_s / 60, 1)}}
 
 
+SHARED_SESSION = {"colab", "local"}  # providers whose jobs run one after another in one session
 LARGE_UNITS = 10.0  # a batch above this many compute units, or this share of the month, is "large" (the app asks)
 LARGE_SHARE = 0.10
 

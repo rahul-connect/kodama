@@ -21,71 +21,6 @@ class LaneSelection {
   final double from, to;
 }
 
-/// The small menu under the timeline: "Lines 3–5 · Wrong voice · Wrong words · … · ✕".
-class QuickMenu extends StatelessWidget {
-  const QuickMenu({super.key, required this.selection, required this.onPick, required this.onClose, this.onDescribe});
-
-  final LaneSelection selection;
-  final ValueChanged<String> onPick;
-  final VoidCallback onClose;
-
-  /// "Describe the problem…" for the picked stretch (also where no line is dubbed).
-  final VoidCallback? onDescribe;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final ids = selection.ids;
-    final what = ids.isEmpty
-        ? 'No dubbed line here'
-        : ids.length == 1
-            ? 'Line ${ids.first}'
-            : 'Lines ${ids.first}–${ids.last} (${ids.length})';
-    return Container(
-      key: const Key('quick-menu'),
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
-      decoration: BoxDecoration(
-        color: Brand.strong(context).withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            const Icon(CupertinoIcons.pencil, size: 13),
-            Text('Fix', key: const Key('quick-title'), style: t.caption1.copyWith(fontWeight: FontWeight.w700)),
-            Text('$what:', key: const Key('quick-what'), style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
-            if (ids.isNotEmpty)
-              for (final k in quickKinds)
-                AppButton(
-                  key: Key('quick-$k'),
-                  controlSize: ControlSize.small,
-                  secondary: true,
-                  onPressed: () => onPick(k),
-                  child: Text(fixKindText(k)),
-                ),
-            if (onDescribe != null)
-              AppButton(
-                key: const Key('quick-ask'),
-                controlSize: ControlSize.small,
-                secondary: true,
-                onPressed: onDescribe,
-                child: const Text('Ask Kodama'),
-              ),
-          ]),
-        ),
-        IconBtn(
-          key: const Key('quick-close'),
-          icon: CupertinoIcons.xmark,
-          tooltip: 'Close',
-          controlSize: ControlSize.small,
-          onPressed: onClose,
-        ),
-      ]),
-    );
-  }
-}
-
 /// The details of a quick fix that needs them (voice, words, shorter line, emotion), above the line list.
 class QuickFixForm extends ConsumerStatefulWidget {
   const QuickFixForm({super.key, required this.jobId, required this.kind, required this.ids, required this.state, required this.onDone});
@@ -110,6 +45,10 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
   int? _emotionFrom;
   String? _error;
   bool _tools = false;
+
+  /// Wrong voice: "New character…" / "Rename character" open a name field.
+  String? _naming; // 'new' | 'rename'
+  final _name = TextEditingController();
 
   Review get _c => ref.read(reviewProvider(widget.jobId).notifier);
   List<ReviewLine> get _lines =>
@@ -138,6 +77,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
       c.dispose();
     }
     _emotion.dispose();
+    _name.dispose();
     super.dispose();
   }
 
@@ -184,6 +124,62 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
     widget.onDone();
   }
 
+  Future<void> _named() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    if (_naming == 'new') {
+      // the line moves to the new character; the re-dub gives them a voice from their own lines and adds them to the
+      // series' voices
+      _voice(name);
+      return;
+    }
+    final from = _lines.firstOrNull?.character;
+    if (from == null) return;
+    final e = await _c.renameCharacter(from, name);
+    if (!mounted) return;
+    if (e != null) {
+      setState(() => _error = '${e.message} ${e.action}');
+    } else {
+      widget.onDone();
+    }
+  }
+
+  Widget _nameField(MacosTypography t) {
+    final rename = _naming == 'rename';
+    final from = _lines.firstOrNull?.character;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+            rename
+                ? 'A new name for $from in every episode of this series. The voice stays the same.'
+                : 'The line moves to this character. The re-dub gives them a voice from their own lines, and they '
+                    'join the series.',
+            style: t.caption1),
+        const SizedBox(height: 4),
+        Row(children: [
+          Expanded(
+            child: MacosTextField(
+              key: const Key('char-name'),
+              controller: _name,
+              decoration: Brand.field,
+              placeholderStyle: Brand.placeholder,
+              placeholder: rename ? 'e.g. Opponent\'s coach' : 'Character name',
+              onSubmitted: (_) => _named(),
+            ),
+          ),
+          const SizedBox(width: 6),
+          AppButton(
+            key: const Key('char-name-ok'),
+            controlSize: ControlSize.small,
+            onPressed: _named,
+            child: Text(rename ? 'Rename' : 'Use'),
+          ),
+        ]),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
@@ -209,8 +205,9 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
                 AppButton(
                   key: Key('voice-${v.character}'),
                   controlSize: ControlSize.regular,
+                  secondary: true, // outline, like the other choices: the % says how close it is
                   onPressed: () => _voice(v.character),
-                  child: Text('${v.character}  ${(v.score * 100).round()} %'),
+                  child: Text('${v.character} · ${(v.score * 100).round()} %'),
                 ),
             ]),
             const SizedBox(height: 6),
@@ -226,7 +223,30 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
                 onPressed: () => _voice(c),
                 child: Text(c),
               ),
+            AppButton(
+              key: const Key('char-new'),
+              controlSize: ControlSize.small,
+              secondary: true,
+              icon: CupertinoIcons.plus,
+              onPressed: () => setState(() {
+                _naming = _naming == 'new' ? null : 'new';
+                _name.clear();
+              }),
+              child: const Text('New character…'),
+            ),
+            if (widget.state.lines.seriesId != null && lines.firstOrNull?.character != null)
+              AppButton(
+                key: const Key('char-rename'),
+                controlSize: ControlSize.small,
+                secondary: true,
+                onPressed: () => setState(() {
+                  _naming = _naming == 'rename' ? null : 'rename';
+                  _name.text = _naming == 'rename' ? lines.first.character! : '';
+                }),
+                child: Text('Rename ${lines.first.character}…'),
+              ),
           ]),
+          if (_naming != null) _nameField(t),
           if (widget.state.lines.seriesId != null && lines.firstOrNull?.character != null) ...[
             const SizedBox(height: 8),
             AppButton(

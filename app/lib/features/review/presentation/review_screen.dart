@@ -281,15 +281,6 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     return KeyEventResult.handled;
   }
 
-  void _select(ReviewState s, MediaInfo m, double from, double to) {
-    final ids = s.linesIn(from - m.lineOffsetS, to - m.lineOffsetS);
-    setState(() {
-      _sel = LaneSelection(ids, from < to ? from : to, from < to ? to : from);
-      _kind = null;
-    });
-    if ((to - from).abs() < 0.05) unawaited(_player.seek(Duration(milliseconds: (from * 1000).round())));
-  }
-
   void _pick(String kind) {
     final sel = _sel;
     if (sel == null) return;
@@ -309,17 +300,6 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
       _kind = null;
     });
     _pick(kind);
-  }
-
-  void _describeSel() {
-    final sel = _sel;
-    if (sel == null) return;
-    setState(() {
-      _ask = askPrefill(sel.from, sel.to, sel.ids);
-      _panel = true;
-      _sel = null;
-      _kind = null;
-    });
   }
 
   void _closeQuick() => setState(() {
@@ -387,10 +367,6 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
             fullScreen: _fullScreen,
             onFullScreen: _toggleFullScreen,
             selection: _sel == null ? null : (_sel!.from, _sel!.to),
-            onSelect: s.lines.dubbed ? (a, b) => _select(s, media, a, b) : null,
-            menu: _sel == null || _kind != null
-                ? null
-                : QuickMenu(selection: _sel!, onPick: _pick, onClose: _closeQuick, onDescribe: _describeSel),
           );
     final panel = ReviewPanel(
       jobId: widget.jobId,

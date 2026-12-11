@@ -23,8 +23,6 @@ class PlayerPanel extends StatefulWidget {
     required this.onAudio,
     required this.onSubtitles,
     this.selection,
-    this.onSelect,
-    this.menu,
     this.aiHints = false,
     this.marks = const {},
     this.onPrev,
@@ -35,14 +33,8 @@ class PlayerPanel extends StatefulWidget {
     this.onFullScreen,
   });
 
-  /// The selected stretch on the seek bar (video seconds), if any.
+  /// The line being fixed, marked on the seek bar (video seconds), if any.
   final (double, double)? selection;
-
-  /// A drag across the seek bar, in video seconds.
-  final void Function(double from, double to)? onSelect;
-
-  /// The fix menu for the selection, under the seek bar.
-  final Widget? menu;
 
   final DubPlayer player;
   final MediaInfo media;
@@ -97,12 +89,10 @@ class _PlayerPanelState extends State<PlayerPanel> {
           lines: lines,
           marks: widget.marks,
           selection: widget.selection,
-          onSelect: widget.onSelect,
           aiHints: widget.aiHints,
           onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
         ),
       ),
-      ?widget.menu,
       if (media.partial && media.dubEndS != null)
         Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -279,7 +269,6 @@ class SeekBar extends StatefulWidget {
     required this.onSeek,
     this.marks = const {},
     this.selection,
-    this.onSelect,
     this.aiHints = false,
   });
 
@@ -289,8 +278,8 @@ class SeekBar extends StatefulWidget {
   final List<ReviewLine> lines;
   final Set<int> marks;
   final ValueChanged<double> onSeek;
+  /// A line being fixed, shown on the bar.
   final (double, double)? selection;
-  final void Function(double from, double to)? onSelect;
 
   static const height = 30.0;
 
@@ -299,8 +288,6 @@ class SeekBar extends StatefulWidget {
 }
 
 class _SeekBarState extends State<SeekBar> {
-  double? _down, _from, _to;
-  bool _scrub = false;
   (double, String)? _hover; // x, text
 
   double _x(double s, double w) => (s / (widget.duration <= 0 ? 1 : widget.duration)).clamp(0.0, 1.0) * w;
@@ -333,7 +320,7 @@ class _SeekBarState extends State<SeekBar> {
       final w = c.maxWidth;
       final off = widget.media.lineOffsetS;
       final dubEnd = widget.media.partial ? widget.media.dubEndS : null;
-      final sel = _from != null && _to != null ? (_from!, _to!) : widget.selection;
+      final sel = widget.selection;
       return MouseRegion(
         cursor: SystemMouseCursors.click,
         onHover: (e) => _hoverAt(e.localPosition.dx, w),
@@ -341,34 +328,10 @@ class _SeekBarState extends State<SeekBar> {
         child: GestureDetector(
           key: const Key('lane'),
           behavior: HitTestBehavior.opaque,
+          // a click seeks, a drag scrubs (v1 final: no range selection; fixes start from a line's Fix menu)
           onTapUp: (d) => widget.onSeek(_at(d.localPosition.dx, w)),
-          // where the press began, not where the drag was recognised (after a few pixels of movement)
-          onHorizontalDragDown: (d) => _down = d.localPosition.dx,
-          onHorizontalDragStart: (d) {
-            final x0 = _down ?? d.localPosition.dx;
-            _scrub = widget.onSelect == null || (x0 - _x(widget.position, w)).abs() <= 10;
-            if (_scrub) {
-              widget.onSeek(_at(d.localPosition.dx, w));
-            } else {
-              setState(() {
-                _from = _at(x0, w);
-                _to = _at(d.localPosition.dx, w);
-              });
-            }
-          },
-          onHorizontalDragUpdate: (d) {
-            if (_scrub) {
-              widget.onSeek(_at(d.localPosition.dx, w));
-            } else {
-              setState(() => _to = _at(d.localPosition.dx, w));
-            }
-          },
-          onHorizontalDragEnd: (_) {
-            final (a, b) = (_from, _to);
-            setState(() => _from = _to = null);
-            if (!_scrub && a != null && b != null) widget.onSelect?.call(a, b);
-            _scrub = false;
-          },
+          onHorizontalDragStart: (d) => widget.onSeek(_at(d.localPosition.dx, w)),
+          onHorizontalDragUpdate: (d) => widget.onSeek(_at(d.localPosition.dx, w)),
           child: SizedBox(
             height: SeekBar.height,
             child: Stack(clipBehavior: Clip.none, children: [

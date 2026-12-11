@@ -36,7 +36,11 @@ final localLlmsProvider = FutureProvider.autoDispose<List<LocalServer>>((ref) as
 /// a provider without a key is never ticked. A pasted key is saved once its Test works, and the provider joins the
 /// order. The wizard ([compact]) lists every provider. [keys] are the key fields of the screen.
 class LlmSection extends ConsumerStatefulWidget {
-  const LlmSection({super.key, required this.keys, this.compact = false});
+  const LlmSection({super.key, required this.keys, this.compact = false, this.only});
+
+  /// The wizard's "Free cloud models": only these rows (plus any already set up); the others sit behind
+  /// "Add another provider", as in Settings.
+  final List<String>? only;
 
   final Map<String, TextEditingController> keys;
 
@@ -121,7 +125,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'They write the English script and translate. You need only one; when it is busy or out of free requests, '
+          'They write the English script and translate. You need only one; when one isn\'t answering or its free limit is used up, '
           'the next one in the list is used.',
           style: t.caption1,
         ),
@@ -158,7 +162,13 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
               ],
             ),
           ),
-        if (widget.compact) ...[
+        if (widget.compact && widget.only != null) ...[
+          for (final (i, p) in on.indexed)
+            if (_shown(p)) _row(t, info, p, i),
+          for (final p in off)
+            if (_shown(p)) _row(t, info, p, null),
+          _addAnother(t, [for (final p in [...on, ...off]) if (!_shown(p)) p]),
+        ] else if (widget.compact) ...[
           for (final (i, p) in on.indexed) _row(t, info, p, i),
           for (final p in off) _row(t, info, p, null),
         ] else ...[
@@ -188,7 +198,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                 MenuPick<String>(
                   key: const Key('llm-fallback'),
                   icon: CupertinoIcons.arrow_branch,
-                  tooltip: 'What a dub does when your best language model is busy or out of free requests',
+                  tooltip: 'What a dub does when your best language model isn\'t answering or its free limit is used up',
                   value: info.fallback,
                   items: fallbackChoices,
                   onChanged: (v) => _set(fallback: v),
@@ -203,6 +213,8 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
           ],
         ),
       );
+
+  bool _shown(LlmProvider p) => widget.only!.contains(p.id) || p.configured || _adding.contains(p.id);
 
   /// "Add another provider": the providers that are not set up, one button each; picking one opens its row.
   Widget _addAnother(MacosTypography t, List<LlmProvider> more) {
@@ -279,7 +291,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                                 ? 'Script quality in our tests'
                                 : 'Script quality expected for this kind of model (not tested by us yet)',
                             child: Badge(
-                              '${gradeLabel(p.grade)} quality${p.gradeTested ? '' : '?'}',
+                              p.gradeTested ? '${gradeLabel(p.grade)} quality' : 'Not rated yet',
                               Brand.grey,
                               key: Key('llm-grade-${p.id}'),
                             ),

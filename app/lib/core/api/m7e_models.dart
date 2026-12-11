@@ -51,9 +51,17 @@ String modelName(String? id) {
 
 /// `job.llm_choice`: the best model isn't available for a quality step; the user chooses how to go on.
 class LlmChoice {
-  const LlmChoice({required this.best, required this.next, this.others = const [], this.resetAt});
+  const LlmChoice(
+      {required this.best, required this.next, this.others = const [], this.resetAt, this.reason, this.reasonText});
 
   final String best;
+
+  /// The real reason: `daily_limit` · `minute_limit` · `down`, and in words ("Google Gemini's free daily limit is
+  /// used up"); never "busy".
+  final String? reason;
+  final String? reasonText;
+
+  String get why => reasonText ?? 'the best language model isn\'t available';
   final LlmOption next;
   final List<LlmOption> others;
   final DateTime? resetAt;
@@ -63,6 +71,8 @@ class LlmChoice {
     next: LlmOption.fromJson(_m(j['next'])),
     others: [for (final o in (j['others'] as List?) ?? const []) LlmOption.fromJson(_m(o))],
     resetAt: j['reset_at'] is num ? DateTime.fromMillisecondsSinceEpoch(((j['reset_at'] as num) * 1000).round()) : null,
+    reason: j['reason'] as String?,
+    reasonText: j['reason_text'] as String?,
   );
 }
 

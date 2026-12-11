@@ -45,6 +45,7 @@ dependencies:
   macos_ui: ^2.2.2
   macos_window_utils: ^1.9.1
   shared_preferences: ^2.5.6
+  shared_preferences_platform_interface: ^2.4.1
   path: ^1.9.1
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1

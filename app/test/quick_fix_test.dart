@@ -15,9 +15,7 @@ Offset lane(WidgetTester tester, double s) {
   return Offset(r.left + r.width * s / 81.19, r.center.dy);
 }
 
-/// Pick the moment [s] on the seek bar for a fix: a short drag around it (a plain click only seeks).
-Future<void> tapAt(WidgetTester tester, double s) => dragOver(tester, s - 0.3, s + 0.3);
-
+/// Drag on the seek bar from [from] to [to] (video seconds). v1 final: a drag only scrubs, it never selects.
 Future<void> dragOver(WidgetTester tester, double from, double to) async {
   final g = await tester.startGesture(lane(tester, from), kind: PointerDeviceKind.mouse);
   for (var i = 1; i <= 5; i++) {
@@ -26,6 +24,12 @@ Future<void> dragOver(WidgetTester tester, double from, double to) async {
   }
   await g.up();
   await settle(tester);
+}
+
+/// Open line [id]'s Fix menu and pick [kind] (fixes start from a line; the seek bar only seeks).
+Future<void> fixLine(WidgetTester tester, int id, String kind) async {
+  await tapKey(tester, 'fix-$id');
+  await tapKey(tester, 'fixmenu-$id-$kind');
 }
 
 Future<void> tapKey(WidgetTester tester, String key) async {
@@ -45,46 +49,32 @@ Future<void> tapKey(WidgetTester tester, String key) async {
 }
 
 void main() {
-  testWidgets('click a moment: the menu for that line; Keep original is a fix at once, Undo takes it back', (tester) async {
+  testWidgets("a line's Fix menu: Keep original is a fix at once, Undo takes it back", (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
-    await tapAt(tester, 14.0); // line 3 plays at 13.2-15.7 (line time + 1.2 s offset)
-    expect(text(tester, 'quick-what'), 'Line 3:');
-    await tapKey(tester, 'quick-keep_original');
-    expect(find.byKey(const Key('quick-menu')), findsNothing);
+    await fixLine(tester, 3, 'keep_original');
     expect(find.byKey(const Key('pending-3')), findsOneWidget);
     expect(find.text('(the original voice is kept)'), findsOneWidget);
     await tapKey(tester, 'undo');
     expect(find.byKey(const Key('pending-3')), findsNothing);
-
-    // a moment between lines takes the nearest line within a second; far from any line: nothing to fix
-    await tapAt(tester, 30.0);
-    expect(text(tester, 'quick-what'), 'No dubbed line here:');
-    expect(find.byKey(const Key('quick-wrong_voice')), findsNothing);
-    await tapKey(tester, 'quick-close');
-    expect(find.byKey(const Key('quick-menu')), findsNothing);
   });
 
-  testWidgets('drag a range: every line it touches; Wrong voice suggests the top audio matches', (tester) async {
+  testWidgets('Wrong voice suggests the top audio matches (outline chips with the %)', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
-    await dragOver(tester, 3.0, 7.0); // lines 1 (2.05-5.47) and 2 (6.3-7.6)
-    expect(text(tester, 'quick-what'), 'Lines 1–2 (2):');
-    await tapKey(tester, 'quick-wrong_voice');
+    await fixLine(tester, 1, 'wrong_voice');
     expect(api.quick, ['voices 1']);
     expect(find.byKey(const Key('voice-Aoki')), findsOneWidget); // best match first
-    expect(find.text('Aoki  74 %'), findsOneWidget);
+    expect(find.text('Aoki · 74 %'), findsOneWidget);
     await tapKey(tester, 'voice-Aoki');
     expect(text(tester, 'char-1'), 'Aoki');
-    expect(text(tester, 'char-2'), 'Aoki');
-    expect(await pendingCount(tester), '2 fixes waiting · 2 lines to re-dub');
+    expect(await pendingCount(tester), '1 fix waiting · 1 line to re-dub');
   });
 
   testWidgets('Wrong voice opens the character\'s saved voice (no separate Voices screen)', (tester) async {
     final api = voicesApi(demoApi());
     await pumpReview(tester, api);
-    await tapAt(tester, 14.0);
-    await tapKey(tester, 'quick-wrong_voice');
+    await fixLine(tester, 3, 'wrong_voice');
     await tapKey(tester, 'voice-tools-open');
     expect(find.byKey(const Key('voice-tools')), findsOneWidget);
   });
@@ -94,8 +84,7 @@ void main() {
     await pumpReview(tester, api);
 
     // wrong words: prefilled with the dub, "Re-adapt from subtitle" asks the engine
-    await tapAt(tester, 7.0);
-    await tapKey(tester, 'quick-wrong_words');
+    await fixLine(tester, 2, 'wrong_words');
     expect(tester.widget<MacosTextField>(find.byKey(const Key('qtext-2'))).controller!.text, 'F-F-Four times, Aoki.');
     await tapKey(tester, 'readapt-2');
     expect(api.quick, ['adapt 2 subtitle']);
@@ -103,21 +92,18 @@ void main() {
     expect(text(tester, 'dub-2'), 'Readapted 2.');
 
     // too fast: a shorter line is proposed at once
-    await tapAt(tester, 2.5);
-    await tapKey(tester, 'quick-too_fast');
+    await fixLine(tester, 1, 'too_fast');
     expect(api.quick.last, 'adapt 1 shorter');
     await tapKey(tester, 'quick-save');
     expect(text(tester, 'dub-1'), 'Short 1.');
 
     // cut off: more room + a new take, no questions
-    await tapAt(tester, 14.0);
-    await tapKey(tester, 'quick-cut_off');
+    await fixLine(tester, 3, 'cut_off');
     await openLine(tester, 3);
     expect(text(tester, 'take-3'), 'Fix: new take, more room');
 
     // wrong emotion: a stronger reference, the wanted emotion, another clip of the same character
-    await tapAt(tester, 52.0);
-    await tapKey(tester, 'quick-wrong_emotion');
+    await fixLine(tester, 4, 'wrong_emotion');
     await tester.enterText(find.byKey(const Key('qemotion')), 'excited');
     await tapKey(tester, 'quick-save');
     await openLine(tester, 4);
@@ -182,9 +168,7 @@ void main() {
   testWidgets('quick fixes at the minimum window size (1000×680): menu, form and describe fit', (tester) async {
     final size = Size(AppWindow.minSize.width - 200, AppWindow.minSize.height - 52);
     await pumpReview(tester, demoApi()..askJson = [askAnswer], size: size);
-    await dragOver(tester, 2.0, 16.0);
-    expect(text(tester, 'quick-what'), 'Lines 1–3 (3):');
-    await tapKey(tester, 'quick-wrong_words');
+    await fixLine(tester, 1, 'wrong_words');
     expect(find.byKey(const Key('quick-form')), findsOneWidget);
     await tapKey(tester, 'ask-open');
     await tester.enterText(find.byKey(const Key('ask-field')), 'Ippo sounds bored');
@@ -194,8 +178,7 @@ void main() {
     expect(find.byKey(const Key('ask-add')), findsOneWidget);
     await tab(tester, 'lines');
     await tapKey(tester, 'quick-cancel');
-    await tapAt(tester, 52.0);
-    await tapKey(tester, 'quick-wrong_emotion');
+    await fixLine(tester, 4, 'wrong_emotion');
     expect(find.byKey(const Key('qemotion')), findsOneWidget);
   });
 }

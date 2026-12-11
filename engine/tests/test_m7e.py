@@ -102,6 +102,7 @@ def test_only_quality_steps_stop_when_the_best_model_is_out(llms):
     info = e.value.info
     assert info["next"] == {"provider": "groq", "label": f"groq/{llm.groq_rest.MODEL}", "grade": "good"}
     assert info["best_grade"] == "best" and info["policy"] == "ask"
+    assert info["reason"] == "daily_limit" and info["reason_text"] == "Google Gemini's free daily limit is used up"
     assert info["reset_at"] > time.time()
     assert "groq" not in llms.asked  # Groq was not used without the user's OK
     # a step that works with any model just goes on
@@ -138,7 +139,8 @@ def working_job(store: Store, tmp_path: Path, state=S.PREPARING, options=None):
     return j
 
 
-CHOICE = {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best",
+CHOICE = {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best", "reason": "daily_limit",
+          "reason_text": "Google Gemini's free daily limit is used up",
           "next": {"provider": "groq", "label": "groq/openai/gpt-oss-120b", "grade": "good"},
           "others": [], "reset_at": int(time.time()) + 3600, "policy": "ask"}
 
@@ -161,8 +163,9 @@ def test_a_quality_step_without_the_best_model_pauses_with_the_choice(eng, tmp_p
     assert j.state == S.PAUSED
     assert j.progress["resume_reason"] == "llm_choice" and j.progress["resume_at"] == CHOICE["reset_at"]
     assert j.progress["llm_choice"]["next"]["grade"] == "good"
-    assert j.progress["notice"]["message"].startswith("Waiting for your choice: the best language model is busy. "
-                                                      "Continues by itself at ")
+    assert j.progress["notice"]["message"].startswith("Waiting for your choice: Google Gemini's free daily limit is "
+                                                      "used up. Continues by itself at ")
+    assert "busy" not in j.progress["notice"]["message"]
     # nobody answers (unattended): after the reset it continues by itself
     assert eng.auto_resume(now=CHOICE["reset_at"] + 1) == [j.id]
     assert "llm_choice" not in eng.store.get(j.id).progress
@@ -420,3 +423,20 @@ def test_explain_api(eng, tmp_path, monkeypatch):
         assert out["source"] == "plain" and out["explanation"]
 
     api(eng, go)
+
+
+def test_the_real_reason_is_named(llms, monkeypatch):
+    """A per-minute limit or a provider that is down is not called "busy" or a daily limit."""
+    best = [("gemini", llm.model_name())]
+    llm.EXHAUSTED.clear()
+    assert llm.why_out(best, {best[0]: RuntimeError("503 UNAVAILABLE")}) == (
+        "down", "Google Gemini isn't answering right now")
+    class E429(Exception):
+        code = 429
+    monkeypatch.setattr(lp, "out_until", lambda k: None)
+    assert llm.why_out(best, {best[0]: E429("429 RESOURCE_EXHAUSTED per minute")})[0] == "minute_limit"
+    monkeypatch.setattr(lp, "out_until", lambda k: time.time() + 40)
+    assert llm.why_out(best, {})[1] == "Google Gemini's per-minute limit is reached"
+    monkeypatch.setattr(lp, "out_until", lambda k: time.time() + 6 * 3600)
+    assert llm.why_out(best, {})[0] == "daily_limit"
+    assert llm.why_out([("groq", "x")], {})[1] == "Groq's free daily limit is used up"

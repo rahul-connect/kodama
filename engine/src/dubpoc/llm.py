@@ -147,8 +147,30 @@ def chain(light: bool = False) -> list[tuple[str, str]]:
 # Steps whose result the viewer hears (the dub script, translated subtitles): they use a lower-grade model only
 # when the user allows it ("When the best model isn't available": ask / wait / continue, or a provider they picked
 # for this job). Every other step (speaker naming, the name list, checks) takes any model in the user's order.
+# Ask Kodama is not one: it only proposes changes the user reads before anything runs, so it takes the whole chain.
 QUALITY_STEPS = {"dub script", "word-range fixes", "translate subtitles", "rewrite (Mac, for a GPU without keys)",
-                 "improve lines", "ask kodama"}
+                 "improve lines"}
+
+
+class AllFailed(RuntimeError):
+    """Every set-up model failed: `reasons` says why for each provider, in plain words ("Google Gemini's free daily
+    limit is used up", "Groq isn't answering right now")."""
+
+    def __init__(self, msg: str, reasons: list[str]):
+        super().__init__(msg)
+        self.reasons = reasons
+
+
+def failure_reasons(failed: dict | None = None) -> list[str]:
+    """Why each set-up provider cannot answer now (one line per provider, in the user's order)."""
+    out, seen = [], set()
+    for kind, model in configured_models():
+        if kind in seen:
+            continue
+        tried = [(k, m) for (k, m) in (failed or {}) if k == kind]
+        out.append(why_out([tried[0] if tried else (kind, model)], failed)[1])
+        seen.add(kind)
+    return out
 
 
 class BestUnavailable(RuntimeError):
@@ -201,7 +223,25 @@ def _best_back_at(best: list[tuple[str, str]]) -> float:
     return min(times) if times else now + 15 * 60
 
 
-def choice_info(step: str, lower: list[tuple[str, str]], top: str) -> dict:
+def why_out(best: list[tuple[str, str]], failed: dict | None = None) -> tuple[str, str]:
+    """The real reason the best model cannot answer, as (code, words): `daily_limit` ("Google Gemini's free daily
+    limit is used up"), `minute_limit` ("… per-minute limit is reached"), `down` ("… isn't answering right now")."""
+    failed = failed or {}
+    now = time.time()
+    kind, model = best[0] if best else ("gemini", model_name())
+    name = lp.KINDS.get(kind, {}).get("label", kind)
+    until = lp.out_until(f"gemini:{model}" if kind == "gemini" else kind)
+    e = failed.get((kind, model))
+    if e is not None and (getattr(e, "code", None) in (401, 403) or "API key" in str(e) or "PERMISSION_DENIED" in str(e)):
+        return "key", f"{name} refused the key"
+    if (kind == "gemini" and model in EXHAUSTED) or (until and until - now > 3600):
+        return "daily_limit", f"{name}'s free daily limit is used up"
+    if until or (e is not None and is_quota(e)):
+        return "minute_limit", f"{name}'s per-minute limit is reached"
+    return "down", f"{name} isn't answering right now"
+
+
+def choice_info(step: str, lower: list[tuple[str, str]], top: str, failed: dict | None = None) -> dict:
     cfg = configured_models()
     best = [(k, m) for k, m in cfg if lp.grade(k, m)[0] == top]
     avail = chain()
@@ -211,7 +251,9 @@ def choice_info(step: str, lower: list[tuple[str, str]], top: str) -> dict:
         if k not in seen and (k, m) not in best:
             seen.add(k)
             others.append({"provider": k, "label": label(k, m), "grade": lp.grade(k, m)[0]})
+    reason, words = why_out(best, failed)
     return {"step": step, "best": label(*best[0]) if best else None, "best_grade": top,
+            "reason": reason, "reason_text": words,
             "next": {"provider": nk, "label": label(nk, nm), "grade": lp.grade(nk, nm)[0]},
             "others": others, "reset_at": round(_best_back_at(best)), "policy": policy()}
 
@@ -258,6 +300,7 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
     top = best_grade() if guard else None
     first = os.environ.get("DUBPOC_LLM_FIRST")
     lower: list[tuple[str, str]] = []  # held back: a lower grade than the best set-up model (M7e)
+    failed: dict[tuple[str, str], Exception] = {}  # why each model failed (the reason the user is told)
     for rnd in range(rounds):
         quota_only = True
         for kind, model in chain(light):
@@ -309,6 +352,7 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
                 return out, name
             except Exception as e:  # noqa: BLE001 - overloaded, quota, timeout, bad JSON: next provider
                 last = e
+                failed[(kind, model)] = e
                 quota_only = quota_only and is_quota(e)
                 if kind == "gemini":
                     GEMINI_FAIL[model] = why_failed(e)
@@ -330,10 +374,11 @@ def ask(step: str, items: list, render: Callable[[list], str], schema: type[Base
             time.sleep(wait)
     LOG.append({"step": step, "provider": "failed", "requests": 0})
     if lower:  # only a lower-grade model is left: the user decides (or the setting does)
-        info = choice_info(step, lower, top)
+        info = choice_info(step, lower, top, failed)
         print("LLM_CHOICE_JSON " + json.dumps(info), flush=True)  # read by the runner (core/runner.py)
         raise BestUnavailable(info)
-    raise RuntimeError(f"{step}: no provider answered ({type(last).__name__ if last else '-'}: {str(last)[:120]})")
+    raise AllFailed(f"{step}: no provider answered ({type(last).__name__ if last else '-'}: {str(last)[:120]})",
+                    failure_reasons(failed))
 
 
 def _meter(provider: str, n: int, ok: bool, step: str) -> None:

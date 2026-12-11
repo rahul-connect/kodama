@@ -28,6 +28,8 @@ void main() {
         'others': <Object>[],
         'reset_at': reset.millisecondsSinceEpoch ~/ 1000,
         'policy': 'ask',
+        'reason': 'daily_limit',
+        'reason_text': "Google Gemini's free daily limit is used up",
       };
   Map<String, dynamic> asks(Map<String, dynamic> j) => j
     ..['state'] = 'paused'
@@ -56,7 +58,7 @@ void main() {
     final text = find.byKey(const Key('choice-text-j_done'));
     expect(text, findsOneWidget);
     expect(tester.widget<Text>(text).data,
-        startsWith('Waiting for your choice: the best language model is busy. Continues by itself '));
+        startsWith("Waiting for your choice: Google Gemini's free daily limit is used up. Continues by itself "));
     expect(find.textContaining('Preparing the script'), findsNothing);
     expect(find.byKey(const Key('redub-banner')), findsNothing);
     await tester.tap(find.byKey(const Key('choice-open-j_done')));
@@ -118,7 +120,7 @@ void main() {
     bg.inFront = () => false; // the window is closed or another app is in front
     await c.read(queueProvider.notifier).refresh();
     await settle(tester);
-    expect(notes.shown, [('Kodama needs your choice', 'Grand Blue · S01E02: the best language model is busy.')]);
+    expect(notes.shown, [('Kodama needs your choice', "Grand Blue · S01E02: Google Gemini's free daily limit is used up.")]);
     expect(notes.actions, ['choice:j_a']);
     expect(notes.bounces, 1);
     expect(host.lines, ['Grand Blue · S01E02 — Needs your choice']);

@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:kodama/core/ui/tick_box.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
@@ -20,13 +21,21 @@ Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
   final c = j.llmChoice;
   if (c == null) return;
   final api = read(engineApiProvider);
+  // other videos waiting for the same question: "Apply to all waiting videos"
+  final others = [
+    for (final v in read(queueProvider).jobs)
+      if (v.job.needsChoice && v.job.id != j.id) v.job,
+  ];
+  var all = false;
   Future<void> pick(BuildContext ctx, String choice, {String? provider}) async {
     Navigator.of(ctx).pop();
     if (api == null) return;
-    try {
-      read(queueProvider.notifier).answered(await api.llmChoice(j.id, choice, provider: provider));
-    } on ApiError {
-      // the job moved on meanwhile (e.g. continued by itself): the list shows it
+    for (final job in [j, if (all) ...others]) {
+      try {
+        read(queueProvider.notifier).answered(await api.llmChoice(job.id, choice, provider: provider));
+      } on ApiError {
+        // the job moved on meanwhile (e.g. continued by itself): the list shows it
+      }
     }
     await read(queueProvider.notifier).refresh();
   }
@@ -56,13 +65,24 @@ Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('The best language model is busy', style: t.title3),
+                Text(_capital(c.why), key: const Key('choice-title'), style: t.title3),
                 const SizedBox(height: 6),
                 Text(
-                  '${modelName(c.best)} writes the best dub scripts, but it is busy or out of free requests right now. '
+                  '${modelName(c.best)} writes the best dub scripts. '
                   'Lines written by another model can be improved later.',
                   style: t.body,
                 ),
+                if (others.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  StatefulBuilder(
+                    builder: (ctx, set) => TickBox(
+                      key: const Key('choice-apply-all'),
+                      value: all,
+                      onChanged: (v) => set(() => all = v),
+                      label: Text('Apply to all waiting videos (${others.length + 1})', style: t.body),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 AppButton(
                   key: const Key('choice-continue'),
@@ -237,3 +257,5 @@ class _ExplainState extends State<_Explain> {
     );
   }
 }
+
+String _capital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);

@@ -114,7 +114,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
     final order = switch (plan) {
       'keys' => const ['openai', 'anthropic', 'openrouter', 'gemini', 'groq'],
       'local' => const ['custom', 'gemini', 'groq'],
-      _ => const ['gemini', 'groq', 'openrouter'],
+      _ => const ['gemini', 'groq'],
     };
     try {
       await ref.read(engineApiProvider)?.setLlm(order: order);
@@ -278,7 +278,8 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                   ? '${s.gpuName} (NVIDIA)'
                   : '${s.gpuName ?? 'No NVIDIA card'}: voices will be made on a cloud GPU (your own account)',
           },
-          CheckLevel.ok,
+          // a limitation, not a problem: the voices are made on a cloud GPU instead
+          s.localGpu?.ok ?? false ? CheckLevel.ok : CheckLevel.info,
         ),
         (
           'Video tools',
@@ -306,13 +307,15 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 MacosIcon(
+                  key: Key('scan-icon-$k'),
                   switch (level) {
                     CheckLevel.ok => CupertinoIcons.checkmark_alt,
+                    CheckLevel.info => CupertinoIcons.info_circle,
                     CheckLevel.warning => CupertinoIcons.exclamationmark_triangle_fill,
                     CheckLevel.blocker => Brand.errorIcon,
                   },
                   color: switch (level) {
-                    CheckLevel.ok => Brand.grey,
+                    CheckLevel.ok || CheckLevel.info => Brand.grey,
                     CheckLevel.warning => Brand.warning,
                     CheckLevel.blocker => Brand.error,
                   },
@@ -441,7 +444,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
             'local' =>
               'Ollama or LM Studio on this computer: private and free, but small models translate worse. '
                   'Needs a model running before you dub.',
-            _ => '${rec.llmWhy} A Groq key is the backup when Gemini is busy.',
+            _ => '${rec.llmWhy} A Groq key is the backup when Gemini isn\'t answering or its free limit is used up.',
           },
           key: const Key('llm-plan-note'),
           style: t.caption1,
@@ -449,7 +452,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
         if (!rec.localLlmOk && rec.localLlmReason != null)
           Text('Models on this computer: ${rec.localLlmReason}', key: const Key('llm-local-reason'), style: t.caption1),
         const SizedBox(height: 10),
-        LlmSection(keys: _keys, compact: true),
+        LlmSection(keys: _keys, compact: true, only: _llmPlan == 'free' ? const ['gemini', 'groq'] : null),
         if (gpu == 'colab' || gpu == 'kaggle' || order.contains('kaggle')) ...[
           const SizedBox(height: 10),
           Text('GPU account', style: t.headline),

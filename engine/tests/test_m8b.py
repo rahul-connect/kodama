@@ -531,7 +531,7 @@ def test_english_blocks_only_when_the_speech_is_clearly_english(voter, tmp_path)
     v2 = make_audio_video(tmp_path, "unsure.mkv", [("eng", True)])
     use({0: ["en", "th", None, "en", "th", None, None]})
     p2 = source.probe(v2)
-    assert not p2["audio"][0]["sure"] and p2["plan"]["can_dub"] and "(?)" in p2["plan"]["summary"]
+    assert not p2["audio"][0]["sure"] and p2["plan"]["can_dub"] and "(probably)" in p2["plan"]["summary"] and "(?)" not in p2["plan"]["summary"]
 
 
 def test_several_audio_tracks_pick_the_original_and_keep_the_others(voter, tmp_path):

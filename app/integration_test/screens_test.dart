@@ -15,7 +15,6 @@ import 'package:kodama/app/window.dart';
 import 'package:kodama/features/review/data/dub_player.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
@@ -180,6 +179,32 @@ void main() {
         'move_to': 'colab',
         'notice': {'message': 'Colab had no GPU free, so it runs on Kaggle.', 'details': 'Colab: …'},
       };
+      // v1 final: where each job is (the session job sets up, the next one starts / is ready) and one banner for the
+      // videos waiting for the best model
+      api.jobs['j_hold'] = {
+        ...jobJson('j_hold', 'waiting_gpu', running: true, file: '/Users/me/Videos/Episode 07.mkv'),
+        'waiting': true,
+        'queue': {'provider': 'colab', 'place': 0, 'label': 'Setting up the GPU', 'setup_s': 300},
+      };
+      api.jobs['j_next'] = {
+        ...jobJson('j_next', 'waiting_gpu', running: true, file: '/Users/me/Videos/Episode 08.mkv'),
+        'waiting': true,
+        'queue': {'provider': 'colab', 'place': 1, 'label': 'Next on Colab', 'wait_s': 660, 'ready_s': 960},
+      };
+      final reset = DateTime.now().add(const Duration(hours: 20)).millisecondsSinceEpoch ~/ 1000;
+      for (final id in ['j_c1', 'j_c2']) {
+        api.jobs[id] = {
+          ...jobJson(id, 'paused', file: '/Users/me/Videos/Show ${id.substring(3)}.mkv'),
+          'resume_reason': 'llm_choice',
+          'resume_at': reset,
+          'llm_choice': {
+            'step': 'dub script', 'best': 'gemini-3.8-flash', 'best_grade': 'best', 'reason': 'daily_limit',
+            'reason_text': "Google Gemini's free daily limit is used up",
+            'next': {'provider': 'groq', 'label': 'groq/openai/gpt-oss-120b', 'grade': 'good'},
+            'others': <Object>[], 'reset_at': reset, 'policy': 'ask',
+          },
+        };
+      }
       final router = await pumpApp(tester, size, dark: dark, api: api);
       await capture(tester, '${label}_library');
       await tester.tap(find.byKey(const Key('add-videos')));
@@ -264,17 +289,26 @@ void main() {
       await tester.enterText(find.byKey(const Key('edit-text')), 'Four times, Aoki.');
       await tester.tap(find.byKey(const Key('edit-save')));
       await tester.pumpAndSettle();
-      // a drag on the seek bar → the fix menu; the shortcuts popover
-      final lane = tester.getRect(find.byKey(const Key('lane')));
-      Offset at(double s) => Offset(lane.left + lane.width * s / 81.19, lane.center.dy);
-      final g = await tester.startGesture(at(3), kind: PointerDeviceKind.mouse);
-      await g.moveTo(at(5));
-      await g.moveTo(at(7));
-      await g.up();
+      // v1 final: Fix → Wrong voice (outline "Sounds most like" chips, New character…, Rename…)
+      await tester.tap(find.byKey(const Key('jump-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fixmenu-1-wrong_voice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('char-new')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_review_wrong_voice');
+      await tester.ensureVisible(find.byKey(const Key('quick-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('quick-cancel')));
+      await tester.pumpAndSettle();
+      // the shortcuts popover
       await tester.tap(find.byKey(const Key('shortcuts')));
       await tester.pumpAndSettle();
-      await capture(tester, '${label}_review_seek_menu');
-      await tester.tap(find.byKey(const Key('quick-close')));
+      await capture(tester, '${label}_review_shortcuts');
+      await tester.tap(find.byKey(const Key('shortcuts')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('tab-fixes')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();

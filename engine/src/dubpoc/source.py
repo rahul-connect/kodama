@@ -207,7 +207,9 @@ def probe(video: Path | str) -> dict:
         raise FileNotFoundError(str(video))
     cp = cache_dir() / f"{_key(video)}.json"
     if cp.exists():
-        return json.loads(cp.read_text())
+        out = json.loads(cp.read_text())
+        out["plan"] = plan(out["audio"], out["subtitles"])  # the wording may have changed since it was cached
+        return out
     info = _ffprobe(video)
     dur = float(info.get("format", {}).get("duration") or 0)
     audio, subs = [], []
@@ -288,7 +290,7 @@ def plan(audio: list[dict], subs: list[dict], track: int | None = None, language
                    for i, x in enumerate(audio, 1) if x["index"] != a["index"]]
     kept = f" · Other audio kept: {', '.join(other_names)}" if others else ""
     head = f"Dubbing: {track_name(a, number)} → English" if len(audio) > 1 else \
-        (f"{lang_name(src)} audio" if src and sure else "Audio in an unknown language" if not src else f"{lang_name(src)} audio (?)")
+        (f"{lang_name(src)} audio" if src and sure else "Audio in an unknown language" if not src else f"{lang_name(src)} audio (probably)")
     base = {"audio_track": a["index"], "other_audio": other_names, "sure": sure, "track_note": a.get("note")}
     english_text = [s for s in subs if s["kind"] == "text" and s["language"] == "en" and not s.get("forced")]
     skip = ("sign", "song", "forced")  # subtitles.SKIP_TRACK_WORDS: not the dialogue track

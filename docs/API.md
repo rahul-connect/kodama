@@ -211,7 +211,10 @@ Create one job per file. `options` are all optional:
 - `waiting`: `true` while the job waits for a GPU on any provider (allocation, a provider's queue, Colab busy with
   another job, setup): show "Waiting", no percent and no bar (M6b).
 - `queue`: `null`, or while the job waits for the shared Colab session behind other jobs of this app:
-  `{"provider": "colab", "place": 1, "label": "Next on Colab", "wait_s": 1500}` — `place` 1 runs next ("Next on
+  `{"provider": "colab", "place": 1, "label": "Next on Colab", "wait_s": 1500, "ready_s": 2400}` (`ready_s`: until
+  its dub is ready: the wait plus its own GPU, assembling and checking time; the app says "Starts in ~25 min · ready
+  in ~40 min"). A Colab job in `waiting_gpu` that holds or is taking the session: `{"provider": "colab", "place": 0,
+  "label": "Setting up the GPU", "setup_s": 300}` ("On Colab: setting up the GPU (about 5 min)"). `place` 1 runs next ("Next on
   Colab"), then "2nd in queue", "3rd in queue", …; `wait_s` is the expected wait in seconds or `null`.
 - `run_order`: the order the engine works through unfinished jobs (`0` first: the ones running now, then the
   waiting ones by `queue.place`, then the rest by creation); `null` for finished jobs. Show "In progress" in this order.
@@ -314,8 +317,10 @@ For the add-videos list (nothing is created or saved). Body:
  "total": {"gpu_minutes": 12.1, "colab_units": 0.8, "gpu_hours_left": 55.3, "fits": true, "limited_by": null,
            "text": "About 12 min GPU · 0.8 Colab units · fits today's limit",
            "llm_note": null | "Language models: about 30 requests are needed and 12 are left today; some scripts wait until 09:00.",
-           "units_limit": 100, "units_share": 0.008, "large": false}}
+           "units_limit": 100, "units_share": 0.008, "large": false, "setup_shared_minutes": 7.8}}
 ```
+GPU setup is counted once for videos that share a session (Colab and this computer run one after another in one
+session; Kaggle and Manual set up each run): `setup_shared_minutes` is what that saves against the rows' sum.
 `units_limit` / `units_share`: the provider's monthly quota in its own units (Colab compute units) and the share of it the
 batch uses (`null` for hour quotas or no quota). `large`: more than 10 units or more than 10 % of the monthly units.
 Each video is the same `GET /v1/jobs/{id}/preflight` estimate as a job not prepared yet (the whole video's length from
@@ -690,8 +695,10 @@ as that character and not another one; at most 40 s per character (the best are 
   character's clips, best first (at most 12). `full_rate: false` = cut from the 16 kHz voice the Mac keeps (jobs
   before M6); newer dubs bring full-quality clips.
 - **PATCH** one change per request → the voices (like GET):
-  `{"rename": {"from": "Announcer", "to": "Commentator"}}` (the old name becomes an alias, so later dubs that say
-  "Announcer" use the same voice), `{"merge": {"from": "Ippo (young)", "into": "Ippo"}}` (clips and aliases move),
+  `{"rename": {"from": "Announcer", "to": "Commentator", "create": false}}` (the old name becomes an alias, so later
+  dubs that say "Announcer" use the same voice, and `/lines` of every episode of the series shows the new name; nothing
+  is re-dubbed. `create: true`: a character of the episode with no saved voice yet gets an entry holding the alias
+  instead of `404`; the app's Fix → Wrong voice → "Rename character" sends it), `{"merge": {"from": "Ippo (young)", "into": "Ippo"}}` (clips and aliases move),
   `{"reference": {"character": "Takamura", "clips": ["c_3f2a91"]}}` (`"clips": null` = automatic again).
   Errors: `404 character_not_found`, `404 clip_not_found`, `400 bad_request`.
 - **sample**: the character's reference as heard by the voice model (`audio/wav`, up to 10 s; `404` without one).
@@ -711,7 +718,7 @@ as that character and not another one; at most 40 s per character (the best are 
   tagged with the hidden MKV tag `KODAMA_JOB`; `cache` false → prepare again before Fix), `audio[]` entries add
   `votes` (language → count over several speech samples), `sure`, `note` ("The track is labelled English, but the
   speech is Thai.") and `number` (track N as users count them); `plan` adds `other_audio` (["Korean (track 2)"]),
-  `sure` (false: "(?)", never blocks), `track_note`, `can_force` (Kodama decided English: offer "Dub anyway").
+  `sure` (false: "Japanese audio (probably)", never blocks), `track_note`, `can_force` (Kodama decided English: offer "Dub anyway").
   `plan.mode` is `english` only when the speech is clearly English and `force` is not set.
 - **Job options** add `source_language` (two letters; the user's choice wins over detection) and `dub_anyway`.
 - **Job** adds `output_state`: `ok` | `deleted` (in the Trash, or gone) | `missing` (cannot be found:
@@ -741,7 +748,10 @@ No lost work, smart pause / resume. The engine checks every 10 s:
   GPU run) pauses the job with `resume_reason: "internet"` and `notice.message` "Waiting for internet…" — no GPU
   fallback is tried, nothing is released; local steps (assemble, evaluate) go on. A remote run being followed is
   never counted as lost while offline (`notice` "Waiting for internet… (the GPU keeps working)", job stays
-  `dubbing`). When the internet is back the job continues (`resumed` event, `reason: "internet"`).
+  `dubbing`; `warning` event `wait_internet`). When the internet is back the job continues (`resumed` event,
+  `reason: "internet"` — also for the followed remote run, whose state did not change, so the app drops its warning).
+  The app also drops a wait warning (`wait_*`, `quota_wait`, `llm_choice`, `llm_best`, `interrupted`) as soon as the
+  job is neither paused nor has a `resume_reason` and its `notice` no longer says it.
 - **Disk**: below 2 GB free (work or output folder) a working job pauses (`disk`; a job that would start below 3 GB
   too) and continues only with a 2 GB margin, at 4 GB free (no pausing / resuming back and forth around the limit).
   While paused the job has `disk_need_gb` (whole GB, updated as space frees up) and `notice.message` "Paused: needs
@@ -787,17 +797,23 @@ models of a lower grade than the best one set up:
   reset, else 15 min); it continues by itself (`resumed` event, `reason: "llm_best"`);
 - `ask`: the same wait (so an unattended run just waits), plus `resume_reason: "llm_choice"`, a `warning` event
   `llm_choice` and on the job:
-  The job's `notice` then reads "Waiting for your choice: the best language model is busy. Continues by itself at
-  13:30." (`llm_best`: "Waiting for the best language model. Continues by itself at 13:30."). Labels are model ids;
+  The job's `notice` then names the real reason: "Waiting for your choice: Google Gemini's free daily limit is used up.
+  Continues by itself at 13:30." (`llm_best`: "Waiting for the best language model: … Continues by itself at 13:30.").
+  `reason`: `daily_limit` (its free daily quota is used up) · `minute_limit` (its per-minute limit) · `down` (it
+  failed or is overloaded); `reason_text`: the same in words ("Google Gemini's free daily limit is used up",
+  "… per-minute limit is reached", "… isn't answering right now"). Labels are model ids;
   the app shows friendly names ("GPT-OSS 120B on Groq", "Gemini 3.8 Flash").
   ```json
-  "llm_choice": {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best",
+  "llm_choice": {"step": "dub script", "best": "gemini-3.8-flash", "best_grade": "best", "reason": "daily_limit",
+                 "reason_text": "Google Gemini's free daily limit is used up",
                  "next": {"provider": "groq", "label": "groq/openai/gpt-oss-120b", "grade": "good"},
                  "others": [{"provider": "openrouter", "label": "openrouter/…", "grade": "good"}],
                  "reset_at": 1765400000, "policy": "ask"}
   ```
   (`null` otherwise).
 
+The app asks once for all jobs waiting for this choice (one banner and one notification per batch) and answers each
+job with the same choice ("Continue all with …", "Wait", or "Apply to all waiting videos" in the dialog).
 `POST /v1/jobs/{id}/llm-choice {"choice": "continue" | "wait" | "provider", "provider": "<id>"}` answers it:
 `continue` goes on now with the next model, `provider` goes on with that set-up provider first, `wait` keeps waiting
 without the question (`resume_reason` becomes `llm_best`). The answer holds for this job (job options `llm_policy`,
@@ -848,13 +864,17 @@ No language model, or it fails: `source: "plain"` with the job's own message and
  "note": "" , "refused": {"message", "suggestion"} | null, "provider": "gemini-3.8-flash", "calls": 1,
  "best_unavailable": null | {…as job.llm_choice…}}
 ```
-The language model (the user's chain; a quality step, so the part-1 rule applies; `allow_lower: true` after the user
-picked "Use <next model>") can only use Kodama's fixed actions: `find_lines` (by time, character, text; results go
+The language model (the user's whole fallback chain, like the other steps that only propose: v1 final; not a quality
+step, so `best_unavailable` stays `null` today, and `allow_lower` is kept for older apps) can only use Kodama's fixed actions: `find_lines` (by time, character, text; results go
 back to it), `edit_line`, `set_character`, `change_voice`, `keep_original`, `set_pronunciation`, `set_style`,
 `redo_range`, `refuse`. Anything else is never run (a `note` says so). At most 3 LLM requests per request; a bigger
 one stops with a short `note`. `lines` changes use the PATCH line fields; the app adds the ticked items to its pending
 fixes (`style` = `PUT …/style` at Apply, then its lines re-dub; `voice` opens the voice choice below), and nothing runs
 until Apply fixes. Out of scope (scenes, music, downloads, chat): `refused` with the closest thing Kodama can do.
+A request that only says who speaks a line ("line 7 is Kamogawa, not Takamura", "#7 should be Kamogawa") becomes a
+`set_character` proposal for that line without a model (`provider: null`, `calls: 0`). When every model fails: 503
+`llm_unavailable` naming each provider's real reason ("Kodama couldn't ask a language model: Google Gemini's free daily
+limit is used up; Groq isn't answering right now."), never "busy".
 `POST /v1/jobs/{id}/describe` (M5b) stays for older apps; the app no longer uses it.
 
 **Character voices (per series, every future episode).** `GET /v1/series/{id}/voices` characters have `locked`

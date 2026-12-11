@@ -49,7 +49,7 @@ class SourceInfo {
   /// M8b: the spoken language Kodama dubs from (two letters; the user can change it: "Audio: Japanese ▾").
   final String? language;
 
-  /// The language was heard clearly; false shows "(?)" and never blocks.
+  /// The language was heard clearly; false shows "(probably)" and never blocks.
   final bool sure;
 
   /// "Korean (track 2)", …: audio tracks kept in the output as they are.
