@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -23,6 +25,76 @@ AskPrefill askPrefill(double from, double to, List<int> ids) {
   final what = ids.isEmpty ? '' : ids.length == 1 ? ' (line ${ids.first})' : ' (lines ${ids.first}–${ids.last})';
   final text = (to - from).abs() < 0.05 ? 'At ${clock(from)}$what: ' : 'From ${clock(from)} to ${clock(to)}$what: ';
   return AskPrefill(text, from < to ? from : to, from < to ? to : from);
+}
+
+/// Speaker names that are not a character's name ("Boy", "Girls", "Minor 2"): never used in the examples.
+final _generic = RegExp(
+    r'^(unknown|unnamed.*|minor.*|boys?|girls?|m[ae]n|wom[ae]n|kids?|child(ren)?|students?|crowd|everyone|all|'
+    r'people|voices?|others?|narrator|announcer|commentators?|teachers?|guys?|old (man|woman)|young (man|woman))$',
+    caseSensitive: false);
+
+/// The Ask Kodama placeholder and example chips, built from this job's own characters and line times
+/// (named speakers only, the ones with the most lines first). No language model.
+class AskExamples {
+  const AskExamples(this.placeholder, this.all);
+
+  final String placeholder;
+
+  /// Every example of this job (5); the tab shows 3 of them.
+  final List<String> all;
+
+  static final _rng = Random();
+  static List<int>? _last;
+
+  /// Three examples, a different set from the last time the tab opened.
+  List<String> pick([Random? rng]) {
+    final sets = <List<int>>[
+      for (var a = 0; a < all.length; a++)
+        for (var b = a + 1; b < all.length; b++)
+          for (var c = b + 1; c < all.length; c++) [a, b, c],
+    ];
+    final last = _last;
+    final options = sets.where((x) => last == null || x.join() != last.join()).toList();
+    final chosen = options[(rng ?? _rng).nextInt(options.length)];
+    _last = chosen;
+    return [for (final i in chosen) all[i]];
+  }
+
+  factory AskExamples.of(ReviewState s) {
+    final offset = s.media?.lineOffsetS ?? 0;
+    final lines = [for (final l in s.lines.lines) s.view(l)];
+    final count = <String, int>{};
+    for (final l in lines) {
+      final c = l.character?.trim() ?? '';
+      if (c.isNotEmpty) count[c] = (count[c] ?? 0) + 1;
+    }
+    final named = count.keys.where((c) => !_generic.hasMatch(c)).toList()
+      ..sort((x, y) => count[y]!.compareTo(count[x]!));
+    final generic = count.keys.where((c) => _generic.hasMatch(c) && !c.toLowerCase().startsWith(RegExp('unknown|unnamed|minor'))).toList()
+      ..sort((x, y) => count[y]!.compareTo(count[x]!));
+    final a = named.isNotEmpty ? named.first : 'the ${generic.isNotEmpty ? generic.first.toLowerCase() : 'boy'}';
+    final b = named.length > 1 ? named[1] : named.isNotEmpty ? named.first : null;
+    String at(Iterable<ReviewLine> ls, double share) {
+      final l = ls.toList();
+      return l.isEmpty ? '0:30' : clock(l[(l.length * share).floor().clamp(0, l.length - 1)].start + offset);
+    }
+
+    final who = named.isNotEmpty ? named.first : generic.firstOrNull;  // the speaker of "<A> sounds too calm"
+    final aLines = who == null ? lines : lines.where((l) => l.character?.trim().toLowerCase() == who.toLowerCase());
+    final calm = '$a sounds too calm at ${at(aLines, 0.5)}';
+    final name = b == null ? 'A name is wrong in the whole episode' : "$b's name is wrong in the whole episode";
+    String cap(String x) => x[0].toUpperCase() + x.substring(1);
+    return AskExamples(
+      'e.g. $calm, or ${b == null ? 'a name is wrong in the whole episode' : name}',
+      [
+        cap(calm),
+        name,
+        'Give $a a younger voice',
+        'Re-do everything after ${at(lines, 0.66)}',
+        'Keep the original voice when several people shout',
+      ],
+    );
+  }
 }
 
 /// The conversation of the Ask Kodama tab, kept by the panel while the user switches tabs.
@@ -77,10 +149,20 @@ class AskKodamaTab extends ConsumerStatefulWidget {
 class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
   AskSession get s => widget.session;
 
+  /// Built once per opening of the tab: a different set of example chips each time.
+  late final AskExamples _examples = AskExamples.of(widget.state);
+  late final List<String> _chips = _examples.pick();
+
   @override
   void initState() {
     super.initState();
     s.addListener(_changed);
+  }
+
+  void _useExample(String text) {
+    s.text.text = text;
+    s.text.selection = TextSelection.collapsed(offset: text.length);
+    s.changed();
   }
 
   @override
@@ -208,9 +290,20 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
         controller: s.text,
         maxLines: 4,
         minLines: 2,
-        placeholder: 'e.g. Takamura sounds too calm in the fight, or Sendo\'s name is wrong in the whole episode',
+        placeholder: _examples.placeholder,
         onSubmitted: (_) => _ask(),
       ),
+      const SizedBox(height: 6),
+      Wrap(key: const Key('ask-examples'), spacing: 4, runSpacing: 4, children: [
+        for (final (i, e) in _chips.indexed)
+          AppButton(
+            key: Key('ask-example-$i'),
+            controlSize: ControlSize.small,
+            secondary: true,
+            onPressed: () => _useExample(e),
+            child: Text(e),
+          ),
+      ]),
       const SizedBox(height: 6),
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         AppButton(
