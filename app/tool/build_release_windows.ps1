@@ -42,7 +42,9 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) "kodama-uv-$UvVersion"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $zip = Join-Path $tmp $zipName
 Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/$zipName" -OutFile $zip
-$want = ((Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/$zipName.sha256").Content -split '\s+')[0]
+# GitHub serves the .sha256 file as binary (octet-stream): .Content would be bytes, so read it from a file
+Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/$zipName.sha256" -OutFile "$zip.sha256"
+$want = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
 $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 if ($want.ToLower() -ne $got) { throw "uv checksum mismatch ($zipName)" }
 Expand-Archive $zip -DestinationPath (Join-Path $tmp 'x') -Force
