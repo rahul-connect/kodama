@@ -14,8 +14,8 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
-VERSION = 2  # 2: tail kept down to -45 dBFS + 100 ms; ending check by Whisper
-MAX_SHIFT, MAX_EARLY, GAP, TEMPO_CAP = 0.150, 0.100, 0.03, 1.10
+VERSION = 3  # 2: tail kept down to -45 dBFS + 100 ms; ending check by Whisper. 3: borrow up to 0.4 s before, 1.15x
+MAX_SHIFT, MAX_EARLY, GAP, TEMPO_CAP = 0.150, 0.400, 0.03, 1.15  # = dubpoc.clarity BORROW_S / TTS_SPEEDUP
 LEAD_PAD, TAIL_PAD = 0.02, 0.10  # silence kept before / after the audible speech
 TAIL_FLOOR_DBFS = -45.0  # the tail is only trimmed where it is quieter than this
 LOUD_END_REL_DB, LOUD_END_DBFS = -12.0, -35.0  # 'ends loud': last 30 ms near the line's speech level

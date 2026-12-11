@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -40,19 +41,25 @@ MIN_WPS = 2.0  # slower than this and the English leaves the Japanese mouth flap
 SYSTEM_PROMPT = """\
 You are an anime dub script adapter. You get English subtitle lines (translated \
 from Japanese) and, for each, target_s: how long the Japanese actor actually speaks \
-(measured from the audio, not the subtitle). Rewrite each one as a line an English \
-voice actor would say in a professional dub, timed to that speech.
+(measured from the audio, not the subtitle), and available_s: the time the voice \
+really has, including silence it may borrow before and after the line. Rewrite each \
+one as a line an English voice actor would say in a professional dub.
 
 Rules:
+- MEANING AND NATURAL ENGLISH COME FIRST. Keep the full meaning, who is addressed \
+(names) and the emotion. Each line must sound like natural spoken English on its own. \
+Never reduce a line to one or two words unless the subtitle is that short \
+("You heading home, Haru?" must not become "Home?").
 - STAY CLOSE TO THE SUBTITLE. When subtitle_fits is true, its wording already fits: use \
 it almost verbatim (you may only drop honorifics and fix something unspeakable). Do \
-not paraphrase, simplify or embellish it. When it is false, change as few words as \
-possible to reach the range, and never drop who or what the line is about.
-- Keep the meaning and tone, and sound spoken.
-- LENGTH IS THE TOP PRIORITY, IN BOTH DIRECTIONS. Each input has min_words and \
-max_words for its target_s: dub_text must have between min_words and max_words \
-words (a hyphenated stammer like "I-I" counts as one word).
-  * Too long: drop filler, use contractions, simpler words.
+not paraphrase, simplify or embellish it.
+- Timing is fitted with time, not by cutting words. Each input has min_words and \
+max_words for its available_s (the voice may also speak up to 15% faster): dub_text \
+must have between min_words and max_words words (a hyphenated stammer like "I-I" \
+counts as one word).
+  * Too long, in this order: use the available time (max_words already counts it); \
+use contractions and shorter synonyms; only then trim filler words. Never drop the \
+subject, verb or a name if that makes the line vague.
   * Too short: the Japanese speech is longer than the subtitle suggests — expand \
 naturally with what the speaker would plausibly say (a name, "you know", a \
 repetition, a softener, an exclamation). Never invent new plot information.
@@ -72,11 +79,13 @@ laughing", "cold, threatening").
 """
 
 REPAIR_PROMPT = """\
-These dub lines don't fit how long the Japanese actor speaks (target_s). Rewrite \
-each so it has between min_words and max_words words (hyphenated stammers count as \
-one word). "problem" says whether it is too long or too short. When too short, \
-expand naturally (name, softener, repetition, exclamation) without new plot \
-information. Stay as close to the subtitle wording as possible: if the subtitle itself \
+These dub lines don't fit the time the voice has (available_s, which includes silence \
+it may borrow before and after the line). Rewrite each so it has between min_words and \
+max_words words (hyphenated stammers count as one word). "problem" says whether it is \
+too long or too short. When too long: contractions and shorter synonyms first, then \
+filler; keep the full meaning, names and the question, never just one or two words. \
+When too short, expand naturally (name, softener, repetition, exclamation) without new \
+plot information. Stay as close to the subtitle wording as possible: if the subtitle itself \
 is inside the range, use it almost verbatim. Keep the meaning, any stammer and the \
 emotion. Same JSON format; keep \
 skip=false and keep or refine emotion_hint.
@@ -93,8 +102,20 @@ def target_s(ln: dict[str, Any]) -> float:
 
 
 def word_budget(ln: dict[str, Any]) -> tuple[int, int]:
+    """(min, max) words. The maximum counts the time the line may borrow (`avail_s`, clarity.available) and a voice up
+    to 15 % faster; the minimum never lets a line shrink to one or two words when the subtitle is longer (a source of
+    4+ words keeps 60 % of them)."""
+    from .clarity import MIN_KEEP, MIN_SRC_WORDS, TTS_SPEEDUP  # noqa: PLC0415
+
     t = target_s(ln)
-    return max(1, int(t * MIN_WPS)), max(1, round(t * MAX_WPS))
+    lo = max(1, int(t * MIN_WPS))
+    hi = max(1, round(float(ln["avail_s"]) * MAX_WPS * TTS_SPEEDUP)) if ln.get("avail_s") else max(1, round(t * MAX_WPS))
+    src = word_count(ln.get("sub_text") or "")
+    floor = min(src, 3)
+    if src >= MIN_SRC_WORDS:
+        floor = max(floor, math.ceil(MIN_KEEP * src))
+    lo = max(lo, floor)
+    return lo, max(hi, lo)
 
 
 def far_off(ln: dict[str, Any], text: str) -> bool:
@@ -133,6 +154,7 @@ def _build_payload(lines: list[dict[str, Any]], chunk: list[dict[str, Any]]) -> 
             {
                 "id": ln["id"],
                 "target_s": round(target_s(ln), 2),
+                "available_s": round(float(ln.get("avail_s") or target_s(ln)), 2),
                 "min_words": word_budget(ln)[0],
                 "max_words": word_budget(ln)[1],
                 "subtitle_fits": budget_problem(ln, ln["sub_text"]) is None,
@@ -168,7 +190,7 @@ def _digest(lines: list[dict[str, Any]], style: dict | None = None) -> str:
 
     key_src = json.dumps(  # the default style keeps the old prompt, so earlier caches stay valid
         {"model": model_name(), "prompt": st.system_prompt(SYSTEM_PROMPT, style) + REPAIR_PROMPT,
-         "lines": [(l["id"], l["sub_text"], round(target_s(l), 2)) for l in lines]}, ensure_ascii=False)
+         "lines": [(l["id"], l["sub_text"], round(target_s(l), 2), l.get("avail_s")) for l in lines]}, ensure_ascii=False)
     return hashlib.sha256(key_src.encode()).hexdigest()[:16]
 
 
@@ -192,7 +214,18 @@ def _cached(batch: list[dict[str, Any]], cache_dir: Path, redo: bool, style: dic
     return None if raw and redo and lower_grade(raw.get("_models", [])) else raw
 
 
+def annotate_time(lines: list[dict[str, Any]]) -> dict[int, dict[str, float]]:
+    """Each line's `avail_s`: its Japanese speech plus the silence it may borrow (clarity.available)."""
+    from . import clarity  # noqa: PLC0415
+
+    avail = clarity.available(lines)
+    for ln in lines:
+        ln["avail_s"] = avail[ln["id"]]["available"]
+    return avail
+
+
 def pending_batches(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False, style: dict | None = None) -> int:
+    annotate_time(lines)
     return sum(_cached(b, cache_dir, redo, style) is None for b in _batches(lines))
 
 
@@ -227,13 +260,14 @@ def misaligned(lines: list[dict[str, Any]], dub: dict[int, str]) -> set[int]:
 
 
 def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False,
-                style: dict | None = None) -> list[dict[str, Any]]:
+                style: dict | None = None, known: list[str] | tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Return lines with dub_text/skip/emotion_hint filled. Every batch is cached as soon
     as it is answered, so an interrupted run never repeats a paid-for request.
     M7e: `style` is the series' translation style; each line gets `script_by` (the model that wrote it)."""
     from .core import style as st  # noqa: PLC0415
 
     cache_dir.mkdir(parents=True, exist_ok=True)
+    avail = annotate_time(lines)  # the real time each line has, borrowable silence included (the model is told)
     results: dict[int, dict[str, Any]] = {}
     by: dict[int, str] = {}
     used: set[str] = set()
@@ -260,7 +294,8 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
         lost = [l for l in batch if l["id"] not in got]
         if off or lost:
             print(f"  fixing {len(off)} lines outside their word range and {len(lost)} missing lines...")
-            payload = [{"id": l["id"], "target_s": round(target_s(l), 2), "min_words": word_budget(l)[0],
+            payload = [{"id": l["id"], "target_s": round(target_s(l), 2),
+                        "available_s": round(float(l.get("avail_s") or target_s(l)), 2), "min_words": word_budget(l)[0],
                         "max_words": word_budget(l)[1],
                         "problem": budget_problem(l, got[l["id"]]["dub_text"]) if l["id"] in got else "missing",
                         "subtitle": l["sub_text"], "current_dub": got.get(l["id"], {}).get("dub_text", ""),
@@ -301,12 +336,56 @@ def adapt_lines(lines: list[dict[str, Any]], cache_dir: Path, redo: bool = False
             sub = l["sub_text"] if st.clean(style)["honorifics"] == "keep" else \
                 re.sub(r"-(kun|san|chan|senpai|sama)\b", "", l["sub_text"])
             results[l["id"]] = {**results[l["id"]], "dub_text": sub}
+    clear_up(lines, results, by, cache_dir, style, known)
     out = []
     for ln in lines:
         r = results.get(ln["id"], {"dub_text": ln["sub_text"], "skip": False, "emotion_hint": ""})
-        out.append({**ln, "dub_text": r["dub_text"].strip(), "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"],
-                    **({"script_by": by[ln["id"]]} if by.get(ln["id"]) else {})})
+        text = r["dub_text"].strip()
+        row = {**ln, "dub_text": text, "skip": bool(r["skip"]), "emotion_hint": r["emotion_hint"],
+               **({"script_by": by[ln["id"]]} if by.get(ln["id"]) else {})}
+        # a line longer than its own Japanese speech allows borrows the silence after it (the GPU worker's run-on
+        # room); lines that fit get no key, so their cached audio stays valid
+        if not row["skip"] and word_count(text) > round(target_s(ln) * MAX_WPS) and avail[ln["id"]]["after"] > 0.05:
+            row["borrow_s"] = avail[ln["id"]]["after"]
+        out.append(row)
     return out
+
+
+def clear_up(lines: list[dict[str, Any]], results: dict[int, dict[str, Any]], by: dict[int, str], cache_dir: Path,
+             style: dict | None, known: list[str] | tuple[str, ...] = ()) -> list[int]:
+    """Clarity check after adaptation: lines that lost most of their words, a name or the question are rewritten in
+    ONE batched request (cached; none when nothing is flagged). Returns the rewritten ids."""
+    from . import clarity, llm  # noqa: PLC0415
+    from .core import style as st  # noqa: PLC0415
+
+    cur = [{**l, "dub_text": results[l["id"]]["dub_text"], "skip": results[l["id"]]["skip"]}
+           for l in lines if l["id"] in results]
+    bad = clarity.flagged(cur, known)
+    if not bad:
+        return []
+    key = hashlib.sha256(json.dumps([clarity.PROMPT, st.system_prompt("", style), model_name(),
+                                     [(l["id"], l["sub_text"], l["dub_text"], l.get("avail_s")) for l in cur
+                                      if l["id"] in bad]], ensure_ascii=False).encode()).hexdigest()[:16]
+    p = cache_dir / f"clarity_{key}.json"
+    if p.exists():
+        raw = json.loads(p.read_text())
+        got, model = {int(k): v for k, v in raw["lines"].items()}, raw.get("model")
+    else:
+        print(f"Clarity check: {len(bad)} line(s) lost meaning, a name or the question; rewriting them in one request...")
+        try:
+            got, model = clarity.rewrite(cur, sorted(bad), known, style)
+        except llm.BestUnavailable:
+            raise
+        except RuntimeError as e:
+            print(f"  {e}; keeping the first version of these lines")
+            return []
+        p.write_text(json.dumps({"model": model, "lines": {str(k): v for k, v in got.items()}}, ensure_ascii=False, indent=2))
+    for i, t in got.items():
+        print(f"  #{i}: {results[i]['dub_text']!r} -> {t!r}")
+        results[i] = {**results[i], "dub_text": t}
+        if model:
+            by[i] = model
+    return sorted(got)
 
 
 def apply_rewrites(lines: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:
@@ -382,7 +461,7 @@ def apply_overrides(lines: list[dict[str, Any]], path: Path) -> list[dict[str, A
             if "occurrence" in r and seen[i] != r["occurrence"]:
                 continue
             used[i] = True
-            for k in ("dub_text", "emotion_hint", "skip", "speaker_like", "character", *TAKE_KEYS):
+            for k in ("dub_text", "emotion_hint", "skip", "speaker_like", "character", "duck_extra", *TAKE_KEYS):
                 if k in r:
                     ln["character_override" if k == "character" else k] = r[k]
             if "dub_text" in r and "skip" not in r:

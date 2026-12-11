@@ -1143,6 +1143,18 @@ async def ask_kodama(request: web.Request) -> web.Response:
     return web.json_response(await in_thread(_with_store, run))
 
 
+@routes.post(f"/{API}/jobs/{{id}}/clarity")
+async def clarity_check(request: web.Request) -> web.Response:
+    """Dub quality: the clarity check on a job's script + proposed rewrites (one batched request, no GPU, nothing saved)."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    b = await body(request)
+    ids = b.get("line_ids")
+    if ids is not None and not (isinstance(ids, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
+        raise service.BadRequest("bad_request", "\"line_ids\" must be a list of line ids.", "Send the ids or leave it out.")
+    return web.json_response(await in_thread(service.clarity_check, j, ids))
+
+
 @routes.post(f"/{API}/jobs/{{id}}/explain")
 async def explain_job(request: web.Request) -> web.Response:
     """"What happened?" for a failed job: plain explanation + next steps (scrubbed log lines to the LLM, or the

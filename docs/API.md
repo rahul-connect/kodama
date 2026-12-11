@@ -802,6 +802,41 @@ A locked voice is shipped to the GPU with `always: true` and used for every line
 the episode has < 4 s of its own speech). The app then offers the re-dub of the episode's lines of that character
 (`GET …/redub?line_ids=…` for the estimate).
 
+### Dub quality: line checks, one suggested fix, clarity check
+The dub script keeps meaning and natural English first; timing is fitted with time (silence borrowed before/after a
+line, up to 0.4 s each side, never over another line; the voice up to 1.15× faster), not by cutting words. After the
+voices are made, the GPU worker retakes lines that clearly fail a check (no voice, speech recognition heard mostly
+other words, length far off): up to 2 more takes with another seed (timing problems also get more time), the best
+take is kept, at most 15 % of a job's lines (the pre-flight includes the expected extra GPU time). Where Japanese is
+still heard under the dub, the original is lowered more in that range. Only lines that still fail are reported.
+
+`GET /v1/jobs/{id}/lines`: each line also has
+- `checks`: the checks the line still fails after the GPU run (`[]` when fine): `no_voice`, `wrong_words`,
+  `length` (far off its time even after the retakes), `timing`, `too_long`, `too_short`, `japanese_left`, and from the
+  dub text itself `shortened` (a subtitle of 4+ words kept under 60 % of them), `name_lost`, `question_lost`.
+- `suggested_fix`: `null`, or ONE fix the existing flow runs (PATCH the `fields`, then `POST …/redub`):
+  `{"kind": "redub_more_time", "label": "Re-dub with more time", "fields": {"new_take": true, "more_room": true}}`,
+  `{"kind": "redub_new_text", "label": "Re-dub with new text", "fields": {"dub_text": "<the subtitle's words>"}}`
+  (the app may first ask `POST …/clarity` for a better proposal),
+  `{"kind": "lower_original", "label": "Lower the original voice", "fields": {"lower_original": true}}`,
+  `{"kind": "keep_original", "label": "Keep the original", "fields": {"skip": true}}`.
+- `retakes`: how many automatic retakes the GPU made for this line (0 when none).
+
+PATCH lines: new field `lower_original` (true: the original vocals are muted wider around the line and the
+background −6 dB in that range; `false`/`null` removes it). A line with it carries `"lower_original": true` in its
+`take`. It changes only the mix: the line's voice stays cached.
+
+`POST /v1/jobs/{id}/clarity` (body `{}` or `{"line_ids": [3, 7]}`): runs the clarity check on a job's script (after
+preparing or after a dub; no GPU) and proposes rewrites for the flagged lines in ONE batched language-model request
+(none when nothing is flagged). Nothing is saved; apply a proposal with PATCH `dub_text` and a re-dub.
+```json
+{"checked": 42, "requests": 1, "model": "gemini-3.8-flash",
+ "lines": [{"id": 12, "sub_text": "You heading home, Haru?", "dub_text": "Home?", "problems": ["shortened", "name_lost", "question_lost"],
+            "available_s": 1.62, "proposal": "Heading home, Haru?"}]}
+```
+`proposal` is `null` when the model gave nothing clearer. Errors: `not_prepared` (400), `llm_unavailable` (503);
+when only a lower-grade model answers, `best_unavailable` is set (as for Ask Kodama) and `lines` carry no proposals.
+
 ### `POST /v1/shutdown`
 → `{"ok": true, "message": "shutting down"}`, then the engine stops (see above).
 

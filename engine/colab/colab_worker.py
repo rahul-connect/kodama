@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +69,8 @@ TAKE_KEYS = ("take_seed", "emo_ref_line", "emo_wide", "room_s")  # per-line fixe
 FADE_S = 0.08
 XFADE_S = 0.04  # crossfade between original vocals and a dubbed line
 DUCK_PAD_S = 0.05  # original vocals muted this much around each dubbed line's slot
+BLEED_PAD_S, BLEED_GAIN = 0.15, 0.5  # Japanese heard under the dub: wider mute, background stem -6 dB in that range
+BLEED_SHARE = 0.3  # the background stem holds speech in this share of a dubbed line's Japanese span -> duck_extra
 TOKENS_PER_SEC = 50  # semantic codes ~50 Hz (mel frames = codes * 1.72 at 22050/256)
 # M7d: the device of this run ($DUBPOC_DEVICE: cuda on Colab/Kaggle/NVIDIA, mps on Apple silicon). The ONNX
 # speaker embeddings use CUDA or the CPU only.
@@ -533,7 +536,10 @@ def measure_voice(lines: list[dict], res: Path, job: Path, sep_cli: str, total: 
     by_time = sorted(lines, key=lambda l: l["place"])
     for k, ln in enumerate(by_time):
         nxt = by_time[k + 1]["place"] if k + 1 < len(by_time) else total
-        room = max(RUNON_S, min(MAX_ROOM_S, float(ln.get("room_s") or 0)))  # "cut off" fix: more of the gap
+        # "cut off" fix (room_s): more of the gap; a line the script lets borrow the silence after it (borrow_s, set by
+        # prepare only for lines longer than their own Japanese speech allows, so other lines keep their cache key)
+        room = max(RUNON_S, min(MAX_ROOM_S, float(ln.get("room_s") or ln.get("borrow_s") or 0)))
+        ln["free_after"] = round(max(0.0, nxt - GAP_TO_NEXT - ln["place_end"]), 3)  # a timing retake may use more
         ln["runon"] = round(float(np.clip(nxt - GAP_TO_NEXT - ln["place_end"], 0.0, room)), 3)
     by_id = {l["id"]: l for l in lines}
     for ln in lines:  # "wrong emotion" fix: another clip of the same character as the emotion reference
@@ -1128,6 +1134,150 @@ def _process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key:
     return meta
 
 
+# ---------------------------------------------------------------- automatic retakes
+RETAKE_SEEDS = (104729, 1299709)  # up to 2 more takes of a clearly failing line, each with another seed
+RETAKE_SHARE = 0.15  # at most this share of a job's dubbed lines get retakes (pre-flight: preflight.RETAKE_*)
+WRONG_WORDS = 0.4  # Whisper heard under 40 % of the line's words
+FAR_OFF = 0.30  # the finished take is still 30 % outside its time window
+RETAKE_ROOM_S = 0.4  # a timing retake may borrow this much more of the free time after the line
+
+
+def _norm_words(t: str | None) -> list[str]:
+    return re.findall(r"[a-z0-9']+", (t or "").lower().replace("\u2019", "'"))
+
+
+def word_match(text: str, heard: str | None) -> float:
+    """Share of the line's words Whisper heard, in order (1.0 = all)."""
+    a, b = _norm_words(text), _norm_words(heard)
+    if not a:
+        return 1.0
+    return sum(x.size for x in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()) / len(a)
+
+
+def _window(meta: dict) -> tuple[float, float]:
+    t = float(meta.get("target_len") or 0)
+    return max(0.2, t - END_TOL_S), t + max(END_TOL_S, (meta.get("runon_allowed_ms") or 0) / 1000)
+
+
+def take_problems(meta: dict, heard: str | None, text: str) -> list[str]:
+    """The per-line checks a take clearly fails: no_voice, wrong_words (Whisper), length (far off its window)."""
+    if meta.get("failed") or (meta.get("skipped") and not meta.get("final_len")):
+        return ["no_voice"]
+    out = []
+    if heard is not None and len(_norm_words(text)) >= 3 and word_match(text, heard) < WRONG_WORDS:
+        out.append("wrong_words")
+    g = meta.get("final_len")
+    lo, hi = _window(meta)
+    if g and meta.get("target_len") and (g > hi * (1 + FAR_OFF) or g < lo * (1 - FAR_OFF)):
+        out.append("length")
+    return out
+
+
+def take_score(meta: dict, heard: str | None, text: str) -> float:
+    """Lower is better: words Whisper missed (counted double) plus how far the length is outside its window."""
+    if take_problems(meta, heard, text) == ["no_voice"]:
+        return math.inf
+    miss = 0.0 if heard is None else 1.0 - word_match(text, heard)
+    g, (lo, hi) = float(meta.get("final_len") or 0), _window(meta)
+    off = max(0.0, g / hi - 1, lo / g - 1) if g > 0 and hi > 0 else 1.0
+    return 2 * miss + off
+
+
+def retake_lines(ms: list[dict], metas: dict[int, dict], res: Path, job: Path, sep_cli: str, vocals: np.ndarray,
+                 sep_key: str, tts_factory, budget: int) -> list[int]:
+    """Automatic retakes after TTS: lines that clearly fail a check get up to 2 more takes with another seed (a
+    timing problem also gets more of the free time after it); the best-scoring take is kept. Never a silent or empty
+    take. At most `budget` lines. Every line still failing a check gets `checks_failed`. Returns the retaken ids."""
+    cand = [l for l in ms if not l["skip"] and (m := metas.get(l["id"])) and not m.get("cached")]
+    if not cand:
+        return []
+    path = lambda l: res / "lines" / f"{l['id']}.wav"  # noqa: E731
+    asr_ok = not ASR.failed
+    heard = asr([{"id": str(l["id"]), "path": str(path(l))} for l in cand if not metas[l["id"]].get("failed")],
+                res, job, sep_cli, "retake") if asr_ok else {}
+    hear = lambda l, h: h.get(str(l["id"])) if h else None  # noqa: E731
+    bad = {l["id"]: p for l in cand if (p := take_problems(metas[l["id"]], hear(l, heard), tts_text(l)))}
+    by_id = {l["id"]: l for l in cand}
+    order = sorted(bad, key=lambda i: (bad[i] != ["no_voice"], -take_score(metas[i], hear(by_id[i], heard), tts_text(by_id[i]))))
+    done: list[int] = []
+    for i in order[: max(0, budget)]:
+        l, text = by_id[i], tts_text(by_id[i])
+        best, best_h = metas[i], hear(l, heard)
+        best_s = take_score(best, best_h, text)
+        wav, js = path(l), res / "lines" / f"{i}.json"
+        keep_w, keep_j = TMP / f"{i}_best.wav", TMP / f"{i}_best.json"
+        TMP.mkdir(exist_ok=True)
+        old = l.get("runon", 0.0)
+        key = line_key(l, ref_window(l, len(vocals)), sep_key)
+        tries = 0
+        for seed in RETAKE_SEEDS:
+            tries += 1
+            for a, b in ((wav, keep_w), (js, keep_j)):
+                if a.exists():
+                    shutil.move(str(a), str(b))
+            longer = "length" in bad[i] and float(best.get("final_len") or 0) > float(best.get("target_len") or 0)
+            if longer or "no_voice" in bad[i]:
+                l["runon"] = round(max(old, min(float(l.get("free_after", old)), old + RETAKE_ROOM_S)), 3)
+            try:
+                with Timer("retake"):
+                    m = _process_line(tts_factory, l, vocals, res, sep_key, seed)
+            except Exception as e:  # noqa: BLE001 - a retake may fail; the earlier take stays
+                log(f"{i:>3}", f"  retake failed ({type(e).__name__}: {str(e)[:120]})")
+                m = None
+            finally:
+                l["runon"] = old
+            h = None
+            if m is not None and not bad_audio(wav):
+                h = hear(l, asr([{"id": str(i), "path": str(wav)}], res, job, sep_cli, "retake")) if asr_ok else None
+                sc = take_score(m, h, text)
+            else:
+                sc = math.inf
+            if sc < best_s:
+                best, best_h, best_s = m, h, sc
+                keep_w.unlink(missing_ok=True)
+                keep_j.unlink(missing_ok=True)
+            else:  # the earlier take stays (or nothing, for a line that never had a voice)
+                wav.unlink(missing_ok=True)
+                js.unlink(missing_ok=True)
+                for a, b in ((keep_w, wav), (keep_j, js)):
+                    if a.exists():
+                        shutil.move(str(a), str(b))
+            if not take_problems(best, best_h, text):
+                break
+        left = take_problems(best, best_h, text)
+        best = {**best, "retakes": tries, "retake_for": bad[i], "checks_failed": left}
+        if not best.get("failed"):
+            best["key"] = key  # the next run finds the kept take under the line's own key
+            js.write_text(json.dumps(best, indent=2))
+        metas[i] = best
+        done.append(i)
+        log(f"{i:>3}", f"  retake: {', '.join(bad[i])} -> " + (f"still {', '.join(left)}" if left else "fixed")
+                       + f" after {tries} more take(s)")
+    for i, p in bad.items():
+        if i not in done:
+            metas[i] = {**metas[i], "checks_failed": p}
+    return done
+
+
+def find_bleed(lines: list[dict], bg: np.ndarray, res: Path, job: Path, sep_cli: str) -> list[int]:
+    """Japanese heard under the dub: the background stem still holds speech inside a dubbed line's Japanese span
+    (separation bleed). Those lines get `duck_extra` (build_mix lowers the original more there)."""
+    probs = speech_probs(bg, res, job, sep_cli)
+    return bleed_ids(lines, probs, 512 / 16000)
+
+
+def bleed_ids(lines: list[dict], probs: np.ndarray, hop_s: float) -> list[int]:
+    out = []
+    for ln in lines:
+        if ln["skip"]:
+            continue
+        a, b = int(ln["place"] / hop_s), int(ln["place_end"] / hop_s)
+        seg = probs[a:b]
+        if len(seg) and float((seg > 0.5).mean()) >= BLEED_SHARE:
+            out.append(ln["id"])
+    return out
+
+
 # ---------------------------------------------------------------- automatic name check
 class ASR:
     """Whisper in one long-lived process (Colab's system Python), loaded once per session."""
@@ -1600,6 +1750,7 @@ def build_mix(lines: list[dict], window: tuple[float, float], vocals: np.ndarray
     v, dub = vocals[i0:i1], np.zeros((i1 - i0, bg.shape[1]), dtype=np.float32)
     plan = plan_lines(lines, res, metas, chunks)
     duck: list[tuple[int, int]] = []
+    extra: list[tuple[int, int]] = []  # Japanese heard under the dub: lower the original more there
     spans: list[tuple[int, int]] = []
     events = []
     for ln in lines:
@@ -1636,10 +1787,15 @@ def build_mix(lines: list[dict], window: tuple[float, float], vocals: np.ndarray
                 if (ending := m.get("ending", {})).get("cut"):
                     events.append({"id": ln["id"], "dub_text": ln["dub_text"],
                                    "what": f"TTS stopped mid-word: ends loud and Whisper heard '{ending.get('heard', '')[-40:]}'"})
-        duck.append((min(s0, int(ln["start"] * SR)) - pad - i0,
-                     max(end, int(ln["end"] * SR), int(ln["place_end"] * SR)) + pad - i0))
+        if ln.get("duck_extra"):
+            pad = int(BLEED_PAD_S * SR)
+        span = (min(s0, int(ln["start"] * SR)) - pad - i0, max(end, int(ln["end"] * SR), int(ln["place_end"] * SR)) + pad - i0)
+        duck.append(span)
+        if ln.get("duck_extra"):
+            extra.append(span)
     mask = smooth_mask(duck, len(v))[:, None]
-    mix = soft_limit(dub + v * (1.0 - mask) + bg[i0:i1])
+    bg_gain = 1.0 - (1.0 - BLEED_GAIN) * smooth_mask(extra, len(v))[:, None] if extra else 1.0
+    mix = soft_limit(dub + v * (1.0 - mask) + bg[i0:i1] * bg_gain)
     speaking = np.zeros(len(mix), dtype=bool)
     for a, b in spans:
         speaking[max(0, a) : max(0, b)] = True
@@ -1736,13 +1892,15 @@ def chunk_key(chunk: tuple[float, float], lines: list[dict], sep_key: str) -> st
         ident.append(cands)  # only then: a chunk without the Mac's rewrites keeps its key
     if fixes := [[l["id"], take_fix(l)] for l in lines if take_fix(l)]:
         ident.append(fixes)  # the same: only chunks with a fixed line get a new key
+    if ducked := [l["id"] for l in lines if l.get("duck_extra")]:
+        ident.append(["duck", ducked])  # the same for lines whose original is lowered more
     return hashlib.sha1(json.dumps(ident, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 LINE_KEYS = ("id", "start", "end", "duration", "sub_text", "dub_text", "tts_text", "skip", "emotion_hint", "split_method",
              "place", "place_end", "voice_source", "jp_start", "jp_end", "speaker", "names", "character",
              "character_confidence", "speaker_like", "character_override", "chant", "rewritten_from", "text_override",
-             *TAKE_KEYS)
+             "borrow_s", "duck_extra", *TAKE_KEYS)
 
 
 def fmt_min(sec: float) -> str:
@@ -1850,6 +2008,12 @@ def main() -> None:
     measure_voice(lines, res, job, sep_cli, total)
     speakers = speaker_bank(lines, vocals, bg, res, job, sep_cli, sep_key, args.speaker_threshold,
                             meta.get("character_trust", True))
+    bleed = set(optional("bleed check", find_bleed, [], lines, bg, res, job, sep_cli))
+    for l in lines:
+        if l["id"] in bleed:
+            l["duck_extra"] = True
+    if n := sum(bool(l.get("duck_extra")) for l in lines):
+        log("mix", f"{n} line(s) with Japanese under the dub: the original is lowered more there")
     save_times()
 
     # what earlier sessions (or chunks) found out about names, stammers and rewrites
@@ -1898,8 +2062,8 @@ def main() -> None:
         tm = t["timings"]
         dub_end = done[-1]["end"] if done else 0.0
         speed = {}
-        for n in ("separation", "vad", "speakers", "tts_generate", "rewrite", "name_check", "stammer_check", "mix",
-                  "voice_similarity"):
+        for n in ("separation", "vad", "speakers", "tts_generate", "rewrite", "name_check", "stammer_check", "retake",
+                  "mix", "voice_similarity"):
             if n in tm:
                 span = dur if n in ("separation", "vad", "speakers") else max(1.0, dub_end)
                 speed[n] = {"seconds": round(tm[n], 1), "per_audio_second": round(tm[n] / span, 3)}
@@ -1935,6 +2099,8 @@ def main() -> None:
         meta["glossary"].update(upd)
         write_json(names_p, {"job": job_tag, "updates": name_updates})
     work_s = lambda ms: sum(0.5 + l["target_w"] for l in ms if not l["skip"])  # noqa: E731
+    retake_budget = int(RETAKE_SHARE * sum(not l["skip"] for l in lines)) \
+        - sum(1 for m in metas.values() if m.get("retakes"))  # cap per job, earlier chunks included
     session_work, session_t = 0.0, 0.0
     for k in range(len(done), len(chunks)):
         c0, ms = time.time(), members[k]
@@ -1975,6 +2141,10 @@ def main() -> None:
             forms.update(new_forms)
             meta["stammers"].update(new_forms)
             write_json(forms_p, {"job": job_tag, "updates": forms})
+        if not args.remix_only:
+            retaken = optional("retakes", retake_lines, [], ms, cm, res, job, sep_cli, vocals, sep_key, tts_factory,
+                               retake_budget)
+            retake_budget -= len(retaken)
         if first_pass > gen0:  # regenerations are already inside rewrite/name/stammer times
             TIMINGS["tts_generate"] = first_pass
         if args.benchmark and not tts_bench and k == 0:

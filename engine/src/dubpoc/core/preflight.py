@@ -200,15 +200,26 @@ def _speed_for(gpu: str = DEFAULT_GPU, data: Path | None = None) -> Speed:
 
 
 # ---------------------------------------------------------------- GPU seconds for the first m seconds of video
+# automatic retakes (colab_worker.retake_lines): at most RETAKE_SHARE of the dubbed lines, up to 2 more takes each;
+# expected: RETAKE_EXPECTED of the lines, 1.5 takes on average (most are fixed by the first retake)
+RETAKE_SHARE, RETAKE_EXPECTED, RETAKE_TAKES = 0.15, 0.10, 1.5
+
+
+def retake_seconds(sp: Speed, speech_s: float) -> float:
+    """Expected extra GPU time of the automatic retakes for `speech_s` seconds of dubbed speech."""
+    return sp.tts_per_speech_s * speech_s * min(RETAKE_SHARE, RETAKE_EXPECTED) * RETAKE_TAKES
+
+
 def gpu_seconds(sp: Speed, lines: list[dict], video_s: float, upto_s: float, only: set[int] | None = None) -> float:
     """GPU time to dub the video up to `upto_s` (lines in `only`, if given, are the only ones
-    that need voice generation: the others are cached from an earlier run)."""
+    that need voice generation: the others are cached from an earlier run), automatic retakes included."""
     upto_s = min(upto_s, video_s)
     t = sp.session_fixed_s + sum(sp.whole_per_s.values()) * video_s + sum(sp.per_s.values()) * upto_s
+    speech = 0.0
     for l in lines:
         if not l.get("skip") and l["start"] < upto_s and (only is None or l["id"] in only):
-            t += sp.tts_per_speech_s * float(l.get("target") or l.get("duration") or 0)
-    return t
+            speech += float(l.get("target") or l.get("duration") or 0)
+    return t + sp.tts_per_speech_s * speech + retake_seconds(sp, speech)
 
 
 def _llm_needed(prepared: bool, n_lines: int, rewrite_rate: float) -> int:
@@ -327,6 +338,9 @@ def estimate(job, gpu_provider: str | None = None, gpu: str | None = None, meter
                    f"automatically after {at}." if at else f"About {mins:.0f} of {total_min:.0f} min can be dubbed today ({cost}).")
         notes.append(f"GPU: {total / 60:.0f} GPU min needed, {left_h * 60:.0f} left ({meter.quota_text(provider, now)}; "
                      f"resets {RESETS[meter.quota(provider)['per']]}).")
+    if (rt := retake_seconds(sp, speech)) >= 30:
+        notes.append(f"Includes ~{rt / 60:.0f} GPU min for automatic retakes of lines that fail a check "
+                     f"(at most {RETAKE_SHARE:.0%} of the lines).")
     if cached is not None:
         notes.append(f"If the GPU cache of the last run of this clip still exists: ~{cached / 60:.0f} GPU min "
                      f"({len(regen)} line(s) regenerate).")

@@ -427,7 +427,7 @@ def main() -> None:
     print(f"\nGemini requests this run: {lo} to {lo + n_script}  = {n_script} dub-script batch(es) + up to {n_script} "
           f"word-range fix(es) + {n_char} speaker attribution + {n_names} name list  (everything else is cached)")
     print("  A model that is overloaded or out of quota costs one extra failed request before the next one is tried.")
-    lines = adapt_lines(lines, WORK / "cache", args.redo_weak, style)
+    lines = adapt_lines(lines, WORK / "cache", args.redo_weak, style, list(known["names"]))
     restore_lost_voices(lines)
     lines = apply_rewrites(lines, cdir / "rewrites.json")
     if args.use_clip_overrides:

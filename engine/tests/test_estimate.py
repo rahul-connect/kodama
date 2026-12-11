@@ -96,9 +96,9 @@ def test_unfinished_or_resumed_runs_are_not_used(tmp_path):
 
 def test_full_estimate(home, data, job):
     e = preflight.estimate(job, data=data, llm_chain=["gemini-x"])
-    # 300 fixed + 0.5*600 separation + 0.2*600 mix + 4*10 s of speech = 760 s
+    # 300 fixed + 0.5*600 separation + 0.2*600 mix + 4*10 s of speech + expected retakes (15 % of the voice time) = 766 s
     assert e.prepared and e.lines == 11 and e.dubbed_lines == 10 and e.speech_s == 10.0
-    assert e.gpu_minutes == round(760 / 60, 1)
+    assert e.gpu_minutes == round(766 / 60, 1)
     assert e.can_dub_minutes == 10.0 and e.summary.startswith("Can dub all 10 min now")
     assert e.llm_requests == 1 and e.llm_requests_done == 2 and e.llm_requests_left == 250
 
@@ -106,9 +106,9 @@ def test_full_estimate(home, data, job):
 def test_partial_when_gpu_quota_is_short(home, data, job):
     set_limits(home, 0.4, 2.0)  # 0.4 units at 2 units/h = 720 s; manual uses Colab's units
     e = preflight.estimate(job, data=data, llm_chain=["gemini-x"])
-    # whole-video work first (600 s), then 0.2 s per video second + 4 s per line started:
-    # at 440 s: 600 + 88 + 8 lines * 4 = 720 -> fits; at 450 s: 722 -> does not
-    assert e.can_dub_minutes == round(440 / 60, 1)
+    # whole-video work first (600 s), then 0.2 s per video second + 4.6 s per line started (4 s + expected retakes):
+    # at 420 s: 600 + 84 + 7 lines * 4.6 = 716.2 -> fits; at 430 s: 600 + 86 + 8 * 4.6 = 722.8 -> does not
+    assert e.can_dub_minutes == round(420 / 60, 1)
     assert e.summary.startswith("About 7 of 10 min can be dubbed today (~") and "; the rest continues automatically after " in e.summary
     assert e.gpu_hours_left == 0.2 and e.limited_by == "gpu" and e.resume_at > time.time()
     assert any("the 1st of the month" in n for n in e.notes)
@@ -118,7 +118,7 @@ def test_used_quota_reduces_what_is_left(home, data, job):
     set_limits(home, 0.5)
     Meter().record_gpu("colab", 0.3, "Test GPU")  # used this month (shared with manual)
     e = preflight.estimate(job, data=data, llm_chain=["gemini-x"])
-    assert e.gpu_hours_left == 0.2 and e.can_dub_minutes == round(440 / 60, 1)
+    assert e.gpu_hours_left == 0.2 and e.can_dub_minutes == round(420 / 60, 1)
 
 
 def test_unprepared_job_without_llm_quota(home, data):
