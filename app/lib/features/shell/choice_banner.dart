@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:kodama/core/ui/brand.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
@@ -30,12 +31,12 @@ class ChoiceBanner extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
       decoration: BoxDecoration(
-        color: CupertinoColors.systemOrange.withValues(alpha: 0.12),
+        color: Brand.warning.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: CupertinoColors.systemOrange.withValues(alpha: 0.45)),
+        border: Border.all(color: Brand.warning.withValues(alpha: 0.45)),
       ),
       child: Row(children: [
-        const MacosIcon(CupertinoIcons.exclamationmark_triangle_fill, size: 14, color: CupertinoColors.systemOrange),
+        MacosIcon(CupertinoIcons.exclamationmark_triangle_fill, size: 14, color: Brand.warning),
         const SizedBox(width: 8),
         Expanded(
           child: Text(withTitle ? '${job.title}: ${choiceText(job)}' : choiceText(job),

@@ -419,7 +419,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         borderRadius: BorderRadius.circular(10),
         color: _dragging ? Brand.vermilion.withValues(alpha: 0.12) : null,
         border: Border.all(
-          color: _dragging ? Brand.vermilion : CupertinoColors.systemGrey,
+          color: _dragging ? Brand.vermilion : Brand.grey,
           width: _dragging ? 2 : 1,
         ),
       ),
@@ -533,7 +533,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                         const SizedBox(width: 8),
                         SizedBox(
                           width: 80,
-                          child: MacosTextField(
+                          child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
                             key: const Key('clip-start'),
                             controller: _start,
                             placeholder: 'start 1:45',
@@ -542,7 +542,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                         const SizedBox(width: 6),
                         SizedBox(
                           width: 124,
-                          child: MacosTextField(
+                          child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
                             key: const Key('clip-duration'),
                             controller: _duration,
                             placeholder: 'end 3:45 or 120 s',
@@ -607,7 +607,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                   ? 'Skipped: it already has English subtitles.'
                   : '${s.reason ?? 'It cannot be dubbed.'}${s.canSubtitle ? ' Tick "Only English subtitles" for that.' : ''}',
               key: Key('source-block-$i'),
-              style: t.caption1.copyWith(color: CupertinoColors.systemOrange.resolveFrom(context)),
+              style: t.caption1.copyWith(color: Brand.warning),
             ),
         ],
       ),
@@ -774,7 +774,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
           if (_seriesPick == _newChoice)
             SizedBox(
               width: 200,
-              child: MacosTextField(key: const Key('series-new'), controller: _newSeries, placeholder: 'Series name'),
+              child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: const Key('series-new'), controller: _newSeries, placeholder: 'Series name'),
             ),
           AppButton(
             key: const Key('series-ok'),

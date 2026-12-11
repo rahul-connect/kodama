@@ -119,10 +119,11 @@ void main() {
       expect(find.byKey(const Key('engine-restart')), restart ? findsOneWidget : findsNothing);
       final dot = tester.widget<Container>(find.descendant(of: find.byKey(const Key('engine-dot')), matching: find.byType(Container)).first);
       final color = (dot.decoration! as BoxDecoration).color;
-      expect(color, switch (phase) {
-        EnginePhase.running => CupertinoColors.systemGreen,
-        EnginePhase.starting => CupertinoColors.systemOrange,
-        _ => CupertinoColors.systemRed,
+      // the same light colours as the system ones (Brand tokens; dark has lighter tints)
+      expect(color?.toARGB32(), switch (phase) {
+        EnginePhase.running => CupertinoColors.systemGreen.color.toARGB32(),
+        EnginePhase.starting => CupertinoColors.systemOrange.color.toARGB32(),
+        _ => CupertinoColors.systemRed.color.toARGB32(),
       });
       expect(find.byWidgetPredicate((w) => w.runtimeType.toString() == 'MacosTooltip' &&
           (w as dynamic).message == EngineStatusDot.hover), findsOneWidget);

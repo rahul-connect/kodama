@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kodama/core/ui/app_alert.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,7 +59,7 @@ class _LocalGpuPanelState extends ConsumerState<LocalGpuPanel> {
   Future<void> _download(LocalGpu l) async {
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.arrow_down_circle, size: 48),
         title: const Text('Download the voice tools?', key: Key('local-explain')),
         message: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -98,7 +99,7 @@ class _LocalGpuPanelState extends ConsumerState<LocalGpuPanel> {
   Future<void> _remove(LocalGpu l) async {
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
         title: const Text('Remove the voice tools?'),
         message: Text('This frees about ${l.downloadGb.toStringAsFixed(0)} GB. To make voices on '

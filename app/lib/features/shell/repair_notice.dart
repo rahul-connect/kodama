@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:kodama/core/ui/app_alert.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 
@@ -35,7 +36,7 @@ class _RepairNoticeState extends ConsumerState<RepairNotice> {
   Future<void> _repair(List<HealthProblem> problems) async {
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.wrench, size: 48),
         title: const Text('Repair Kodama?'),
         message: Text(
@@ -92,7 +93,7 @@ class _RepairNoticeState extends ConsumerState<RepairNotice> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: CupertinoColors.systemOrange.withValues(alpha: 0.08),
+        color: Brand.warning.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(

@@ -43,6 +43,13 @@ Future<void> dragTo(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
+/// A few frames, for screens with running progress (pumpAndSettle never settles there).
+Future<void> frames(WidgetTester tester) async {
+  for (var i = 0; i < 15; i++) {
+    await tester.pump(const Duration(milliseconds: 60));
+  }
+}
+
 Future<void> capture(WidgetTester tester, String name) async {
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
@@ -55,7 +62,7 @@ Future<void> capture(WidgetTester tester, String name) async {
     Canvas(rec)
       ..drawRect(
         Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-        Paint()..color = _dark ? const Color(0xFF28282A) : const Color(0xFFF6F6F6),
+        Paint()..color = _dark ? Brand.darkSidebar : const Color(0xFFF6F6F6), // dark: the native window background (sidebar token)
       )
       ..drawImage(img, Offset.zero, Paint());
     final out = await rec.endRecording().toImage(img.width, img.height);
@@ -109,6 +116,7 @@ Future<GoRouter> pumpApp(
             theme: Brand.light(),
             darkTheme: Brand.dark(),
             themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+            builder: (context, child) => BrandBrightness(child: child ?? const SizedBox()), // as main.dart
             routerConfig: container.read(routerProvider),
           ),
         ),
@@ -315,6 +323,59 @@ void main() {
       await capture(tester, '${label}_quality_fixes');
     });
   }
+
+  // The dark theme (run with --plain-name "dark theme screens"): Library cards and badges, Watch & review with an open
+  // line, Settings → General with Appearance, and a dialog. Look at the PNGs for unreadable text.
+  testWidgets('dark theme screens', (tester) async {
+    final reset = DateTime.now().add(const Duration(hours: 3));
+    final api = demoApi()
+      ..jobs['j_wait'] = jobJson('j_wait', 'waiting_gpu', running: true, file: '/Users/me/Videos/Episode 05.mkv',
+          eta: {'percent': 48, 'eta_s': 420, 'stage': 'waiting_gpu'})
+      ..jobs['j_failed'] = (jobJson('j_failed', 'failed', file: '/Users/me/Videos/Episode 07.mkv')
+        ..['error'] = {'code': 'prepare_failed', 'message': 'Something went wrong in the engine.',
+                       'action': 'Press Try again; it continues from the last finished step.'})
+      ..jobs['j_disk'] = (jobJson('j_disk', 'paused', file: '/Users/me/Videos/Episode 08.mkv')
+        ..['resume_reason'] = 'disk'
+        ..['disk_need_gb'] = 3)
+      ..jobs['j_choice'] = (jobJson('j_choice', 'paused', file: '/Users/me/Videos/Episode 09.mkv')
+        ..['resume_reason'] = 'llm_choice'
+        ..['resume_at'] = reset.millisecondsSinceEpoch ~/ 1000
+        ..['llm_choice'] = {
+          'step': 'dub script', 'best': 'gemini-3.8-flash', 'best_grade': 'best',
+          'next': {'provider': 'groq', 'label': 'groq/openai/gpt-oss-120b', 'grade': 'good'},
+          'others': <Object>[], 'reset_at': reset.millisecondsSinceEpoch ~/ 1000, 'policy': 'ask',
+        });
+    api.lineJson[3]
+      ..['flags'] = ['voice_mismatch']
+      ..['checks'] = ['voice_mismatch']
+      ..['suggested_fix'] = {'kind': 'redub_voice', 'label': "Re-dub in Aoki's voice",
+                             'fields': {'new_take': true, 'voice_bank': true}};
+    api.reviewSaved['j_done'] = {'fixes': {'1': {'new_take': true, 'more_room': true}}};
+    final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: true);
+    await frames(tester);
+    await capture(tester, 'darktheme_library');
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -500));
+    await frames(tester);
+    await capture(tester, 'darktheme_library_more');
+    await tester.tap(find.byKey(const Key('choice-open-j_choice')));
+    await frames(tester);
+    await capture(tester, 'darktheme_dialog');
+    await tester.tapAt(const Offset(5, 5));
+    await frames(tester);
+    router.go('/review/j_done');
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('jump-3')));
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('fix-3')));
+    await frames(tester);
+    await capture(tester, 'darktheme_review_open');
+    router.go('/settings');
+    await frames(tester);
+    await capture(tester, 'darktheme_settings_general');
+    await tester.tap(find.byKey(const Key('tab-ai')));
+    await frames(tester);
+    await capture(tester, 'darktheme_settings_ai');
+  });
 
   // Watch & review follow-ups (run with --plain-name "review work screens"): one status icon per row (fix waiting,
   // fixed grey / orange, possible problem) and an open line with "Suggested fix:" + the reason, light and dark

@@ -115,10 +115,10 @@ class JobTile extends ConsumerWidget {
             ]),
             if (j.redubStopped case final rs? when j.state == JobState.done)
               Text('${rs.text} · Resume continues it', key: Key('redub-stopped-${j.id}'),
-                  style: t.caption1.copyWith(color: CupertinoColors.systemGrey))
+                  style: t.caption1.copyWith(color: Brand.grey))
             else if (j.fixesWaiting > 0 && !j.redubbing)
               Text('${j.fixesWaiting} fix${j.fixesWaiting == 1 ? '' : 'es'} waiting',
-                  key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                  key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: Brand.grey)),
             const SizedBox(height: 4),
             Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
             if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')
@@ -133,7 +133,7 @@ class JobTile extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const MacosIcon(CupertinoIcons.clock, size: 13, color: CupertinoColors.systemGrey),
+                        MacosIcon(CupertinoIcons.clock, size: 13, color: Brand.grey),
                         const SizedBox(width: 5),
                         Expanded(child: Text(pf.summary, key: Key('preflight-${j.id}'), style: t.caption1)),
                       ]),
@@ -146,7 +146,7 @@ class JobTile extends ConsumerWidget {
             else if (view.warning != null && j.state.isActive)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+                child: Text('⚠︎ ${view.warning}', style: t.caption1.copyWith(color: Brand.warning)),
               ),
             if (j.outputMissing)
               Padding(
@@ -315,7 +315,7 @@ class _Thumb extends ConsumerWidget {
         height: 63,
         color: const Color(0xFF1C1C1E),
         child: img == null
-            ? const Center(child: MacosIcon(CupertinoIcons.film, color: CupertinoColors.systemGrey, size: 22))
+            ? Center(child: MacosIcon(CupertinoIcons.film, color: Brand.grey, size: 22))
             : Image.memory(img, fit: BoxFit.cover, gaplessPlayback: true),
       ),
     );
@@ -334,16 +334,16 @@ class _StateBadge extends StatelessWidget {
     // Colour rules: blue = working (Dubbing, Waiting), grey = done / nothing to report, orange = warning,
     // red = failed. Vermilion is the brand's only (never a state).
     final color = switch (state) {
-      _ when cancelled => CupertinoColors.systemGrey,
-      _ when deleted => CupertinoColors.systemGrey,
-      _ when missing => CupertinoColors.systemOrange,
-      _ when redubbing => CupertinoColors.systemBlue,
-      JobState.done => CupertinoColors.systemGrey,
-      JobState.failed => CupertinoColors.systemRed,
-      JobState.paused when waiting => CupertinoColors.systemBlue, // M7d: waits for a quota reset by itself
-      JobState.paused || JobState.queued => CupertinoColors.systemGrey,
-      JobState.partial => CupertinoColors.systemOrange,
-      _ => CupertinoColors.systemBlue,
+      _ when cancelled => Brand.grey,
+      _ when deleted => Brand.grey,
+      _ when missing => Brand.warning,
+      _ when redubbing => Brand.working,
+      JobState.done => Brand.grey,
+      JobState.failed => Brand.error,
+      JobState.paused when waiting => Brand.working, // M7d: waits for a quota reset by itself
+      JobState.paused || JobState.queued => Brand.grey,
+      JobState.partial => Brand.warning,
+      _ => Brand.working,
     };
     final label = switch (state) {
       _ when cancelled => 'Cancelled',

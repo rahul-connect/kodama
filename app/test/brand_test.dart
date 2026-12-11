@@ -236,7 +236,7 @@ void main() {
     expect(tester.getTopLeft(find.byKey(const Key('sidebar-header'))).dy, lessThan(tester.getTopLeft(find.text('Library')).dy));
     // vermilion only on the selected item's icon
     final icons = tester.widgetList<MacosIcon>(find.descendant(of: find.byType(SidebarItems), matching: find.byType(MacosIcon)));
-    expect(icons.map((i) => i.color).toList(), [Brand.vermilion, CupertinoColors.systemGrey]);
+    expect(icons.map((i) => i.color).toList(), [Brand.vermilion, Brand.grey]);
   });
 
   for (final dark in [false, true]) {

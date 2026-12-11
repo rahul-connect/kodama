@@ -126,7 +126,7 @@ class _UninstallSheetState extends ConsumerState<UninstallSheet> {
                                 ),
                                 if (i.note != null) Text(i.note!, style: t.caption1),
                                 if (i.path != null)
-                                  Text(i.path!, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                                  Text(i.path!, style: t.caption1.copyWith(color: Brand.grey)),
                               ],
                             ),
                           ),

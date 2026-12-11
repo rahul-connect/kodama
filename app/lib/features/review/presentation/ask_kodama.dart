@@ -249,7 +249,7 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final dim = CupertinoColors.systemGrey;
+    final dim = Brand.grey;
     final a = s.answer;
     final fixItems = _fixItems;
     final chosen = fixItems.where((p) => !s.off.contains(p.id)).length;
@@ -285,7 +285,7 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
             ),
           ]),
         ),
-      MacosTextField(
+      MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
         key: const Key('ask-field'),
         controller: s.text,
         maxLines: 4,

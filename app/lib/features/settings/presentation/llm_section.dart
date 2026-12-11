@@ -198,7 +198,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
             Text(
               'Only for writing the script and translating; naming speakers and checks use any model. '
               'Lines written by a lower-grade model can be improved later.',
-              style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+              style: t.caption1.copyWith(color: Brand.grey),
             ),
           ],
         ),
@@ -272,7 +272,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(p.label, style: t.headline),
-                        Badge(p.free ? 'Free' : 'Paid', CupertinoColors.systemGrey),
+                        Badge(p.free ? 'Free' : 'Paid', Brand.grey),
                         if (p.grade != null)
                           NearTooltip(
                             message: p.gradeTested
@@ -280,16 +280,16 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                                 : 'Script quality expected for this kind of model (not tested by us yet)',
                             child: Badge(
                               '${gradeLabel(p.grade)} quality${p.gradeTested ? '' : '?'}',
-                              CupertinoColors.systemGrey,
+                              Brand.grey,
                               key: Key('llm-grade-${p.id}'),
                             ),
                           ),
                         if (isOn && p.configured)
-                          Badge(ordinal(position + 1), CupertinoColors.systemGrey, key: Key('llm-role-${p.id}')),
+                          Badge(ordinal(position + 1), Brand.grey, key: Key('llm-role-${p.id}')),
                         if (inOrder && !p.configured)
                           Badge(
                             p.id == 'custom' ? 'Not set up' : 'No key',
-                            CupertinoColors.systemOrange,
+                            Brand.warning,
                             key: Key('llm-role-${p.id}'),
                           ),
                       ],
@@ -301,7 +301,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                         Text(
                           p.limitsText!,
                           key: Key('llm-limits-${p.id}'),
-                          style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+                          style: t.caption1.copyWith(color: Brand.grey),
                         ),
                       if (p.outUntil != null)
                         WarningLine(
@@ -373,7 +373,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
           children: [
             SizedBox(
               width: 300,
-              child: MacosTextField(
+              child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
                 key: const Key('custom-url'),
                 controller: _url,
                 placeholder: 'http://127.0.0.1:11434/v1',
@@ -381,7 +381,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
             ),
             SizedBox(
               width: 180,
-              child: MacosTextField(
+              child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
                 key: const Key('custom-model'),
                 controller: _model,
                 placeholder: 'model, e.g. qwen3:8b',
@@ -412,7 +412,7 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
             children: [
               SizedBox(
                 width: 300,
-                child: MacosTextField(
+                child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
                   key: const Key('key-custom'),
                   controller: c,
                   obscureText: true,

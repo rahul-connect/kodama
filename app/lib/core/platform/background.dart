@@ -18,6 +18,12 @@ abstract class BackgroundHost {
   Future<void> showWindow();
   Future<void> hideWindow();
 
+  /// Settings → Appearance for the native parts (window frame, alerts, the menu-bar menu): `system` | `light` | `dark`.
+  Future<void> setAppearance(String appearance);
+
+  /// The theme in use is dark (System + macOS dark, or Dark): native surfaces use Kodama's dark tokens.
+  Future<void> setDarkSurfaces(bool dark);
+
   /// Called for the menu's actions.
   void onAction(void Function(String action) handler);
 }
@@ -49,6 +55,12 @@ class ChannelBackgroundHost implements BackgroundHost {
 
   @override
   Future<void> hideWindow() => _call('hide');
+
+  @override
+  Future<void> setAppearance(String appearance) => _call('appearance', appearance);
+
+  @override
+  Future<void> setDarkSurfaces(bool dark) => _call('darkSurfaces', dark);
 
   @override
   void onAction(void Function(String action) handler) {

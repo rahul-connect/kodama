@@ -28,7 +28,11 @@ class AppPrefs {
     this.uvPath,
     this.showAiHints = false,
     this.kaggleParallel = true,
+    this.appearance = 'system',
   });
+
+  /// Settings → General → Appearance: `system` (follows macOS, live) | `light` | `dark`.
+  final String appearance;
 
   /// Settings → "Use Kaggle in parallel when the queue is long" (job option `kaggle_parallel`).
   final bool kaggleParallel;
@@ -59,6 +63,8 @@ class AppPrefs {
 class Prefs extends _$Prefs {
   static const _out = 'output_dir', _order = 'gpu_order', _q = 'quality', _done = 'setup_done';
   static const _dir = 'engine_dir', _uv = 'uv_path', _hints = 'show_ai_hints', _par = 'kaggle_parallel';
+  static const _look = 'appearance';
+  static const appearances = ['system', 'light', 'dark'];
 
   @override
   AppPrefs build() {
@@ -76,6 +82,7 @@ class Prefs extends _$Prefs {
       uvPath: sp.getString(_uv),
       showAiHints: sp.getBool(_hints) ?? false,
       kaggleParallel: sp.getBool(_par) ?? true,
+      appearance: switch (sp.getString(_look)) { final a? when appearances.contains(a) => a, _ => 'system' },
     );
   }
 
@@ -101,6 +108,12 @@ class Prefs extends _$Prefs {
 
   Future<void> setShowAiHints(bool v) async {
     await _sp.setBool(_hints, v);
+    ref.invalidateSelf();
+  }
+
+  Future<void> setAppearance(String a) async {
+    if (!appearances.contains(a)) return;
+    await _sp.setString(_look, a);
     ref.invalidateSelf();
   }
 

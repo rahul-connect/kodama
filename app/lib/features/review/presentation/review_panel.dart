@@ -487,7 +487,7 @@ class _LineRow extends StatelessWidget {
     final t = theme.typography;
     final l = line;
     final strong = Brand.strong(context);
-    const dim = CupertinoColors.systemGrey;
+    final dim = Brand.grey;
     final text = l.skip ? '(the original voice is kept)' : l.dubText;
     final row = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -599,8 +599,8 @@ class _LineRow extends StatelessWidget {
               if (afterDubEnd || l.skip) ...[
                 const SizedBox(height: 4),
                 Wrap(spacing: 4, children: [
-                  if (l.skip) const Badge('Original voice', CupertinoColors.systemGrey),
-                  if (afterDubEnd) const Badge('Not dubbed yet', CupertinoColors.systemOrange),
+                  if (l.skip) Badge('Original voice', Brand.grey),
+                  if (afterDubEnd) Badge('Not dubbed yet', Brand.warning),
                 ]),
               ],
               const SizedBox(height: 6),
@@ -694,9 +694,9 @@ class _ProblemMarker extends StatelessWidget {
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           onTap: onTap,
-          child: const Padding(
+          child: Padding(
             padding: EdgeInsets.symmetric(horizontal: 4),
-            child: Icon(CupertinoIcons.circle, size: 9, color: CupertinoColors.systemGrey),
+            child: Icon(CupertinoIcons.circle, size: 9, color: Brand.grey),
           ),
         ),
       ),
@@ -744,7 +744,7 @@ class _SpeakerNoticeState extends State<SpeakerNotice> {
     final voices = [for (final v in widget.info.voices) if (v.warning != null) v];
     final again = sp?.namedAgain ?? const <int>[];
     if ((sp == null || !sp.hasWarning) && voices.isEmpty && again.isEmpty) return const SizedBox.shrink();
-    const color = Color(0xFFC77700);
+    final color = Brand.isDark ? Brand.warning : const Color(0xFFC77700);
     String? action = sp?.warningAction;
     if (sp != null && sp.quota && sp.retryAt != null) {
       final when = sp.retryAt!.isAfter(DateTime.now()) ? ' (${localTime(sp.retryAt!)})' : ' (in a moment)';
@@ -780,9 +780,9 @@ class _SpeakerNoticeState extends State<SpeakerNotice> {
           margin: EdgeInsets.only(top: again.isEmpty ? 0 : 6),
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: CupertinoColors.systemOrange.withValues(alpha: 0.08),
+            color: Brand.warning.withValues(alpha: 0.08),
             borderRadius: Btn.radius,
-            border: Border.all(color: CupertinoColors.systemOrange.withValues(alpha: 0.4)),
+            border: Border.all(color: Brand.warning.withValues(alpha: 0.4)),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (sp != null && sp.hasWarning) ...[
@@ -796,7 +796,7 @@ class _SpeakerNoticeState extends State<SpeakerNotice> {
                 ),
                 if (_details)
                   Text(sp.warningDetails!,
-                      key: const Key('speaker-details'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                      key: const Key('speaker-details'), style: t.caption1.copyWith(color: Brand.grey)),
               ],
             ],
             for (final v in voices.take(SpeakerNotice.maxVoices))
@@ -876,7 +876,7 @@ class FixesTab extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
                     child: Text("Couldn't dub these lines (${failed.length}), so they keep the original audio. "
                         'Open one and choose Fix to try again.',
-                        key: const Key('not-dubbed-head'), style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+                        key: const Key('not-dubbed-head'), style: t.caption1.copyWith(color: Brand.warning)),
                   ),
                   for (final l in failed)
                     _FixRow(
@@ -1015,7 +1015,7 @@ class _FixRow extends StatelessWidget {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 2, right: 6),
                 child: Icon(CupertinoIcons.pencil, size: 12, color: Brand.working),
               ),
@@ -1024,7 +1024,7 @@ class _FixRow extends StatelessWidget {
                   width: 40,
                   child: Text(time!,
                       style: t.caption1.copyWith(
-                          color: CupertinoColors.systemGrey, fontFeatures: const [FontFeature.tabularFigures()])),
+                          color: Brand.grey, fontFeatures: const [FontFeature.tabularFigures()])),
                 ),
               if (who != null)
                 SizedBox(
@@ -1037,7 +1037,7 @@ class _FixRow extends StatelessWidget {
                     ? Text(what, style: t.caption1)
                     : Text.rich(TextSpan(children: [
                         TextSpan(text: what),
-                        TextSpan(text: '  $status', style: const TextStyle(color: Brand.working, fontStyle: FontStyle.italic)),
+                        TextSpan(text: '  $status', style: TextStyle(color: Brand.working, fontStyle: FontStyle.italic)),
                       ]), style: t.caption1),
               ),
             ]),
@@ -1205,7 +1205,7 @@ class _FixMenu extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 3),
                   child: Text(why,
                       key: Key('suggested-why-${line.id}'),
-                      style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                      style: t.caption1.copyWith(color: Brand.grey)),
                 ),
             ]),
           ),
@@ -1302,7 +1302,7 @@ class _EditorState extends State<_Editor> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('What the dub says', style: t.caption1),
         const SizedBox(height: 3),
-        MacosTextField(key: const Key('edit-text'), controller: _text, maxLines: 3, minLines: 1, enabled: !_skip),
+        MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: const Key('edit-text'), controller: _text, maxLines: 3, minLines: 1, enabled: !_skip),
         const SizedBox(height: 8),
         Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Text('Voice of', style: t.caption1),
@@ -1325,7 +1325,7 @@ class _EditorState extends State<_Editor> {
             Text('Say "${n.name}" as', style: t.caption1),
             SizedBox(
               width: 150,
-              child: MacosTextField(key: Key('edit-say-${n.name}'), controller: _say[n.name]!, placeholder: n.name),
+              child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: Key('edit-say-${n.name}'), controller: _say[n.name]!, placeholder: n.name),
             ),
             Text(n.setByYou ? 'set by you, whole series' : 'for the whole series', style: t.caption1),
             if (n.setByYou || widget.state.nameFixes[n.name] != null)
@@ -1384,7 +1384,7 @@ class FixedIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grey = problem ? Brand.warning : CupertinoColors.systemGrey;
+    final grey = problem ? Brand.warning : Brand.grey;
     return SizedBox(
       width: 14,
       height: 13,
@@ -1415,7 +1415,7 @@ class VoicesNoteLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    const dim = CupertinoColors.systemGrey;
+    final dim = Brand.grey;
     return Padding(
       key: const Key('voices-note'),
       padding: const EdgeInsets.only(bottom: 4),

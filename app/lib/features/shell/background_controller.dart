@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kodama/core/ui/app_alert.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -144,7 +145,7 @@ class BackgroundController {
       final n = busyJobs.length;
       final choice = await showMacosAlertDialog<String>(
         context: ctx,
-        builder: (c) => MacosAlertDialog(
+        builder: (c) => AppAlertDialog(
           appIcon: const MacosIcon(CupertinoIcons.waveform, size: 48),
           title: Text(n == 1 ? 'Kodama is dubbing 1 video' : 'Kodama is dubbing $n videos', key: const Key('quit-title')),
           message: Text(

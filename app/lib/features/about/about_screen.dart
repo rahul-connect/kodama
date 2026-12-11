@@ -83,7 +83,7 @@ class AboutView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = MacosTheme.of(context).typography;
-    final dim = t.body.copyWith(color: CupertinoColors.systemGrey);
+    final dim = t.body.copyWith(color: Brand.grey);
     Widget section(String title) => Padding(
           padding: const EdgeInsets.only(top: 22, bottom: 6),
           child: Text(title, style: t.title2),
@@ -176,7 +176,7 @@ class AcknowledgementsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final dim = t.body.copyWith(color: CupertinoColors.systemGrey);
+    final dim = t.body.copyWith(color: Brand.grey);
     return ListView(
       controller: scrollController,
       padding: const EdgeInsets.all(24),

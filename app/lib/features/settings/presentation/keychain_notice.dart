@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:kodama/core/ui/brand.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,7 +44,7 @@ class KeychainNotice extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: CupertinoColors.systemGrey.withValues(alpha: 0.10),
+        color: Brand.grey.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -51,7 +52,7 @@ class KeychainNotice extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const MacosIcon(CupertinoIcons.lock_shield, size: 16, color: CupertinoColors.systemGrey),
+              MacosIcon(CupertinoIcons.lock_shield, size: 16, color: Brand.grey),
               const SizedBox(width: 8),
               Expanded(child: Text(title, style: t.headline)),
             ],

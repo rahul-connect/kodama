@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/router.dart';
 import 'core/engine/engine_providers.dart';
+import 'core/platform/background.dart';
 import 'core/prefs/app_prefs.dart';
 import 'core/prefs/output_move.dart';
 import 'features/queue/application/queue_controller.dart';
@@ -62,6 +63,10 @@ class _KodamaAppState extends ConsumerState<KodamaApp> {
       await ref.read(engineSupervisorProvider).stop();
       return AppExitResponse.exit;
     });
+    BrandBrightness.onChange = (dark) => ref.read(backgroundHostProvider).setDarkSurfaces(dark);
+    // Appearance for the native parts too (window frame, alerts, menu-bar menu); System = macOS decides
+    ref.listenManual(prefsProvider.select((p) => p.appearance),
+        (_, a) => ref.read(backgroundHostProvider).setAppearance(a), fireImmediately: true);
     // "About Kodama" in the app menu (AppDelegate.showAbout) opens the in-app About page.
     _menu.setMethodCallHandler((call) async {
       if (call.method == 'about') ref.read(routerProvider).go('/settings/about');
@@ -81,7 +86,13 @@ class _KodamaAppState extends ConsumerState<KodamaApp> {
         title: 'Kodama',
         theme: Brand.light(),
         darkTheme: Brand.dark(),
-        themeMode: ThemeMode.system,
+        // Settings → General → Appearance; System follows macOS live
+        themeMode: switch (ref.watch(prefsProvider.select((p) => p.appearance))) {
+          'light' => ThemeMode.light,
+          'dark' => ThemeMode.dark,
+          _ => ThemeMode.system,
+        },
+        builder: (context, child) => BrandBrightness(child: child ?? const SizedBox()),
         debugShowCheckedModeBanner: false,
         routerConfig: ref.watch(routerProvider),
       );

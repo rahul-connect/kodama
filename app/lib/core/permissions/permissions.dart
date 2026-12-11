@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:kodama/core/ui/app_alert.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -86,7 +87,7 @@ Future<bool> explainOnce(BuildContext context, WidgetRef ref, Perm perm) async {
   final t = PermText.of(perm);
   final ok = await showMacosAlertDialog<bool>(
     context: context,
-    builder: (ctx) => MacosAlertDialog(
+    builder: (ctx) => AppAlertDialog(
       appIcon: MacosIcon(t.icon, size: 48),
       title: Text(t.title, key: Key('explain-${perm.name}')),
       message: Text(t.body),

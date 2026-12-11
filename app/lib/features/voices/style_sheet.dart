@@ -107,7 +107,7 @@ class _StyleFormState extends ConsumerState<StyleForm> {
                 ),
               ],
             ),
-            Text(help, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+            Text(help, style: t.caption1.copyWith(color: Brand.grey)),
           ],
         ),
       );

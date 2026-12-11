@@ -20,10 +20,12 @@ class AppShell extends StatelessWidget {
     final index = pages.indexWhere(location.startsWith).clamp(0, pages.length - 1);
     // Vermilion only on the selected item's icon, over a subtle tint; the others stay grey.
     MacosIcon icon(IconData d, int i) =>
-        MacosIcon(d, color: i == index ? Brand.vermilion : CupertinoColors.systemGrey);
+        MacosIcon(d, color: i == index ? Brand.vermilion : Brand.grey);
     return MacosWindow(
       sidebar: Sidebar(
         minWidth: 200,
+        // dark: a little darker than the window (light keeps the system sidebar)
+        decoration: Brand.isDark ? const BoxDecoration(color: Brand.darkSidebar) : null,
         top: const SidebarHeader(),
         builder: (context, scroll) => SidebarItems(
           scrollController: scroll,

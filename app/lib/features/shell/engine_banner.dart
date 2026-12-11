@@ -33,13 +33,13 @@ class EngineBanner extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: (failed ? CupertinoColors.systemRed : CupertinoColors.systemOrange).withValues(alpha: 0.1),
+        color: (failed ? Brand.error : Brand.warning).withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!failed) const Padding(padding: EdgeInsets.only(right: 10, top: 2), child: ProgressCircle(radius: 7)),
         if (failed)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(right: 10, top: 2),
             child: MacosIcon(Brand.errorIcon, color: Brand.error, size: 16),
           ),
@@ -100,8 +100,8 @@ class EngineStatusDot extends ConsumerWidget {
     final (color, label) = running
         ? (Brand.engineGreen, 'Engine running')
         : starting
-        ? (CupertinoColors.systemOrange, 'Engine starting…')
-        : (CupertinoColors.systemRed, 'Engine stopped');
+        ? (Brand.warning, 'Engine starting…')
+        : (Brand.error, 'Engine stopped');
     final canRestart = !running && !starting && (phase == EnginePhase.failed || phase == EnginePhase.stopped);
     final ts = style ?? MacosTheme.of(context).typography.caption1;
     return MacosTooltip(

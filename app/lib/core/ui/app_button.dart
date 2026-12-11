@@ -66,7 +66,7 @@ class AppButton extends StatelessWidget {
               ? const Color(0x00000000)
               : strong.withValues(alpha: down ? 0.12 : hover ? 0.06 : 0.0);
           fg = enabled ? strong : strong.withValues(alpha: 0.4);
-          border = Border.all(color: strong.withValues(alpha: enabled ? 0.22 : 0.1));
+          border = Border.all(color: strong.withValues(alpha: enabled ? (dark ? 0.42 : 0.22) : 0.1)); // light borders on dark
         } else {
           bg = !enabled
               ? fill.withValues(alpha: 0.35)

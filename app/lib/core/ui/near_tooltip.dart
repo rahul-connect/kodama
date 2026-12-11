@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'brand.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -80,13 +81,13 @@ class _NearTooltipState extends State<NearTooltip> {
                 constraints: const BoxConstraints(maxWidth: 320),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: dark ? const Color(0xF2383838) : const Color(0xF2FFFFFF),
+                  color: dark ? Brand.darkCard : const Color(0xF2FFFFFF),
                   borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: const Color(0x33000000), width: 0.5),
+                  border: Border.all(color: dark ? Brand.darkBorder : const Color(0x33000000), width: dark ? 1 : 0.5),
                   boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2))],
                 ),
                 child: Text(widget.message,
-                    style: TextStyle(fontSize: 11, color: dark ? const Color(0xFFF2F2F2) : const Color(0xFF1D1D1F))),
+                    style: TextStyle(fontSize: 11, color: dark ? Brand.darkText : const Color(0xFF1D1D1F))),
               ),
             ),
           ),

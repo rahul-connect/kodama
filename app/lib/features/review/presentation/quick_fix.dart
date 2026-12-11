@@ -187,7 +187,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final dim = CupertinoColors.systemGrey;
+    final dim = Brand.grey;
     final lines = _lines;
     final n = widget.ids.length;
     final title = 'Fix · ${fixKindText(widget.kind)} · ${n == 1 ? 'line ${widget.ids.first}' : '$n lines'}';
@@ -265,7 +265,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
             Text('#${l.id} ${l.character ?? ''} · ${l.subText}', style: t.caption1.copyWith(color: dim),
                 maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 3),
-            MacosTextField(key: Key('qtext-${l.id}'), controller: _text[l.id]!, maxLines: 3, minLines: 1,
+            MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: Key('qtext-${l.id}'), controller: _text[l.id]!, maxLines: 3, minLines: 1,
                 enabled: !_busy.contains(l.id)),
             const SizedBox(height: 3),
             Wrap(spacing: 6, children: [
@@ -298,7 +298,7 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text('Should sound', style: t.caption1),
-            SizedBox(width: 160, child: MacosTextField(key: const Key('qemotion'), controller: _emotion, placeholder: 'e.g. excited')),
+            SizedBox(width: 160, child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: const Key('qemotion'), controller: _emotion, placeholder: 'e.g. excited')),
           ]),
           if (same.isNotEmpty && ch != null) ...[
             const SizedBox(height: 6),

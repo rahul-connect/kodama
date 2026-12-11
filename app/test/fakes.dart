@@ -1221,6 +1221,16 @@ class FakeBackgroundHost implements BackgroundHost {
   @override
   Future<void> hideWindow() async => windowVisible = false;
 
+  String appearance = 'system';
+
+  @override
+  Future<void> setAppearance(String a) async => appearance = a;
+
+  bool darkSurfaces = false;
+
+  @override
+  Future<void> setDarkSurfaces(bool dark) async => darkSurfaces = dark;
+
   @override
   void onAction(void Function(String action) handler) => this.handler = handler;
 }

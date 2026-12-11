@@ -67,6 +67,14 @@ enum Background {
         canPause = a["canPause"] as? Bool ?? false
         refresh()
         result(nil)
+      case "appearance":  // Settings → Appearance: system (nil = follow macOS) | light | dark
+        let a = call.arguments as? String ?? "system"
+        NSApp.appearance = a == "dark" ? NSAppearance(named: .darkAqua) : a == "light" ? NSAppearance(named: .aqua) : nil
+        current?.appearance = NSApp.appearance
+        result(nil)
+      case "darkSurfaces":  // the app is dark now: the sidebar is Kodama's navy, not the system's grey vibrancy
+        darkSurfaces(call.arguments as? Bool ?? false)
+        result(nil)
       case "show":
         show()
         result(nil)
@@ -81,6 +89,19 @@ enum Background {
   }
 
   static var hidden: Bool { !(window?.isVisible ?? true) }
+
+  /// Dark: the sidebar's native vibrancy views are hidden and the window background (seen through the sidebar, which
+  /// macos_ui clears) is the dark sidebar token #0E1320. Light: the system sidebar, as before.
+  static func darkSurfaces(_ dark: Bool) {
+    guard let w = window else { return }
+    w.backgroundColor = dark ? NSColor(srgbRed: 0x0E / 255.0, green: 0x13 / 255.0, blue: 0x20 / 255.0, alpha: 1)
+                             : NSColor.windowBackgroundColor
+    func walk(_ v: NSView) {
+      if let e = v as? NSVisualEffectView { e.isHidden = dark }
+      v.subviews.forEach(walk)
+    }
+    if let root = w.contentView?.superview ?? w.contentView { walk(root) }
+  }
 
   static func show() {
     NSApp.setActivationPolicy(.regular)
@@ -131,6 +152,7 @@ enum Background {
     menu.addItem(entry("Pause all", #selector(MenuTarget.pauseAll), enabled: canPause))
     menu.addItem(.separator())
     menu.addItem(entry("Quit Kodama", #selector(MenuTarget.quit), enabled: true))
+    menu.appearance = NSApp.appearance  // the app's Appearance choice (nil: the menu bar's own)
     current = menu  // shown by a click (MenuTarget.clicked); the item has no fixed menu so a click can open the window
   }
 

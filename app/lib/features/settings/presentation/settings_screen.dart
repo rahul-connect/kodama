@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:kodama/core/ui/app_alert.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -28,6 +29,7 @@ import 'keychain_notice.dart';
 import 'llm_section.dart';
 import 'uninstall_sheet.dart';
 import '../../shell/engine_banner.dart' show EngineStatusDot;
+import 'appearance_picker.dart';
 import 'provider_widgets.dart';
 
 /// `GET /v1/storage`; refreshed after a cleanup.
@@ -97,7 +99,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final withVoices = [for (final s in _series ?? const <SeriesInfo>[]) if (s.sizeBytes > 0) s];
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
         title: const Text('Clear saved voices?'),
         message: const Text('The next dub of each series collects its characters\' voices again. '
@@ -248,7 +250,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final total = chosen.fold<int>(0, (a, i) => a + i.bytes);
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
         title: const Text('Clean up?'),
         message: Text(
@@ -341,6 +343,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   /// General: output folder + quality, review.
   List<Widget> _general(MacosTypography t, AppPrefs prefs) => [
+        // ------------------------------------------------------------ appearance
+        _title(t, 'Appearance'),
+        Row(children: [
+          SizedBox(width: KeyRow.labelWidth, child: Text('Theme', style: t.body)),
+          const Flexible(child: AppearancePicker()),
+        ]),
+        const SizedBox(height: 4),
+        Text('System follows your Mac\'s light or dark setting.', style: t.caption1),
+        const SizedBox(height: 26),
+
         // ------------------------------------------------------------ output + quality
         _title(t, 'Output'),
         Row(
@@ -572,11 +584,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               padding: const EdgeInsets.only(top: 1),
               child: i.canClean
                   ? TickBox(key: Key('clean-${i.id}'), value: _clean.contains(i.id), onChanged: can ? toggle : null)
-                  : const MacosTooltip(
+                  : MacosTooltip(
                       message: 'Never cleaned up',
                       child: SizedBox(
                         width: 16,
-                        child: MacosIcon(CupertinoIcons.lock_fill, size: 12, color: CupertinoColors.systemGrey),
+                        child: MacosIcon(CupertinoIcons.lock_fill, size: 12, color: Brand.grey),
                       ),
                     ),
             ),
@@ -590,7 +602,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   children: [
                     Text(i.label, style: t.body),
                     const SizedBox(height: 2),
-                    Text(i.note, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                    Text(i.note, style: t.caption1.copyWith(color: Brand.grey)),
                   ],
                 ),
               ),
@@ -662,7 +674,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         SizedBox(width: 150, child: Text(label, style: t.body)),
         SizedBox(
           width: 320,
-          child: MacosTextField(controller: c, placeholder: 'automatic'),
+          child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, controller: c, placeholder: 'automatic'),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -748,11 +760,11 @@ class _GpuOrder extends ConsumerWidget {
                           if (order.contains(p))
                             Badge(
                               ordinal(order.indexOf(p) + 1),
-                              CupertinoColors.systemGrey,
+                              Brand.grey,
                               key: Key('gpu-role-$p'),
                             )
                           else
-                            const Badge('Not used', CupertinoColors.systemGrey),
+                            Badge('Not used', Brand.grey),
                         ],
                       ),
                       const SizedBox(height: 2),
@@ -785,7 +797,7 @@ class _GpuOrder extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text('This computer: ${sys!.localGpu!.reason}',
-                key: const Key('gpu-local-reason'), style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                key: const Key('gpu-local-reason'), style: t.caption1.copyWith(color: Brand.grey)),
           ),
       ],
     );

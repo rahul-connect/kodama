@@ -107,7 +107,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text('Dubbed up to ${clock(media.dubEndS!)}; the rest is still the original.',
-              key: const Key('partial-note'), style: t.caption1.copyWith(color: CupertinoColors.systemOrange)),
+              key: const Key('partial-note'), style: t.caption1.copyWith(color: Brand.warning)),
         ),
       const SizedBox(height: 4),
       LayoutBuilder(builder: (context, c) {
@@ -402,7 +402,7 @@ class _SeekBarState extends State<SeekBar> {
                   position: widget.position,
                   selection: sel,
                   accent: strong,
-                  select: CupertinoColors.systemBlue,
+                  select: Brand.working,
                 ),
               ),
               if (dubEnd != null)
@@ -411,9 +411,9 @@ class _SeekBarState extends State<SeekBar> {
                   left: _x(dubEnd, w) - 1,
                   top: 6,
                   bottom: 6,
-                  child: const MacosTooltip(
+                  child: MacosTooltip(
                     message: 'The dub ends here',
-                    child: SizedBox(width: 3, child: ColoredBox(color: CupertinoColors.systemOrange)),
+                    child: SizedBox(width: 3, child: ColoredBox(color: Brand.warning)),
                   ),
                 ),
               if (_hover case (final x, final text))
@@ -474,7 +474,7 @@ class _TicksPainter extends CustomPainter {
       canvas.save();
       canvas.clipRect(Rect.fromLTRB(from, mid - 2, size.width, mid + 2));
       final p = Paint()
-        ..color = CupertinoColors.systemOrange.withValues(alpha: 0.6)
+        ..color = Brand.warning.withValues(alpha: 0.6)
         ..strokeWidth = 1.5;
       for (var i = from - 8; i < size.width; i += 5) {
         canvas.drawLine(Offset(i, mid + 2), Offset(i + 6, mid - 2), p);
@@ -485,12 +485,12 @@ class _TicksPainter extends CustomPainter {
       ..color = plain
       ..strokeWidth = 1;
     final pFix = Paint()
-      ..color = CupertinoColors.systemBlue
+      ..color = Brand.working
       ..strokeWidth = 1.5;
     final pMark = Paint()
       ..color = strong
       ..strokeWidth = 2;
-    final pHint = Paint()..color = CupertinoColors.systemGrey;
+    final pHint = Paint()..color = Brand.grey;
     for (final (s, kind, hint) in ticks) {
       final tx = x(s);
       switch (kind) {

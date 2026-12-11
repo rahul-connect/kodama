@@ -47,7 +47,7 @@ Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
             key: const Key('llm-choice'),
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: theme.canvasColor,
+              color: theme.brightness.isDark ? Brand.darkCard : theme.canvasColor, // raised on dark
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: theme.dividerColor),
               boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 24, offset: Offset(0, 8))],
@@ -95,7 +95,7 @@ Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
                   Expanded(
                     child: Text(
                       'Settings → AI services can decide this for every dub.',
-                      style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+                      style: t.caption1.copyWith(color: Brand.grey),
                     ),
                   ),
                   TextBtn(
@@ -194,7 +194,7 @@ class _ExplainState extends State<_Explain> {
                                     'paths removed.'
                                 : 'No language model could explain it, so this is the plain message.',
                             key: const Key('explain-source'),
-                            style: t.caption1.copyWith(color: CupertinoColors.systemGrey),
+                            style: t.caption1.copyWith(color: Brand.grey),
                           ),
                           if (e.sent.isNotEmpty) ...[
                             TextBtn(

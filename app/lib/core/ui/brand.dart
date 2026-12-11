@@ -18,12 +18,54 @@ abstract final class Brand {
   static const paper = Color(0xFFF3ECE2);
   static const inkRaised = Color(0xFF1E2537); // cards on ink
 
+  // ------------------------------------------------------------------ design tokens
+  // Every colour that differs between light and dark comes from here. The light values are exactly what the app
+  // used before the dark theme (the system colours' light variants); dark values are tuned for ink (WCAG AA on cards).
+  /// Set by [BrandBrightness] (the app's builder) from the theme in use: System follows macOS, or the user's choice.
+  static bool isDark = false;
+
+  static Color _t(Color light, Color dark) => isDark ? dark : light;
+
+  /// Surfaces (dark): window background, the sidebar a little darker, cards a little lighter, borders lighter again.
+  static const darkCanvas = ink;
+  static const darkSidebar = Color(0xFF0E1320);
+  static const darkCard = inkRaised;
+  static const darkBorder = Color(0xFF2F3850);
+  static const darkText = paper;
+  static const darkSecondary = Color(0xFFA9B0BF);
+
+  /// Grey text and icons for normal states (secondary text).
+  static Color get grey => _t(const Color(0xFF8E8E93), darkSecondary);
+
+  /// Thin borders and dividers.
+  static Color get border => _t(const Color(0x1F000000), darkBorder);
+
+  /// Text fields: macos_ui's own look in light; on dark a field a little darker than the window with a light border,
+  /// and a placeholder that can be read (macos_ui's is 25 % white).
+  static BoxDecoration get field => isDark
+      ? BoxDecoration(color: darkSidebar, border: Border.all(color: darkBorder), borderRadius: BorderRadius.circular(7))
+      : kDefaultRoundedBorderDecoration;
+  static TextStyle get placeholder => TextStyle(
+      fontWeight: FontWeight.w400, color: isDark ? const Color(0xFF8C93A3) : CupertinoColors.placeholderText);
+
   // macos_ui's own accent (popup highlights, dialog buttons, switches) is graphite: neutral, never red.
   static MacosThemeData light() =>
       MacosThemeData.light(accentColor: AccentColor.graphite).copyWith(primaryColor: vermilion);
 
-  static MacosThemeData dark() =>
-      MacosThemeData.dark(accentColor: AccentColor.graphite).copyWith(primaryColor: vermilion, canvasColor: ink);
+  static MacosThemeData dark() {
+    final base = MacosThemeData.dark(accentColor: AccentColor.graphite);
+    return base.copyWith(
+      primaryColor: vermilion,
+      canvasColor: darkCanvas,
+      dividerColor: darkBorder,
+      typography: MacosTypography(color: darkText),
+      iconTheme: base.iconTheme.copyWith(color: darkSecondary),
+      tooltipTheme: base.tooltipTheme.copyWith(
+          decoration: BoxDecoration(color: darkCard, borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: darkBorder)),
+          textStyle: const TextStyle(fontSize: 11, color: darkText)),
+    );
+  }
 
   /// The selected sidebar item: a subtle vermilion tint (opaque, so macos_ui picks dark text on light, light on dark).
   static const sidebarTint = CupertinoDynamicColor.withBrightness(color: Color(0xFFF6DDD7), darkColor: Color(0xFF4A2A26));
@@ -35,20 +77,61 @@ abstract final class Brand {
   static Color strong(BuildContext context) => MacosTheme.of(context).brightness.isDark ? paper : ink;
 
   /// Warnings: orange with an icon.
-  static const warning = CupertinoColors.systemOrange;
+  static Color get warning => _t(const Color(0xFFFF9500), const Color(0xFFFFB45C));
 
   /// Colour rules: blue = working (Dubbing, Waiting), grey = done / nothing to report, green = only the engine's
   /// running dot, orange = warning, red = error / failed, vermilion = brand only (mark, selection, progress bar).
-  static const engineGreen = CupertinoColors.systemGreen;
-  static const working = CupertinoColors.systemBlue;
+  static Color get engineGreen => _t(const Color(0xFF34C759), const Color(0xFF6AD997));
+  static Color get working => _t(const Color(0xFF007AFF), const Color(0xFF82BCFF));
 
   /// A card's background (job tiles, line rows).
   static Color card(BuildContext context) =>
-      MacosTheme.of(context).brightness.isDark ? inkRaised : const Color(0xFFF7F4EF);
+      MacosTheme.of(context).brightness.isDark ? darkCard : const Color(0xFFF7F4EF);
 
-  /// Errors: the system red, always with [errorIcon] and words.
-  static const error = CupertinoColors.systemRed;
+  /// Errors: red, always with [errorIcon] and words.
+  static Color get error => _t(const Color(0xFFFF3B30), const Color(0xFFFF8D85));
   static const errorIcon = CupertinoIcons.exclamationmark_triangle_fill;
+}
+
+/// Puts the theme's brightness where everything below reads it: [Brand.isDark] (tokens), `MediaQuery`'s platform
+/// brightness and the Cupertino theme (so system colours resolve to the app's choice, not only macOS's). When the
+/// brightness changes (Settings → Appearance, or macOS with System) every widget below is rebuilt, also those that
+/// read a token without depending on the theme.
+class BrandBrightness extends StatefulWidget {
+  const BrandBrightness({super.key, required this.child});
+
+  final Widget child;
+
+  /// Called after each brightness change (main.dart hands it to the native window).
+  static void Function(bool dark)? onChange;
+
+  @override
+  State<BrandBrightness> createState() => _BrandBrightnessState();
+}
+
+class _BrandBrightnessState extends State<BrandBrightness> {
+  Brightness? _last;
+
+  static void _rebuild(Element e) {
+    e.markNeedsBuild();
+    e.visitChildren(_rebuild);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = MacosTheme.of(context).brightness;
+    Brand.isDark = b.isDark;
+    if (_last != null && _last != b) (context as Element).visitChildren(_rebuild);
+    if (_last != b) {
+      final dark = b.isDark;
+      WidgetsBinding.instance.addPostFrameCallback((_) => BrandBrightness.onChange?.call(dark));
+    }
+    _last = b;
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(platformBrightness: b),
+      child: CupertinoTheme(data: CupertinoThemeData(brightness: b), child: widget.child),
+    );
+  }
 }
 
 /// One error line: ⚠ icon + text (not colour alone).
@@ -91,8 +174,8 @@ class ErrorPanel extends StatelessWidget {
         border: Border.all(color: Brand.error.withValues(alpha: 0.35)),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 1, right: 6),
+        Padding(
+          padding: const EdgeInsets.only(top: 1, right: 6),
           child: MacosIcon(Brand.errorIcon, color: Brand.error, size: 14),
         ),
         Expanded(
@@ -119,10 +202,17 @@ class KodamaMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      SizedBox.square(dimension: size, child: CustomPaint(painter: _MarkPainter()));
+      SizedBox.square(
+          dimension: size,
+          // on dark: the echo of the master icon (vermilion on ink); small sizes get the stronger echo of the small icon
+          child: CustomPaint(painter: _MarkPainter(Brand.isDark && size <= 32 ? const Color(0x99E5482D) : Brand.echo)));
 }
 
 class _MarkPainter extends CustomPainter {
+  _MarkPainter(this.echo);
+
+  final Color echo;
+
   @override
   void paint(Canvas canvas, Size size) {
     final k = size.width / 320;
@@ -141,11 +231,11 @@ class _MarkPainter extends CustomPainter {
         Path()
           ..moveTo(p(199, 378).dx, p(199, 378).dy)
           ..quadraticBezierTo(p(351, 351).dx, p(351, 351).dy, p(378, 199).dx, p(378, 199).dy),
-        stroke(Brand.echo));
+        stroke(echo));
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _MarkPainter oldDelegate) => oldDelegate.echo != echo;
 }
 
 /// A normal / OK state: a small grey check + grey text (colour is kept for problems).

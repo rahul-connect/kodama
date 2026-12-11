@@ -147,7 +147,7 @@ class _VoiceChoiceState extends ConsumerState<VoiceChoice> {
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final dim = CupertinoColors.systemGrey;
+    final dim = Brand.grey;
     final a = _alts;
     final who = widget.character;
     final n = widget.lineIds.length;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kodama/core/ui/app_alert.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,7 +72,7 @@ class _GpuCacheSectionState extends ConsumerState<GpuCacheSection> {
   Future<void> _delete(String p, EnvCache c) async {
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.trash, size: 48),
         title: const Text('Delete the stored GPU setup?'),
         message: Text('This deletes the private Kaggle notebook that holds it (${bytesText(c.bytes ?? 0)}) and turns '
@@ -141,7 +142,7 @@ class _GpuCacheSectionState extends ConsumerState<GpuCacheSection> {
           key: Key('gpu-cache-$p-toggle'),
           value: c.on,
           onChanged: !c.available || deleting ? null : (v) => _set(p, v),
-          label: Text(label, style: t.body.copyWith(color: c.available ? null : CupertinoColors.systemGrey)),
+          label: Text(label, style: t.body.copyWith(color: c.available ? null : Brand.grey)),
         ),
         const SizedBox(height: 3),
         Text(note, key: Key('gpu-cache-$p-note'), style: t.caption1),

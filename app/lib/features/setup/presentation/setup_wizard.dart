@@ -205,7 +205,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                         key: Key('step-$i'),
                         style: t.body.copyWith(
                           fontWeight: i == _step ? FontWeight.w700 : FontWeight.w400,
-                          color: i == _step ? null : CupertinoColors.systemGrey,
+                          color: i == _step ? null : Brand.grey,
                         ),
                       ),
                   ],
@@ -312,7 +312,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
                     CheckLevel.blocker => Brand.errorIcon,
                   },
                   color: switch (level) {
-                    CheckLevel.ok => CupertinoColors.systemGrey,
+                    CheckLevel.ok => Brand.grey,
                     CheckLevel.warning => Brand.warning,
                     CheckLevel.blocker => Brand.error,
                   },
@@ -383,7 +383,7 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
             key: const Key('local-not-offered'),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const MacosIcon(CupertinoIcons.info_circle, size: 14, color: CupertinoColors.systemGrey),
+              MacosIcon(CupertinoIcons.info_circle, size: 14, color: Brand.grey),
               const SizedBox(width: 6),
               Expanded(child: Text(rec.localReason!, style: t.caption1)),
             ],
@@ -552,7 +552,7 @@ class _PlanCard extends StatelessWidget {
             children: [
               MacosIcon(
                 selected ? CupertinoIcons.largecircle_fill_circle : CupertinoIcons.circle,
-                color: selected ? accent : CupertinoColors.systemGrey,
+                color: selected ? accent : Brand.grey,
                 size: 18,
               ),
               const SizedBox(width: 10),
@@ -567,7 +567,7 @@ class _PlanCard extends StatelessWidget {
                           const SizedBox(width: 8),
                           Badge(
                             'Suggested for this ${Platform.isWindows ? 'PC' : 'Mac'}',
-                            CupertinoColors.systemGrey,
+                            Brand.grey,
                             key: Key('suggested-${plan.id}'),
                           ),
                         ],
@@ -577,7 +577,7 @@ class _PlanCard extends StatelessWidget {
                     Text(plan.summary, style: t.body),
                     const SizedBox(height: 4),
                     Text('Needs: ${plan.needs.join(' · ')}', style: t.caption1),
-                    if (note != null) Text(note!, style: t.caption1.copyWith(color: CupertinoColors.systemGrey)),
+                    if (note != null) Text(note!, style: t.caption1.copyWith(color: Brand.grey)),
                   ],
                 ),
               ),

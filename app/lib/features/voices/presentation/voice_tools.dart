@@ -268,7 +268,7 @@ class _VoiceToolsState extends ConsumerState<VoiceTools> {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(width: 220, child: MacosTextField(key: const Key('rename-field'), controller: _rename)),
+            SizedBox(width: 220, child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: const Key('rename-field'), controller: _rename)),
             AppButton(
               key: const Key('rename-save'),
               controlSize: ControlSize.regular,

@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:kodama/core/ui/app_alert.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:kodama/core/ui/app_button.dart';
@@ -23,10 +24,10 @@ class KeyBadge extends ConsumerWidget {
     final sources = ref.watch(keyHandoverProvider);
     final src = sources.value?[name];
     final (label, color) = switch (src) {
-      'app' => (PlatformWords.keyStore, CupertinoColors.systemGrey),
-      'env' => ('.env', CupertinoColors.systemGrey),
-      _ when sources.value == null => ('…', CupertinoColors.systemGrey),
-      _ => ('Missing', CupertinoColors.systemOrange),
+      'app' => (PlatformWords.keyStore, Brand.grey),
+      'env' => ('.env', Brand.grey),
+      _ when sources.value == null => ('…', Brand.grey),
+      _ => ('Missing', Brand.warning),
     };
     return Badge(label, color, key: Key('badge-$name'));
   }
@@ -157,7 +158,7 @@ class KeyRow extends ConsumerWidget {
     final t = MacosTheme.of(context).typography;
     final src = ref.watch(keyHandoverProvider).value?[name];
     final label = Text('${KeysStore.labels[name]!}${optional ? ' (optional)' : ''}', style: t.body);
-    final field = MacosTextField(
+    final field = MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, 
       key: Key('key-$name'),
       controller: controller,
       obscureText: true,
@@ -308,7 +309,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
   Future<void> _signOut() async {
     final ok = await showMacosAlertDialog<bool>(
       context: context,
-      builder: (ctx) => MacosAlertDialog(
+      builder: (ctx) => AppAlertDialog(
         appIcon: const MacosIcon(CupertinoIcons.person_crop_circle_badge_xmark, size: 48),
         title: const Text('Sign out of Colab?'),
         message: const Text('Jobs can no longer run on your Colab until you sign in again. '
@@ -377,7 +378,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
             style: t.caption1),
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SizedBox(width: 300, child: MacosTextField(key: const Key('colab-code'), controller: _code, placeholder: 'code')),
+          SizedBox(width: 300, child: MacosTextField(decoration: Brand.field, placeholderStyle: Brand.placeholder, key: const Key('colab-code'), controller: _code, placeholder: 'code')),
           AppButton(
             key: const Key('colab-code-ok'),
             controlSize: ControlSize.regular,
