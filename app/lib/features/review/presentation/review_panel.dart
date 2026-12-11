@@ -80,7 +80,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   final _expandedKey = GlobalKey();
   String _query = '';
 
-  /// `all`, `marked`, `ai` or `char:<name>`.
+  /// `all`, `marked`, `fixed`, `ai` or `char:<name>`.
   String _filter = 'all';
   DateTime _userScrolled = DateTime.fromMillisecondsSinceEpoch(0);
   final _askSession = AskSession();
@@ -120,6 +120,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
       for (final l in s.lines.lines)
         if (switch (_filter) {
               'marked' => marks.contains(l.id),
+              'fixed' => l.fixed,
               'ai' => s.isFlagged(l),
               final f when f.startsWith('char:') => (s.view(l).character ?? 'Unknown') == f.substring(5),
               _ => true,
@@ -133,11 +134,11 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
   }
 
   /// Keep the current line in view (not while the user has just scrolled the list by hand).
-  void _follow() {
+  void _follow({int? force}) {
     if (!mounted || !_scroll.hasClients || _tab != PanelTab.lines) return;
-    if (DateTime.now().difference(_userScrolled) < const Duration(seconds: 4)) return;
+    if (force == null && DateTime.now().difference(_userScrolled) < const Duration(seconds: 4)) return;
     final shown = _shown(widget.state, ref.read(marksProvider(widget.jobId)));
-    final i = shown.indexWhere((l) => l.id == widget.current);
+    final i = shown.indexWhere((l) => l.id == (force ?? widget.current));
     if (i < 0) return;
     const h = ReviewPanel.rowHeight;
     final ei = _expanded == null ? -1 : shown.indexWhere((l) => l.id == _expanded);
@@ -209,7 +210,20 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           child: switch (_tab) {
             PanelTab.lines => _lines(context, s, c, h),
             PanelTab.ask => AskKodamaTab(jobId: widget.jobId, state: s, session: _askSession, atS: widget.atS),
-            PanelTab.fixes => FixesTab(state: s, busy: widget.busy, controller: c, onJump: widget.onJump),
+            PanelTab.fixes => FixesTab(
+                state: s,
+                busy: widget.busy,
+                controller: c,
+                onJump: widget.onJump,
+                onPlayLine: widget.onPlayLine,
+                onEdit: (l) => setState(() {
+                  _tab = PanelTab.lines;
+                  _expanded = _editing = l.id;
+                  _fixMenu = null;
+                  widget.onJump(l);
+                  WidgetsBinding.instance.addPostFrameCallback((_) => _follow(force: l.id));
+                }),
+              ),
           },
         ),
       ]);
@@ -225,6 +239,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     final filters = <String, String>{
       'all': 'All lines (${s.lines.lines.length})',
       'marked': 'Marked (${marks.length})',
+      'fixed': 'Fixed (${s.lines.lines.where((l) => l.fixed).length})',
       if (s.flaggedCount > 0 || _filter == 'ai') 'ai': 'AI suggests checking (${s.flaggedCount})',
       for (final ch in chars) 'char:$ch': ch,
     };
@@ -233,6 +248,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
         constraints: BoxConstraints(maxHeight: (h * 0.22).clamp(44.0, 160.0)),
         child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (s.clarity case final cl? when cl.proposals.isNotEmpty) ShortenedNotice(count: cl.proposals.length, controller: c),
             SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
             if (s.lines.improve != null)
               ImproveNotice(
@@ -510,6 +526,14 @@ class _LineRow extends StatelessWidget {
                 message: 'Not dubbed yet',
                 child: Icon(CupertinoIcons.hourglass, key: Key('notdubbed-${l.id}'), size: 12, color: Brand.warning),
               ),
+            if (l.fixed && !l.pending)
+              MacosTooltip(
+                message: 'Fixed · ${l.versions} earlier version${l.versions == 1 ? '' : 's'}',
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: FixedIcon(key: Key('fixed-${l.id}')),
+                ),
+              ),
             if (l.pending)
               MacosTooltip(
                 message: 'Fix waiting',
@@ -614,7 +638,17 @@ class _LineRow extends StatelessWidget {
               ]),
             ]),
           ),
-          if (fixMenu) _FixMenu(line: l, original: original, preselect: null, onPick: onFixMenu),
+          if (fixMenu)
+            _FixMenu(
+              line: l,
+              original: original,
+              preselect: null,
+              onPick: onFixMenu,
+              onSuggested: (f) {
+                controller.addFixes({l.id: LineFix.fromChange(f.fields)});
+                onFix(); // closes the menu: the fix is in Fixes now
+              },
+            ),
           if (versionsOpen) LineVersions(jobId: jobId, line: l),
           if (editing)
             _Editor(key: Key('editor-${l.id}'), line: l, original: original, state: state, controller: controller, onDone: onDone),
@@ -759,12 +793,24 @@ class _SpeakerNoticeState extends State<SpeakerNotice> {
 
 /// The Fixes tab: every pending fix (click one to go there), the estimate and Apply / Undo / Discard.
 class FixesTab extends StatelessWidget {
-  const FixesTab({super.key, required this.state, required this.busy, required this.controller, required this.onJump});
+  const FixesTab({
+    super.key,
+    required this.state,
+    required this.busy,
+    required this.controller,
+    required this.onJump,
+    required this.onPlayLine,
+    required this.onEdit,
+  });
 
   final ReviewState state;
   final bool busy;
   final Review controller;
   final ValueChanged<ReviewLine> onJump;
+  final void Function(ReviewLine line, {required bool original}) onPlayLine;
+
+  /// Open the line's editor in Lines.
+  final ValueChanged<ReviewLine> onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -832,6 +878,35 @@ class FixesTab extends StatelessWidget {
                       who: s.view(l).character,
                       what: _what(l, s.view(l), s),
                       onTap: () => onJump(l),
+                      actions: [
+                        TextBtn(
+                          key: Key('fixrow-orig-$id'),
+                          icon: CupertinoIcons.play_fill,
+                          label: 'Original',
+                          onPressed: () => onPlayLine(l, original: true),
+                        ),
+                        if (!l.skip && !l.failed)
+                          TextBtn(
+                            key: Key('fixrow-dub-$id'),
+                            icon: CupertinoIcons.play_fill,
+                            label: 'Current dub',
+                            onPressed: () => onPlayLine(l, original: false),
+                          ),
+                        TextBtn(
+                          key: Key('fixrow-edit-$id'),
+                          icon: CupertinoIcons.pencil,
+                          label: 'Edit',
+                          onPressed: () => onEdit(l),
+                        ),
+                        if (s.fixes.containsKey(id))
+                          IconBtn(
+                            key: Key('fixrow-remove-$id'),
+                            icon: CupertinoIcons.xmark,
+                            tooltip: 'Remove this fix',
+                            controlSize: ControlSize.small,
+                            onPressed: () => controller.removeFix(id),
+                          ),
+                      ],
                     ),
               ]),
       ),
@@ -839,16 +914,25 @@ class FixesTab extends StatelessWidget {
     ]);
   }
 
+  /// What will change, e.g. `Wrong words → "See you later, Haru."` · `Cut off → more time, new take`.
   static String _what(ReviewLine o, ReviewLine v, ReviewState s) {
     final f = s.fixes[o.id];
+    final take = [
+      if (f?.moreRoom == true) 'more time',
+      if (f?.newTake == true) 'new take',
+      if (f?.strongerEmotion == true) 'stronger emotion',
+      if (f?.emotionFrom != null) 'emotion like line ${f!.emotionFrom}',
+    ];
     final parts = <String>[
-      if (f?.dubText != null) '"${v.dubText}"',
+      if (f?.dubText != null) 'Wrong words → "${v.dubText}"',
       if (f?.character != null || (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
-        'voice of ${v.character ?? 'Unknown'}',
-      if (f?.skip == true) 'keep the original voice',
-      if (f?.skip == false) 'dub again',
-      if (f?.emotion != null) 'sound ${f!.emotion}',
-      if (v.take != null && (f?.hasTake ?? false)) v.take!.text,
+        'Wrong voice → ${v.character ?? 'Unknown'}',
+      if (f?.skip == true) 'Keep the original voice',
+      if (f?.skip == false) 'Dub again',
+      if (f?.emotion != null) 'Emotion → ${f!.emotion}',
+      if (take.isNotEmpty) '${f?.moreRoom == true ? 'Cut off' : 'Re-dub'} → ${take.join(', ')}',
+      if (f?.lowerOriginal == true) 'Japanese heard → lower the original voice',
+      if (f?.lowerOriginal == false) 'Original voice back to normal',
     ];
     if (parts.isEmpty) parts.add(o.pending ? 'saved fix, not re-dubbed yet' : 'a name in this line sounds different');
     return parts.join(' · ');
@@ -856,11 +940,14 @@ class FixesTab extends StatelessWidget {
 }
 
 class _FixRow extends StatelessWidget {
-  const _FixRow({super.key, this.time, this.who, required this.what, required this.onTap});
+  const _FixRow({super.key, this.time, this.who, required this.what, required this.onTap, this.actions = const []});
 
   final String? time, who;
   final String what;
   final VoidCallback? onTap;
+
+  /// Play original / current dub, Edit, Remove: on their own line under the text, so a narrow panel never overflows.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -875,25 +962,32 @@ class _FixRow extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: MacosTheme.of(context).dividerColor.withValues(alpha: 0.5), width: 0.5)),
           ),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 2, right: 6),
-              child: Icon(CupertinoIcons.pencil, size: 12, color: Brand.working),
-            ),
-            if (time != null)
-              SizedBox(
-                width: 40,
-                child: Text(time!,
-                    style: t.caption1.copyWith(
-                        color: CupertinoColors.systemGrey, fontFeatures: const [FontFeature.tabularFigures()])),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2, right: 6),
+                child: Icon(CupertinoIcons.pencil, size: 12, color: Brand.working),
               ),
-            if (who != null)
-              SizedBox(
-                width: 78,
-                child: Text(who!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+              if (time != null)
+                SizedBox(
+                  width: 40,
+                  child: Text(time!,
+                      style: t.caption1.copyWith(
+                          color: CupertinoColors.systemGrey, fontFeatures: const [FontFeature.tabularFigures()])),
+                ),
+              if (who != null)
+                SizedBox(
+                  width: 78,
+                  child: Text(who!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+                ),
+              Expanded(child: Text(what, style: t.caption1)),
+            ]),
+            if (actions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 18, top: 4),
+                child: Wrap(spacing: 4, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
               ),
-            Expanded(child: Text(what, style: t.caption1)),
           ]),
         ),
       ),
@@ -979,17 +1073,21 @@ class _ApplyBar extends StatelessWidget {
 
 /// "Fix…" of one line: the quick fixes, the editor, "Describe the problem…".
 class _FixMenu extends StatelessWidget {
-  const _FixMenu({required this.line, required this.original, required this.preselect, required this.onPick});
+  const _FixMenu(
+      {required this.line, required this.original, required this.preselect, required this.onPick, required this.onSuggested});
 
   final ReviewLine line, original;
   final String? preselect;
   final ValueChanged<String> onPick;
+  final ValueChanged<SuggestedFix> onSuggested;
 
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
-    final notes = aiNotes(original);
-    final chosen = preselect ?? aiFix(original);
+    final problems = problemsLine(original);
+    final suggested = original.suggestedFix;
+    // nothing preselected unless it is what the engine suggests
+    final chosen = preselect ?? suggested?.quickKind;
     Widget b(String key, String label) => AppButton(
           key: Key('fixmenu-${line.id}-$key'),
           controlSize: ControlSize.small,
@@ -1001,12 +1099,22 @@ class _FixMenu extends StatelessWidget {
       key: Key('fixmenu-${line.id}'),
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final (i, n) in notes.indexed)
+        if (problems != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 3),
-            child: Text(n, key: Key('ainote-${line.id}-$i'), style: t.caption1),
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(problems, key: Key('problems-${line.id}'), style: t.caption1),
           ),
-        if (notes.isNotEmpty) const SizedBox(height: 3),
+        if (suggested != null && suggested.label.isNotEmpty && !line.pending)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: AppButton(
+              key: Key('suggested-${line.id}'),
+              controlSize: ControlSize.small,
+              icon: CupertinoIcons.plus,
+              onPressed: () => onSuggested(suggested),
+              child: Text(suggested.label),
+            ),
+          ),
         Text('Fix line ${line.id}', key: Key('fix-title-${line.id}'), style: t.headline),
         const SizedBox(height: 2),
         Text("What's wrong?", style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
@@ -1146,6 +1254,58 @@ final improveEstimateProvider = FutureProvider.autoDispose.family<ImproveOffer?,
 
 /// M7e: "Improve n lines with the best model?" — lines a lower-grade model wrote while the best one was busy, offered
 /// once a better model answers again; a re-dub of only those lines, never by itself.
+/// "Fixed": a small grey pencil with a check (a line that was re-dubbed or reverted).
+class FixedIcon extends StatelessWidget {
+  const FixedIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const grey = CupertinoColors.systemGrey;
+    return const SizedBox(
+      width: 14,
+      height: 13,
+      child: Stack(children: [
+        Positioned(left: 0, top: 0, child: Icon(CupertinoIcons.pencil, size: 11, color: grey)),
+        Positioned(right: 0, bottom: 0, child: Icon(CupertinoIcons.checkmark_alt, size: 8, color: grey)),
+      ]),
+    );
+  }
+}
+
+/// Older dubs: "n lines were shortened too much. Rewrite them?" (once per job): Rewrite adds the engine's proposals to
+/// Fixes (nothing runs until Apply fixes); Dismiss hides it for this job.
+class ShortenedNotice extends StatelessWidget {
+  const ShortenedNotice({super.key, required this.count, required this.controller});
+
+  final int count;
+  final Review controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return Container(
+      key: const Key('shortened-offer'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: Brand.card(context), borderRadius: Btn.radius),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('$count line${count == 1 ? ' was' : 's were'} shortened too much. Rewrite ${count == 1 ? 'it' : 'them'}?',
+            key: const Key('shortened-text'), style: t.caption1),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          AppButton(
+            key: const Key('shortened-rewrite'),
+            controlSize: ControlSize.small,
+            onPressed: controller.rewriteShortened,
+            child: const Text('Rewrite'),
+          ),
+          TextBtn(key: const Key('shortened-dismiss'), label: 'Dismiss', onPressed: controller.dismissClarity),
+        ]),
+      ]),
+    );
+  }
+}
+
 class ImproveNotice extends ConsumerStatefulWidget {
   const ImproveNotice({super.key, required this.jobId, required this.offer, required this.onImprove});
 

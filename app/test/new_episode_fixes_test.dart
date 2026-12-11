@@ -17,7 +17,7 @@ String fieldText(WidgetTester tester, String key) =>
     tester.widget<MacosTextField>(find.byKey(Key(key))).controller!.text;
 
 void main() {
-  testWidgets('AI flags: none in the list; Fix this line says what the AI noticed and preselects the fix', (tester) async {
+  testWidgets('AI flags: none in the list; Fix this line says the problems in one line and offers the suggested fix', (tester) async {
     final api = demoApi();
     await pumpReview(tester, api);
     expect(find.textContaining('Possible problem'), findsNothing);
@@ -25,25 +25,34 @@ void main() {
     expect(find.text('Refine'), findsNothing); // the fix flow is called Fix
     expect(find.text('Fix…'), findsNothing);
 
-    // line 2: words, timing, voice; "Wrong words" preselected
+    // line 2: the checks it still fails, in ONE short line; the engine's suggested fix as one button
     await tapKey(tester, 'fix-2');
-    expect(text(tester, 'ainote-2-0'), "The AI thinks the words may be unclear — heard 'Four times, Erky.'");
-    expect(find.text('The AI thinks the line may start or end at the wrong moment.'), findsOneWidget);
-    expect(find.text('The AI thinks the voice may not sound like Ippo.'), findsOneWidget); // two checks, one note
-    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_words'))).secondary, isFalse);
-    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-wrong_voice'))).secondary, isTrue);
+    expect(text(tester, 'problems-2'),
+        "Possible problems: unclear words (heard 'Four times, Erky.') · starts or ends at the wrong moment");
+    expect(find.textContaining('The AI thinks'), findsNothing);
+    expect(find.text('Re-dub with more time'), findsOneWidget);
+    // the chips stay; only the one matching the suggested fix is preselected
+    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-2-cut_off'))).secondary, isFalse);
+    for (final k in ['wrong_words', 'wrong_voice', 'too_fast', 'wrong_emotion']) {
+      expect(tester.widget<AppButton>(find.byKey(Key('fixmenu-2-$k'))).secondary, isTrue, reason: k);
+    }
     await tapKey(tester, 'fixmenu-2-wrong_words');
     expect(find.text('Fix · Wrong words · line 2'), findsOneWidget);
     await tapKey(tester, 'quick-cancel');
 
-    // line 3: too long → "Too fast" preselected
-    await tapKey(tester, 'fix-3');
-    expect(tester.widget<AppButton>(find.byKey(const Key('fixmenu-3-too_fast'))).secondary, isFalse);
-    await tapKey(tester, 'fix-3');
+    // the suggested fix goes to Fixes as it is (new take + more time), nothing runs
+    await tapKey(tester, 'fix-2');
+    await tapKey(tester, 'suggested-2');
+    expect(find.byKey(const Key('fixmenu-2')), findsNothing);
+    await tab(tester, 'fixes');
+    expect(find.text('Cut off → more time, new take'), findsOneWidget);
+    expect(api.redubs, isEmpty);
+    await tab(tester, 'lines');
 
-    // line 1: only a minor hint → the AI noticed nothing worth saying, nothing preselected
+    // line 1: only a minor hint → no problem line, no suggested fix, nothing preselected
     await tapKey(tester, 'fix-1');
-    expect(find.byKey(const Key('ainote-1-0')), findsNothing);
+    expect(find.byKey(const Key('problems-1')), findsNothing);
+    expect(find.byKey(const Key('suggested-1')), findsNothing);
     for (final k in ['wrong_voice', 'wrong_words', 'too_fast', 'cut_off', 'wrong_emotion']) {
       expect(tester.widget<AppButton>(find.byKey(Key('fixmenu-1-$k'))).secondary, isTrue, reason: k);
     }
@@ -84,7 +93,7 @@ void main() {
     expect(find.textContaining('Possible problem'), findsNothing);
     await tapKey(tester, 'aihint-2');
     expect(find.byKey(const Key('fixmenu-2')), findsOneWidget);
-    expect(find.byKey(const Key('ainote-2-0')), findsOneWidget);
+    expect(find.byKey(const Key('problems-2')), findsOneWidget);
   });
 
   testWidgets('Fix… menu: every quick fix, the editor, and Ask Kodama prefilled with the line\'s time', (tester) async {

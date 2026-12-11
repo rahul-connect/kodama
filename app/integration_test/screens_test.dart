@@ -284,6 +284,38 @@ void main() {
     });
   }
 
+  // Dub quality (run with --plain-name "dub quality screens"): the line row (Fixed marker, one problem line, the
+  // suggested fix) and the Fixes tab items (what changes, play, edit, remove), at 1000×680 light and dark
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('dub quality screens: $label', (tester) async {
+      final api = demoApi();
+      final router = await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
+      await tester.pumpAndSettle();
+      router.go('/review/j_done');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('jump-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-2')));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_quality_row');
+      await tester.tap(find.byKey(const Key('suggested-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('jump-4')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fix-4')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fixmenu-4-edit')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('edit-text')), 'See you later, Haru.');
+      await tester.tap(find.byKey(const Key('edit-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-fixes')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await capture(tester, '${label}_quality_fixes');
+    });
+  }
+
   testWidgets('screens: whole settings page at the minimum width', (tester) async {
     final router = await pumpApp(tester, Size(AppWindow.minSize.width, 2200));
     router.go('/settings');

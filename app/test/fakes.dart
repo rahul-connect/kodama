@@ -550,7 +550,7 @@ class FakeEngineApi implements EngineApi {
     patches.add(changes);
     for (final c in changes) {
       final l = lineJson.firstWhere((x) => x['id'] == c['id']);
-      const takeKeys = {'new_take', 'stronger_emotion', 'emotion_from', 'more_room'};
+      const takeKeys = {'new_take', 'stronger_emotion', 'emotion_from', 'more_room', 'lower_original'};
       for (final e in c.entries.where((e) => e.key != 'id')) {
         if (takeKeys.contains(e.key)) {
           l['take'] = {...((l['take'] as Map?) ?? const {}), e.key: e.value};
@@ -642,6 +642,19 @@ class FakeEngineApi implements EngineApi {
   Future<Uint8List> versionAudio(String id, int line, int version) async {
     quick.add('audio $line v$version');
     return Uint8List.fromList([82, 73, 70, 70]);
+  }
+
+  /// Dub quality: what POST /clarity answers (null: an error, e.g. no language model), and how often it was asked.
+  Map<String, dynamic>? clarityJson = {'checked': 4, 'requests': 0, 'model': null, 'lines': <Object>[]};
+  int clarityCalls = 0;
+
+  @override
+  Future<ClarityCheck> clarity(String id, {List<int>? lineIds}) async {
+    clarityCalls++;
+    calls.add('clarity $id');
+    final j = clarityJson;
+    if (j == null) throw const ApiError('llm_unavailable', 'No language model answered.', 'Try again later.');
+    return ClarityCheck.fromJson(j);
   }
 
   @override
@@ -877,10 +890,15 @@ List<Map<String, dynamic>> demoLines() => [
       {'id': 2, 'start': 5.1, 'end': 6.4, 'sub_text': 'F-F-Four times.', 'dub_text': 'F-F-Four times, Aoki.',
        'character': 'Ippo', 'emotion': 'nervous', 'skip': false,
        'flags': ['wrong_words', 'timing', 'weak_voice_match', 'voice_mismatch'], 'hints': ['inconsistent_voice'],
-       'warnings': <String>[], 'heard': 'Four times, Erky.', 'versions': 1},
+       'warnings': <String>[], 'heard': 'Four times, Erky.', 'versions': 1,
+       'checks': ['wrong_words', 'timing'], 'retakes': 2,
+       'suggested_fix': {'kind': 'redub_more_time', 'label': 'Re-dub with more time',
+                         'fields': {'new_take': true, 'more_room': true}}},
       {'id': 3, 'start': 12.0, 'end': 14.5, 'sub_text': 'Now, choose one.', 'dub_text': 'Now, choose one.',
        'character': 'Kamogawa', 'emotion': 'calm', 'skip': false, 'flags': ['too_long'],
-       'warnings': ['needs rewrite: too long'], 'heard': null},
+       'warnings': ['needs rewrite: too long'], 'heard': null, 'checks': ['too_long'],
+       'suggested_fix': {'kind': 'redub_more_time', 'label': 'Re-dub with more time',
+                         'fields': {'new_take': true, 'more_room': true}}},
       {'id': 4, 'start': 50.0, 'end': 52.0, 'sub_text': 'Ryuhei Sawamura?', 'dub_text': 'Sawamura…?',
        'character': 'Aoki', 'emotion': 'thoughtful', 'skip': false, 'flags': <String>[], 'warnings': <String>[],
        'heard': null},

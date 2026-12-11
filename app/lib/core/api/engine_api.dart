@@ -122,6 +122,9 @@ abstract class EngineApi {
   /// That version's settings become the line's pending fix → the lines.
   Future<LinesInfo> revertLine(String id, int line, int version);
 
+  /// Dub quality: the clarity check on a job's script + proposed rewrites (no GPU, nothing saved).
+  Future<ClarityCheck> clarity(String id, {List<int>? lineIds});
+
   // M6: series and the voice library
   Future<List<SeriesInfo>> listSeries();
   Future<SeriesGuess> guessSeries(String file);
@@ -393,6 +396,12 @@ class HttpEngineApi implements EngineApi {
       () => _dio.get<List<int>>('/jobs/$id/lines/$line/versions/$version/audio',
           options: Options(responseType: ResponseType.bytes)),
       (d) => Uint8List.fromList(d as List<int>));
+
+  @override
+  Future<ClarityCheck> clarity(String id, {List<int>? lineIds}) => _call(
+      () => _dio.post('/jobs/$id/clarity',
+          data: {'line_ids': ?lineIds}, options: Options(receiveTimeout: const Duration(minutes: 2))),
+      (d) => ClarityCheck.fromJson(_map(d)));
 
   @override
   Future<LinesInfo> revertLine(String id, int line, int version) =>

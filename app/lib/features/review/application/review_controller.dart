@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/prefs/app_prefs.dart';
 import '../../queue/application/queue_controller.dart';
 
 part 'review_controller.g.dart';
@@ -19,16 +20,18 @@ class LineFix {
     this.strongerEmotion,
     this.emotionFrom,
     this.moreRoom,
+    this.lowerOriginal,
   });
 
   final String? dubText, character, emotion;
-  final bool? skip, newTake, strongerEmotion, moreRoom;
+  final bool? skip, newTake, strongerEmotion, moreRoom, lowerOriginal;
   final int? emotionFrom;
 
   bool get isEmpty =>
       dubText == null && character == null && skip == null && emotion == null && !hasTake;
 
-  bool get hasTake => newTake != null || strongerEmotion != null || emotionFrom != null || moreRoom != null;
+  bool get hasTake =>
+      newTake != null || strongerEmotion != null || emotionFrom != null || moreRoom != null || lowerOriginal != null;
 
   /// [o]'s fields win where set.
   LineFix merge(LineFix o) => LineFix(
@@ -40,6 +43,7 @@ class LineFix {
         strongerEmotion: o.strongerEmotion ?? strongerEmotion,
         emotionFrom: o.emotionFrom ?? emotionFrom,
         moreRoom: o.moreRoom ?? moreRoom,
+        lowerOriginal: o.lowerOriginal ?? lowerOriginal,
       );
 
   /// Only the text / voice / keep-original part (the line editor's fields) replaced by [o]'s.
@@ -52,6 +56,7 @@ class LineFix {
         strongerEmotion: strongerEmotion,
         emotionFrom: emotionFrom,
         moreRoom: moreRoom,
+        lowerOriginal: lowerOriginal,
       );
 
   factory LineFix.fromChange(Map<String, Object?> c) => LineFix(
@@ -63,6 +68,7 @@ class LineFix {
         strongerEmotion: c['stronger_emotion'] as bool?,
         emotionFrom: c['emotion_from'] as int?,
         moreRoom: c['more_room'] as bool?,
+        lowerOriginal: c['lower_original'] as bool?,
       );
 
   Map<String, Object?> toJson(int id) => {
@@ -75,6 +81,7 @@ class LineFix {
         'stronger_emotion': ?strongerEmotion,
         'emotion_from': ?emotionFrom,
         'more_room': ?moreRoom,
+        'lower_original': ?lowerOriginal,
       };
 
   /// The take part as the line will get it.
@@ -85,6 +92,7 @@ class LineFix {
       strongerEmotion: strongerEmotion ?? was?.strongerEmotion ?? false,
       emotionFrom: emotionFrom ?? was?.emotionFrom,
       moreRoom: moreRoom ?? was?.moreRoom ?? false,
+      lowerOriginal: lowerOriginal ?? was?.lowerOriginal ?? false,
     );
   }
 }
@@ -107,7 +115,11 @@ class ReviewState {
     this.undo = const [],
     this.styleFix,
     this.styleLines = const [],
+    this.clarity,
   });
+
+  /// Older dubs: the clarity check run on opening (null: not run, dismissed, or nothing to offer).
+  final ClarityCheck? clarity;
 
   /// M7e Ask Kodama: a new translation style for the series, saved at Apply; [styleLines] re-dub with it.
   final TranslationStyle? styleFix;
@@ -173,6 +185,11 @@ class ReviewState {
       take: f.take(l.take),
       versions: l.versions,
       failed: l.failed,
+      scriptGrade: l.scriptGrade,
+      lowerGrade: l.lowerGrade,
+      checks: l.checks,
+      suggestedFix: l.suggestedFix,
+      retakes: l.retakes,
     );
   }
 
@@ -193,6 +210,8 @@ class ReviewState {
     TranslationStyle? styleFix,
     List<int>? styleLines,
     bool clearStyle = false,
+    ClarityCheck? clarity,
+    bool clearClarity = false,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -208,6 +227,7 @@ class ReviewState {
         undo: undo ?? this.undo,
         styleFix: clearStyle ? null : (styleFix ?? this.styleFix),
         styleLines: clearStyle ? const [] : (styleLines ?? this.styleLines),
+        clarity: clearClarity ? null : (clarity ?? this.clarity),
       );
 
   /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
@@ -239,7 +259,47 @@ class Review extends _$Review {
     final (media, lines, names) = await (api.media(jobId), api.lines(jobId), api.names(jobId)).wait;
     final s = ReviewState(media: media, lines: lines, names: names);
     if (s.redubIds.isNotEmpty) unawaited(Future.microtask(_estimate));
+    if (lines.dubbed && !_clarityDismissed) unawaited(Future.microtask(_checkClarity));
     return s;
+  }
+
+  String get _clarityKey => 'clarity_dismissed_$jobId';
+  bool get _clarityDismissed => ref.read(sharedPrefsProvider).getBool(_clarityKey) ?? false;
+
+  /// Older dubs: lines over-shortened by an earlier script → "n lines were shortened too much. Rewrite them?"
+  /// (one batched language-model request in the engine, no GPU; nothing saved).
+  Future<void> _checkClarity() async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    try {
+      final c = await api.clarity(jobId);
+      final s = _s;
+      if (s != null && c.proposals.isNotEmpty && !_clarityDismissed) state = AsyncData(s.copyWith(clarity: c));
+    } on ApiError {
+      // only an offer: no language model now means no offer
+    }
+  }
+
+  /// "Rewrite": the proposals become pending fixes (nothing runs until Apply fixes); the offer is not shown again.
+  void rewriteShortened() {
+    final c = _s?.clarity;
+    if (c == null) return;
+    addFixes({for (final l in c.proposals) l.id: LineFix(dubText: l.proposal)});
+    dismissClarity();
+  }
+
+  void dismissClarity() {
+    ref.read(sharedPrefsProvider).setBool(_clarityKey, true);
+    final s = _s;
+    if (s != null) state = AsyncData(s.copyWith(clearClarity: true));
+  }
+
+  /// The Fixes tab's ✕: drop this line's pending fix (one Undo step).
+  void removeFix(int id) {
+    final s = _s;
+    if (s == null || !s.fixes.containsKey(id)) return;
+    state = AsyncData(s.copyWith(fixes: {...s.fixes}..remove(id), clearError: true, undo: _pushed(s)));
+    _estimate();
   }
 
   ReviewState? get _s => state.value;
@@ -296,6 +356,7 @@ class Review extends _$Review {
         strongerEmotion: f.strongerEmotion,
         emotionFrom: f.emotionFrom,
         moreRoom: f.moreRoom,
+        lowerOriginal: f.lowerOriginal,
       );
       if (f.isEmpty) {
         fixes.remove(e.key);

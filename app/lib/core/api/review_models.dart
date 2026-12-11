@@ -105,7 +105,23 @@ class ReviewLine {
     this.failed = false,
     this.scriptGrade,
     this.lowerGrade = false,
+    this.checks = const [],
+    this.suggestedFix,
+    this.retakes = 0,
   });
+
+  /// Dub quality: the checks the line still fails after the GPU run (`no_voice`, `wrong_words`, `length`, `timing`,
+  /// `too_long`, `too_short`, `japanese_left`, `shortened`, `name_lost`, `question_lost`).
+  final List<String> checks;
+
+  /// The engine's ONE suggested fix for what still fails (null: none).
+  final SuggestedFix? suggestedFix;
+
+  /// Automatic retakes the GPU made for this line.
+  final int retakes;
+
+  /// Re-dubbed (or reverted) at least once: earlier versions are kept.
+  bool get fixed => versions > 0;
 
   /// M7e: the grade of the model that wrote this line's script; [lowerGrade] when below the best one set up.
   final String? scriptGrade;
@@ -157,14 +173,72 @@ class ReviewLine {
         failed: j['failed'] as bool? ?? false,
         scriptGrade: j['script_grade'] as String?,
         lowerGrade: j['lower_grade'] as bool? ?? false,
+        checks: [for (final c in (j['checks'] as List?) ?? const []) c as String],
+        suggestedFix: j['suggested_fix'] is Map ? SuggestedFix.fromJson((j['suggested_fix'] as Map).cast()) : null,
+        retakes: j['retakes'] as int? ?? 0,
+      );
+}
+
+/// `suggested_fix` of a line: one fix the re-dub flow runs (PATCH [fields], then re-dub).
+class SuggestedFix {
+  const SuggestedFix({required this.kind, required this.label, this.fields = const {}});
+
+  /// redub_more_time | redub_new_text | lower_original | keep_original
+  final String kind;
+  final String label;
+  final Map<String, Object?> fields;
+
+  /// The Fix menu's quick fix that does the same (preselected), or null.
+  String? get quickKind => switch (kind) {
+        'redub_more_time' => 'cut_off',
+        'redub_new_text' => 'wrong_words',
+        'keep_original' => 'keep_original',
+        _ => null,
+      };
+
+  factory SuggestedFix.fromJson(Map<String, dynamic> j) => SuggestedFix(
+        kind: j['kind'] as String? ?? '',
+        label: j['label'] as String? ?? '',
+        fields: ((j['fields'] as Map?) ?? const {}).cast<String, Object?>(),
+      );
+}
+
+/// `POST /v1/jobs/{id}/clarity`: lines whose dub lost meaning, a name or the question, with proposed rewrites.
+class ClarityCheck {
+  const ClarityCheck({this.checked = 0, this.lines = const []});
+
+  final int checked;
+  final List<ClarityLine> lines;
+
+  /// Lines with a proposal (what "Rewrite them?" adds to Fixes).
+  List<ClarityLine> get proposals => [for (final l in lines) if (l.proposal != null) l];
+
+  factory ClarityCheck.fromJson(Map<String, dynamic> j) => ClarityCheck(
+        checked: j['checked'] as int? ?? 0,
+        lines: [for (final l in (j['lines'] as List?) ?? const []) ClarityLine.fromJson((l as Map).cast())],
+      );
+}
+
+class ClarityLine {
+  const ClarityLine({required this.id, this.problems = const [], this.proposal});
+
+  final int id;
+  final List<String> problems;
+  final String? proposal;
+
+  factory ClarityLine.fromJson(Map<String, dynamic> j) => ClarityLine(
+        id: j['id'] as int,
+        problems: [for (final p in (j['problems'] as List?) ?? const []) p as String],
+        proposal: (j['proposal'] as String?)?.trim().isEmpty ?? true ? null : (j['proposal'] as String).trim(),
       );
 }
 
 /// The take fixes of a line (`take` in `/lines`, the same words as the PATCH fields).
 class LineTake {
-  const LineTake({this.newTake = false, this.strongerEmotion = false, this.emotionFrom, this.moreRoom = false});
+  const LineTake(
+      {this.newTake = false, this.strongerEmotion = false, this.emotionFrom, this.moreRoom = false, this.lowerOriginal = false});
 
-  final bool newTake, strongerEmotion, moreRoom;
+  final bool newTake, strongerEmotion, moreRoom, lowerOriginal;
   final int? emotionFrom;
 
   factory LineTake.fromJson(Map<String, dynamic> j) => LineTake(
@@ -172,6 +246,7 @@ class LineTake {
         strongerEmotion: j['stronger_emotion'] as bool? ?? false,
         emotionFrom: j['emotion_from'] as int?,
         moreRoom: j['more_room'] as bool? ?? false,
+        lowerOriginal: j['lower_original'] as bool? ?? false,
       );
 
   /// In plain words: "new take, stronger emotion (like line 12), more room".
@@ -180,6 +255,7 @@ class LineTake {
         if (strongerEmotion) 'stronger emotion',
         if (emotionFrom != null) 'emotion like line $emotionFrom',
         if (moreRoom) 'more room',
+        if (lowerOriginal) 'original voice lower',
       ].join(', ');
 }
 
@@ -420,40 +496,38 @@ String? fixForFlag(String f) => switch (f) {
       _ => null,
     };
 
-/// What the AI noticed about a line, in plain words, for the top of its Fix menu (strong flags only; empty when the
-/// AI noticed nothing). E.g. "The AI thinks the words may be unclear — heard 'Giza!'".
-List<String> aiNotes(ReviewLine l) {
-  final who = l.character == null || l.character == 'unknown' ? 'the character' : l.character!;
+/// What may be wrong with a line, as ONE short line for its Fix menu (null: nothing), e.g.
+/// "Possible problems: no voice · unclear words (heard 'Haruka!')". The engine's still-failing `checks` when it sends
+/// them, else the strong flags (an older engine).
+String? problemsLine(ReviewLine l) {
+  final codes = l.checks.isNotEmpty ? l.checks : l.flags;
   final seen = <String>{};
-  return [
-    for (final f in l.flags)
-      if (_aiNote(f, l, who) case final n? when seen.add(n)) n,
+  final parts = [
+    for (final c in codes)
+      if (_problem(c, l) case final p? when seen.add(p)) p,
   ];
+  if (parts.isEmpty) return null;
+  return 'Possible problem${parts.length == 1 ? '' : 's'}: ${parts.join(' · ')}';
 }
 
-String? _aiNote(String f, ReviewLine l, String who) {
-  final what = switch (f) {
-    'wrong_words' => 'the words may be unclear${l.heard != null && l.heard!.trim().isNotEmpty ? ' — heard \'${l.heard!.trim()}\'' : ''}',
-    'too_long' => 'the line may be too fast or cut off',
-    'too_short' => 'the line may be too short for the moment',
-    'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' => "the voice may not sound like $who",
-    'inconsistent_voice' => "the voice may differ from $who's other lines",
-    'timing' => 'the line may start or end at the wrong moment',
-    'japanese_left' => 'some Japanese may still be heard under the dub',
-    'loudness' => 'the line may be too loud or too quiet',
-    'weak_delivery' => 'the emotion may be flat or wrong',
-    'no_voice' => 'no voice may be heard in the dub',
+String? _problem(String c, ReviewLine l) {
+  final heard = l.heard?.trim() ?? '';
+  return switch (c) {
+    'no_voice' || 'not_dubbed' => 'no voice',
+    'wrong_words' => heard.isEmpty ? 'unclear words' : "unclear words (heard '$heard')",
+    'too_long' || 'length' => 'too long for the moment',
+    'too_short' => 'too short for the moment',
+    'timing' => 'starts or ends at the wrong moment',
+    'japanese_left' => 'Japanese still heard',
+    'shortened' => 'shortened too much',
+    'name_lost' => 'a name was dropped',
+    'question_lost' => 'no longer a question',
+    'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' => "doesn't sound like ${l.character ?? 'the character'}",
+    'inconsistent_voice' => 'voice differs from other lines',
+    'weak_delivery' => 'flat or wrong emotion',
+    'loudness' => 'too loud or quiet',
     _ => null,
   };
-  return what == null ? null : 'The AI thinks $what${what.endsWith("'") ? '' : '.'}';
-}
-
-/// The fix to preselect in a line's Fix menu from what the AI noticed (null: none).
-String? aiFix(ReviewLine l) {
-  for (final k in const ['wrong_words', 'wrong_emotion', 'wrong_voice', 'too_fast', 'cut_off']) {
-    if (l.flags.any((f) => fixForFlag(f) == k)) return k;
-  }
-  return null;
 }
 
 /// One name of `GET /v1/jobs/{id}/names`.
