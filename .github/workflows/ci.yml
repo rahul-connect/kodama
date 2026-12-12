@@ -25,6 +25,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: ${{ env.UV_VERSION }}
+          python-version: "3.12"  # the Python the app's runtime installs; the runner's newest has no onnxruntime wheels
       - name: ffmpeg
         shell: bash
         run: |
