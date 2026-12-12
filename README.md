@@ -15,10 +15,8 @@
 <table align="center"><tr><td>
 
 **First time on a Mac:** macOS will say it can't verify Kodama, because it's a free app that isn't notarized by
-Apple. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
-You only do this once.
-
-<img src="docs/media/first-open/open-anyway.png" width="360" alt="System Settings → Privacy &amp; Security: &quot;Kodama&quot; was blocked to protect your Mac, with the Open Anyway button">
+Apple. Click **Done**, then open **System Settings → Privacy & Security** and scroll down. You'll see "Kodama" was
+blocked to protect your Mac. Click **Open Anyway**. You only do this once.
 
 **First time on Windows:** SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
 

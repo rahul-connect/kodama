@@ -142,12 +142,11 @@ footer p { margin: 0; }
 
 /* v1.0.1: the first-open note right under the download buttons */
 .first-open {
-  max-width: 600px; margin: 0 auto 22px; padding: 16px 20px; text-align: left;
-  border: 1.5px solid var(--line); border-radius: 12px; font-size: 15px;
+  max-width: 600px; margin: 0 auto 22px; padding: 12px 16px; text-align: left;
+  border: 1px solid var(--line); border-radius: 10px; font-size: 15px;
 }
-.first-open p { margin: 0 0 10px; }
+.first-open p { margin: 0 0 8px; }
 .first-open p:last-child { margin: 0; }
-.first-open img { display: block; max-width: 100%; height: auto; margin: 4px 0 12px; border-radius: 8px; }
 
 /* v1.0.2: "Prefer Terminal?" under the first-open note */
 .terminal { max-width: 600px; margin: 0 auto 22px; text-align: left; font-size: 15px; }
