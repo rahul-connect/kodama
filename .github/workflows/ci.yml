@@ -74,6 +74,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
+          enable-cache: false  # the app's own uv installs into a fresh home; this cache stays empty
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
