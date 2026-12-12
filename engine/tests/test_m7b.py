@@ -232,3 +232,24 @@ def test_every_pinned_source_has_two_programs_and_a_real_checksum():
         for s in sources:
             assert sorted(f.binary.removesuffix(".exe") for f in s.files) == ["ffmpeg", "ffprobe"], (key, s.id)
             assert all(f.url.startswith("https://") and len(f.sha256) == 64 for f in s.files), (key, s.id)
+
+
+# ------------------------------------------------------------------ v1.0.3: the Colab plan and Kodama's own usage
+def test_the_colab_plan_sets_the_monthly_units_and_usage_counts_kodamas_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("KODAMA_HOME", str(tmp_path))
+    from kodama_engine.core import colab_share
+    from kodama_engine.core.usage import Meter
+    m = Meter()
+    m.record("gpu_units", "colab", 1.25)
+    assert m.usage("colab")["limit"] == 100  # not chosen yet: limits.json, as before
+    colab_share.save_settings({"colab_plan": "free"})
+    u = m.usage("colab")
+    assert u == {"used": 1.25, "unit": "compute units", "per": "month", "limit": None}
+    assert m.gpu_left("colab") is None and m.quota_text("colab") == "1.2 compute units used this month"
+    colab_share.save_settings({"colab_plan": "pro_plus"})
+    assert m.usage("colab")["limit"] == 500 and m.gpu_left("colab") == 498.75
+    assert m.usage("manual")["limit"] == 500  # the notebook uses the same Colab units
+    assert m.usage("kaggle") == {"used": 0.0, "unit": "hours", "per": "week", "limit": 30}
+    with pytest.raises(ValueError):
+        colab_share.save_settings({"colab_plan": "enterprise"})
+    m.close()

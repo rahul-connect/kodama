@@ -227,7 +227,7 @@ def test_a_long_wait_runs_the_next_job_on_kaggle_at_the_same_time(setup, monkeyp
 def test_gpu_settings_default_off_and_validated(setup):  # noqa: F811
     from kodama_engine import server  # noqa: PLC0415
 
-    assert colab_share.settings() == {"keep_after_min": 0, "warmup_on_fix": False}
+    assert colab_share.settings() == {"keep_after_min": 0, "warmup_on_fix": False, "colab_plan": None}
     g = server._gpu_settings()
     assert g["idle_units_per_10min"] == 0.3  # 1.8 units/h for a T4 (limits.json)
     assert colab_share.save_settings({"keep_after_min": 10})["keep_after_min"] == 10

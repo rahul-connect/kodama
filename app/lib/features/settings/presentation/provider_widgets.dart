@@ -12,6 +12,9 @@ import '../../../core/permissions/permissions.dart';
 import '../../../core/platform/desktop.dart';
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
+import '../../../core/prefs/app_prefs.dart';
+import '../../setup/application/setup_gaps.dart' show colabSignInProvider;
+import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 
 /// Keychain / .env / Missing, as a small coloured badge.
 class KeyBadge extends ConsumerWidget {
@@ -227,6 +230,7 @@ Future<bool> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields, 
   if (context != null && !await explainOnce(context, ref, Perm.keychain)) return false;
   final store = ref.read(keysStoreProvider);
   var changed = false;
+  var kaggle = false;
   try {
     for (final e in fields.entries) {
       final v = e.value.text.trim();
@@ -234,6 +238,7 @@ Future<bool> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields, 
       await store.write(e.key, v);
       e.value.clear();
       changed = true;
+      kaggle |= e.key == 'kaggle';
     }
   } on KeychainDenied catch (e) {
     ref.read(keychainGateProvider.notifier).deny(cancelled: e.cancelled);
@@ -243,7 +248,11 @@ Future<bool> saveKeys(WidgetRef ref, Map<String, TextEditingController> fields, 
   if (changed) {
     ref.invalidate(keyHandoverProvider);
     await ref.read(keyHandoverProvider.future);
+    ref.invalidate(systemInfoProvider); // the Kaggle row reads "connected" from the engine's scan
   }
+  // v1.0.3: a Kaggle token ticks Kaggle (after the ones already in use)
+  final order = ref.read(prefsProvider).gpuOrder;
+  if (kaggle && !order.contains('kaggle')) await ref.read(prefsProvider.notifier).setGpuOrder([...order, 'kaggle']);
   return true;
 }
 
@@ -298,6 +307,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
         ref.read(testResultsProvider.notifier).put(ProviderTest(id: 'colab', ok: true, message: 'Signed in to Colab.'));
       }
       setState(() => _s = s);
+      ref.invalidate(colabSignInProvider);
     } on ApiError catch (e) {
       setState(() => _s = SignInState('failed', message: e.message, action: e.action));
     } finally {
@@ -336,6 +346,7 @@ class _ColabSignInPanelState extends ConsumerState<ColabSignInPanel> {
       await api.colabSignOut();
       ref.read(testResultsProvider.notifier).drop('colab');
       setState(() => _s = const SignInState('signed_out'));
+      ref.invalidate(colabSignInProvider);
     } on ApiError catch (e) {
       setState(() => _s = SignInState('failed', message: e.message, action: e.action));
     } finally {

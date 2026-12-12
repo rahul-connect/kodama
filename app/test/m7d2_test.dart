@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import 'package:kodama/core/ui/tick_box.dart';
+
 import 'fakes.dart';
 import 'm7d_test.dart' show minSize, pumpAt, scrollTo;
 import 'queue_screen_test.dart' show fakeScope, settle, text;
@@ -45,7 +47,7 @@ void main() {
     final m1 = recommend(FakeEngineApi([]).sys);
     expect(m1.localOffered, isFalse);
     expect(m1.localReason, startsWith('This Mac has 8 GB of memory'));
-    expect(m1.gpuOrder, ['colab', 'kaggle', 'manual']);
+    expect(m1.gpuOrder, ['colab']); // v1.0.3: Colab ticked; Kaggle once a token is added
     expect(m1.localLlmOk, isFalse);
     expect(m1.localLlmReason, contains('8 GB'));
     final pc = recommend(SystemInfo.fromJson(capableSystem('cuda')));
@@ -71,10 +73,9 @@ void main() {
     await pumpWizardAt(tester, await fakeScope(api: api));
     expect(text(tester, 'scan-Graphics'), contains('can make the voices'));
     await next(tester);
-    expect(order(tester), ['local', 'colab', 'kaggle', 'manual']); // the suggestion, once
-    expect(find.byKey(const Key('suggested-local')), findsOneWidget);
+    expect(order(tester), ['local', 'colab']); // the suggestion, once
     expect(text(tester, 'gpu-why'), contains('no quota'));
-    expect(find.byKey(const Key('local-not-offered')), findsNothing);
+    expect(text(tester, 'gpu-desc-local'), contains('downloaded automatically after you approve'));
     // the voice tools: nothing is downloaded until the user agrees to the explained size
     await scrollTo(tester, 'local-download');
     await tester.tap(find.byKey(const Key('local-download')));
@@ -92,11 +93,10 @@ void main() {
     expect(find.byKey(const Key('local-progress')), findsOneWidget);
     expect(find.textContaining('Downloading PyTorch (step 2 of 5)'), findsOneWidget);
     // never forced: Colab can be made the default instead
-    await tester.ensureVisible(find.byKey(const Key('plan-colab')));
-    await tester.tap(find.byKey(const Key('plan-colab')));
+    await tester.ensureVisible(find.byKey(const Key('gpu-up-colab')));
+    await tester.tap(find.byKey(const Key('gpu-up-colab')));
     await settle(tester);
-    expect(order(tester).first, 'colab');
-    expect(text(tester, 'gpu-order-line'), 'Order: 1. Google Colab · 2. This PC · 3. Kaggle · 4. Manual');
+    expect(order(tester), ['colab', 'local']);
     expect(tester.takeException(), isNull);
   });
 
@@ -104,22 +104,23 @@ void main() {
     final api = FakeEngineApi([])..sys = SystemInfo.fromJson(capableSystem('mps'));
     await pumpWizardAt(tester, await fakeScope(api: api));
     await next(tester);
-    expect(order(tester), ['colab', 'kaggle', 'manual']);
-    expect(find.byKey(const Key('plan-local')), findsOneWidget);
-    expect(find.textContaining('Experimental and slow'), findsWidgets);
-    await tester.tap(find.byKey(const Key('plan-local')));
+    expect(order(tester), ['colab']);
+    expect(find.byKey(const Key('gpu-row-local')), findsOneWidget);
+    expect(text(tester, 'gpu-desc-local'), contains('experimental, slower than Colab'));
+    await tester.tap(find.byKey(const Key('gpu-on-local')));
     await settle(tester);
-    expect(order(tester).first, 'local'); // the user's choice
+    expect(order(tester), ['colab', 'local']); // the user's choice
     expect(find.byKey(const Key('local-download')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('wizard on the 8 GB M1: no This Mac, one plain line why; models on this Mac greyed out', (tester) async {
+  testWidgets('wizard on the 8 GB M1: This Mac greyed out with the reason; models on this Mac greyed out', (tester) async {
     final api = FakeEngineApi([]);
     await pumpWizardAt(tester, await fakeScope(api: api));
     await next(tester);
-    expect(find.byKey(const Key('plan-local')), findsNothing);
-    expect(find.byKey(const Key('local-not-offered')), findsOneWidget);
+    // v1.0.3: listed, greyed out, with the reason
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-local'))).onChanged, isNull);
+    expect(text(tester, 'gpu-local-reason'), startsWith('This Mac has 8 GB of memory'));
     await next(tester);
     expect(find.text('Free cloud models (suggested)'), findsOneWidget);
     expect(text(tester, 'llm-plan-note'), startsWith('Suggested: free keys from Google'));
@@ -152,13 +153,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Settings on the 8 GB M1: no This computer row, the reason in one line', (tester) async {
+  testWidgets('Settings on the 8 GB M1: This computer greyed out with the reason', (tester) async {
     final m1 = FakeEngineApi([]);
     await pumpAt(tester, const SettingsView(initialTab: 1), await fakeScope(api: m1, prefs: {'gpu_order': ['colab']}),
         size: const Size(1000, 4000));
-    expect(find.byKey(const Key('gpu-row-local')), findsNothing);
+    expect(find.byKey(const Key('gpu-row-local')), findsOneWidget);
     await scrollTo(tester, 'gpu-local-reason');
-    expect(text(tester, 'gpu-local-reason'), startsWith('This computer: This Mac has 8 GB of memory'));
+    expect(text(tester, 'gpu-local-reason'), startsWith('This Mac has 8 GB of memory'));
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-local'))).onChanged, isNull);
     expect(tester.takeException(), isNull);
   });
 

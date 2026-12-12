@@ -667,6 +667,7 @@ def system(meter) -> dict:
             row["note"] = "You run the notebook yourself; its GPU time is not tracked here."
         elif p != "local":
             row["quota"] = meter.quota_text(p)
+            row["usage"] = meter.usage(p)
         gpu_prov.append(row)
     llm = [{"id": p["id"], "status": p.get("status") or "ready", "requests_today": p["requests_today"],
             "limit_per_day": p["limit_per_day"]} for p in default().status(meter)]

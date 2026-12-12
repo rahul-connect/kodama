@@ -49,7 +49,8 @@ Map<String, dynamic> capableSystem(String kind, {String state = 'not_installed'}
       'components': {'ffmpeg': '7.0'},
       'providers': {
         'gpu': [
-          {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
+          {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month',
+         'usage': {'used': 0.4, 'unit': 'compute units', 'per': 'month', 'limit': 100}},
           {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
           {'id': 'manual', 'status': 'ready'},
           {'id': 'local', 'status': state == 'ready' ? 'ready' : 'unavailable', 'offered': true,
@@ -188,7 +189,8 @@ class FakeEngineApi implements EngineApi {
     'components': {'ffmpeg': '7.0'},
     'providers': {
       'gpu': [
-        {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month'},
+        {'id': 'colab', 'status': 'ready', 'quota': '0.4 of 100 compute units used this month',
+         'usage': {'used': 0.4, 'unit': 'compute units', 'per': 'month', 'limit': 100}},
         {'id': 'kaggle', 'status': 'unavailable', 'message': 'No Kaggle API token.'},
         {'id': 'manual', 'status': 'ready', 'note': 'You run the notebook yourself; its GPU time is not tracked here.'},
         {'id': 'local', 'status': 'unavailable', 'offered': false, 'message': m1Reason},
@@ -489,16 +491,18 @@ class FakeEngineApi implements EngineApi {
   Future<GpuSettings> gpuSettings() async => gpu;
 
   @override
-  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix}) async {
-    calls.add('gpu settings ${keepAfterMin ?? '-'} ${warmupOnFix ?? '-'}');
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix, String? colabPlan}) async {
+    calls.add(colabPlan != null ? 'colab plan $colabPlan' : 'gpu settings ${keepAfterMin ?? '-'} ${warmupOnFix ?? '-'}');
     return gpu = GpuSettings(
         keepAfterMin: keepAfterMin ?? gpu.keepAfterMin,
         warmupOnFix: warmupOnFix ?? gpu.warmupOnFix,
         idleUnitsPer10Min: gpu.idleUnitsPer10Min,
+        colabPlan: colabPlan ?? gpu.colabPlan,
         envCache: gpu.envCache);
   }
 
   GpuSettings _withCache(String p, EnvCache c) => gpu = GpuSettings(
+      colabPlan: gpu.colabPlan,
       keepAfterMin: gpu.keepAfterMin,
       warmupOnFix: gpu.warmupOnFix,
       idleUnitsPer10Min: gpu.idleUnitsPer10Min,

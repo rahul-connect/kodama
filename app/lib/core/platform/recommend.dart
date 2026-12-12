@@ -44,18 +44,19 @@ Recommendation recommend(SystemInfo? sys) {
   final vram = nvidia ? (lg?.memoryGb ?? 0) : 0.0;
   final (order, why) = switch (lg) {
     LocalGpu(ok: true, kind: 'cuda') => (
-        const ['local', 'colab', 'kaggle', 'manual'],
+        const ['local', 'colab'],
         'Your ${lg.name ?? 'NVIDIA card'} can make the voices on $c: no waiting for a cloud GPU and no quota. '
-            'Colab and Kaggle stay as backups.'
+            'Colab stays as a backup; add a Kaggle token for another.'
       ),
     LocalGpu(ok: true) => (
-        const ['colab', 'kaggle', 'manual'],
+        const ['colab'],
         'Google Colab is suggested: it is free to start and much faster. ${_cap(c)} could also make the voices '
             'itself, but slowly (experimental); you can add it to the list.'
       ),
     _ => (
-        const ['colab', 'kaggle', 'manual'],
-        'Google Colab is suggested: free to start, fully automatic, in your own Google account.'
+        const ['colab'],
+        'Google Colab is suggested: free to start, fully automatic, in your own Google account. A Kaggle token '
+            '(next step) adds Kaggle as a backup.'
       ),
   };
   final localLlmOk = vram >= 8 || ram >= 16;

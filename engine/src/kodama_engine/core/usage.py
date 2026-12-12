@@ -129,8 +129,24 @@ class Meter:
         return limits().get("gpu_shares_quota", {}).get(provider, provider)
 
     def quota(self, provider: str) -> dict | None:
-        """{"unit", "per", "limit", ...} of the quota this provider uses, or None (no limit)."""
-        return limits()["gpu_quota"].get(self.gpu_quota_key(provider))
+        """{"unit", "per", "limit", ...} of the quota this provider uses, or None (not metered). Colab's monthly
+        limit comes from the user's plan once chosen (GPU settings `colab_plan`: Free none (`limit` None), Pro 100,
+        Pro+ 500)."""
+        key = self.gpu_quota_key(provider)
+        q = limits()["gpu_quota"].get(key)
+        if q and key == "colab":
+            from .colab_share import COLAB_PLANS, settings  # noqa: PLC0415 (colab_share imports this module)
+            if (plan := settings()["colab_plan"]) in COLAB_PLANS:
+                q = {**q, "limit": COLAB_PLANS[plan]}
+        return q
+
+    def usage(self, provider: str, now: float | None = None) -> dict | None:
+        """What Kodama itself used of this provider's quota this period (GET /v1/system `usage`)."""
+        q = self.quota(provider)
+        if not q:
+            return None
+        return {"used": round(self.gpu_used(provider, now), 2), "unit": q["unit"], "per": q["per"],
+                "limit": q.get("limit")}
 
     def _sharing(self, provider: str) -> list[str]:
         key = self.gpu_quota_key(provider)
@@ -171,7 +187,7 @@ class Meter:
 
     def gpu_left(self, provider: str, now: float | None = None) -> float | None:
         q = self.quota(provider)
-        return None if not q else max(0.0, float(q["limit"]) - self.gpu_used(provider, now))
+        return None if not q or q.get("limit") is None else max(0.0, float(q["limit"]) - self.gpu_used(provider, now))
 
     def gpu_left_hours(self, provider: str, gpu_type: str | None = None, now: float | None = None) -> float | None:
         left = self.gpu_left(provider, now)
@@ -181,6 +197,8 @@ class Meter:
         q = self.quota(provider)
         if not q:
             return "no limit"
+        if q.get("limit") is None:
+            return f"{self.gpu_used(provider, now):.1f} {q['unit']} used this {q['per']}"
         return f"{self.gpu_used(provider, now):.1f} of {q['limit']} {q['unit']} used this {q['per']}"
 
 

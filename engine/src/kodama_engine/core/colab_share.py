@@ -115,7 +115,10 @@ def stale_warm() -> str | None:
 
 
 # ------------------------------------------------------------------ GPU settings (docs/API.md "GPU settings")
-SETTINGS_DEFAULT = {"keep_after_min": 0, "warmup_on_fix": False}
+SETTINGS_DEFAULT = {"keep_after_min": 0, "warmup_on_fix": False, "colab_plan": None}
+# v1.0.3: the user's Colab plan → the monthly compute units (None: Free has no fixed monthly total). Not chosen
+# yet (colab_plan None): limits.json's value, as before.
+COLAB_PLANS = {"free": None, "pro": 100, "pro_plus": 500}
 
 
 def _settings_path():
@@ -142,6 +145,10 @@ def save_settings(changes: dict) -> dict:
         if not isinstance(changes["warmup_on_fix"], bool):
             raise ValueError("warmup_on_fix must be true or false")
         cur["warmup_on_fix"] = changes["warmup_on_fix"]
+    if "colab_plan" in changes:
+        if changes["colab_plan"] not in COLAB_PLANS:
+            raise ValueError("colab_plan must be free, pro or pro_plus")
+        cur["colab_plan"] = changes["colab_plan"]
     p = _settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(cur))

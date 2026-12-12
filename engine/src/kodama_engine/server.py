@@ -1491,9 +1491,10 @@ async def put_gpu_settings(request: web.Request) -> web.Response:
         raise service.BadRequest("bad_option", "env_cache must map colab / kaggle to true or false.",
                                  "Send {\"env_cache\": {\"colab\": true}}.")
     try:
-        colab_share.save_settings({k: b[k] for k in ("keep_after_min", "warmup_on_fix") if k in b})
+        colab_share.save_settings({k: b[k] for k in ("keep_after_min", "warmup_on_fix", "colab_plan") if k in b})
     except ValueError as e:
-        raise service.BadRequest("bad_option", f"{e}.", "keep_after_min: 0 or 10; warmup_on_fix: true or false.") from e
+        raise service.BadRequest("bad_option", f"{e}.", "keep_after_min: 0 or 10; warmup_on_fix: true or false; "
+                                 "colab_plan: free, pro or pro_plus.") from e
     for prov, on in (ec or {}).items():
         try:
             await in_thread(gpu_cache.set_on, prov, on)

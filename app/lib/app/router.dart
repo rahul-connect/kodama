@@ -21,7 +21,14 @@ GoRouter router(Ref ref) => GoRouter(
       navigatorKey: rootNavigatorKey,
       initialLocation: ref.read(prefsProvider).setupDone ? '/library' : '/setup',
       routes: [
-        GoRoute(path: '/setup', pageBuilder: (c, s) => const NoTransitionPage(child: SetupWizard())),
+        // `/setup?step=2`: "Finish setup" opens the first missing step (v1.0.3)
+        GoRoute(
+          path: '/setup',
+          pageBuilder: (c, s) => NoTransitionPage(
+            key: s.pageKey,
+            child: SetupWizard(initialStep: int.tryParse(s.uri.queryParameters['step'] ?? '') ?? 0),
+          ),
+        ),
         ShellRoute(
           builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
           routes: [

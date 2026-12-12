@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import 'package:kodama/core/ui/tick_box.dart';
+
 import 'fakes.dart';
 import 'queue_screen_test.dart' show fakeScope, settle, text;
 
@@ -48,20 +50,24 @@ void main() {
     expect(text(tester, 'scan-Video tools'), 'ffmpeg 7.0 found');
     await next(tester);
 
-    // 2. plan: Colab suggested and chosen by default; an 8 GB Mac is not offered "This computer", with one line why
-    expect(find.text('Suggested for this Mac'), findsOneWidget);
-    expect(find.byKey(const Key('suggested-colab')), findsOneWidget);
-    expect(find.text('0.4 of 100 compute units used this month'), findsOneWidget);
-    expect(find.byKey(const Key('plan-local')), findsNothing);
-    expect(find.byKey(const Key('local-not-offered')), findsOneWidget);
-    expect(find.textContaining('This Mac has 8 GB of memory'), findsWidgets);
-    expect(text(tester, 'gpu-order-line'), 'Order: 1. Google Colab · 2. Kaggle · 3. Manual');
+    // 2. how to dub (v1.0.3): ticks in order like Settings; only Colab ticked; "This computer" listed but greyed out
+    // with the reason; no usage numbers before the account is connected
+    expect(text(tester, 'gpu-order-intro'), contains('Kodama uses these in order. If one can\'t run, it tries the next.'));
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-colab'))).value, isTrue);
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-kaggle'))).value, isFalse);
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-manual'))).value, isFalse);
+    expect(find.text('Colab in your browser (manual)'), findsOneWidget);
+    expect(find.byKey(const Key('gpu-row-local')), findsOneWidget);
+    expect(tester.widget<TickBox>(find.byKey(const Key('gpu-on-local'))).onChanged, isNull);
+    expect(text(tester, 'gpu-local-reason'), startsWith('This Mac has 8 GB of memory'));
+    expect(find.textContaining('Kodama used'), findsNothing);
+    expect(find.byKey(const Key('colab-plan')), findsOneWidget);
     expect(find.byKey(const Key('colab-signin')), findsNothing); // still on step 2
     await next(tester);
 
     // 3. keys + sign-in
     expect(find.byKey(const Key('key-gemini')), findsOneWidget);
-    expect(find.text('Kaggle API token (optional)'), findsOneWidget); // Kaggle is the first fallback
+    expect(find.text('Kaggle API token (optional)'), findsOneWidget); // always offered: a token ticks Kaggle
     await tester.enterText(find.byKey(const Key('key-gemini')), 'AIza-secret');
     await tester.tap(find.byKey(const Key('colab-signin')));
     await settle(tester);
@@ -94,14 +100,16 @@ void main() {
     expect(find.text('LIBRARY'), findsOneWidget);
   });
 
-  testWidgets('wizard: Kaggle plan asks for the token; a failed check shows what to do', (tester) async {
+  testWidgets('wizard: Kaggle ticked asks for the token; a failed check shows what to do', (tester) async {
     final api = FakeEngineApi([])
       ..tests['kaggle'] = const ProviderTest(
           id: 'kaggle', ok: false, code: 'gpu_account', message: 'Kaggle needs a phone-verified account.',
           action: 'Verify your phone at kaggle.com → Settings.');
     await pumpWizard(tester, await fakeScope(api: api));
     await next(tester);
-    await tester.tap(find.byKey(const Key('plan-kaggle')));
+    await tester.tap(find.byKey(const Key('gpu-on-colab'))); // off
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('gpu-on-kaggle'))); // on
     await settle(tester);
     await next(tester);
     expect(find.byKey(const Key('key-kaggle')), findsOneWidget);
@@ -169,7 +177,7 @@ void main() {
     expect(text(tester, 'cleaned'), 'Freed 76 MB.');
   });
 
-  testWidgets('settings: Colab shows who is signed in + Sign out; Manual shows a note, not a quota', (tester) async {
+  testWidgets('settings: Colab shows who is signed in + Sign out and what Kodama used; Manual no quota', (tester) async {
     final api = FakeEngineApi([])..colabAccount = 'me@example.com';
     final scope = await fakeScope(api: api, keys: FakeKeysStore());
     await tester.binding.setSurfaceSize(const Size(1100, 3200));
@@ -181,8 +189,11 @@ void main() {
     await settle(tester);
     expect(find.descendant(of: find.byKey(const Key('colab-signed-in')), matching: find.text('Signed in as me@example.com')), findsOneWidget);
     expect(find.byKey(const Key('colab-signin')), findsNothing);
-    expect(find.textContaining('compute units'), findsOneWidget); // Colab's quota, once
-    expect(find.textContaining('not tracked here'), findsOneWidget); // Manual: a plain note
+    // v1.0.3: connected → what Kodama used; Manual has its description, no quota
+    expect(find.descendant(of: find.byKey(const Key('gpu-status-colab')),
+        matching: find.text('Kodama used ~0.4 of 100 units this month')), findsOneWidget);
+    expect(find.textContaining('You open Kodama\'s notebook in Colab yourself'), findsOneWidget);
+    expect(find.byKey(const Key('gpu-status-manual')), findsNothing);
 
     await tester.tap(find.byKey(const Key('colab-signout')));
     await settle(tester);

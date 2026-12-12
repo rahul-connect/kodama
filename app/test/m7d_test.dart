@@ -134,7 +134,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('no language model and no GPU: the library explains what to set up; subtitles only still works', (
+  testWidgets('no language model and no GPU: the library explains what to set up; subtitles need the model too', (
     tester,
   ) async {
     final api = FakeEngineApi([])..llmConfigured = {};
@@ -147,17 +147,18 @@ void main() {
     await pumpAt(tester, const QueueView(), scope);
     await tester.tap(find.byKey(const Key('add-videos')));
     await settle(tester);
-    expect(warn(tester, 'setup-blocker'), contains('Choose where voices are made'));
+    expect(warn(tester, 'setup-blocker'),
+        'Finish setup to dub: a language model key and a GPU account are missing.');
     expect(tester.widget<MacosWindow>(find.byType(MacosWindow)), isNotNull);
     await tester.tap(find.byKey(const Key('dub')));
     await settle(tester);
     expect(api.calls, isNot(contains('create')));
-    // subtitles only needs no GPU
+    // v1.0.3: subtitles only needs no GPU, but a language model writes them
     await pickMenu(tester, 'mode-0', 'subs');
-    expect(find.byKey(const Key('setup-blocker')), findsNothing);
+    expect(warn(tester, 'setup-blocker'), contains('Add a language model key first'));
     await tester.tap(find.byKey(const Key('dub')));
     await settle(tester);
-    expect(api.calls, contains('create'));
+    expect(api.calls, isNot(contains('create')));
     expect(tester.takeException(), isNull);
   });
 

@@ -20,11 +20,10 @@ import '../../../core/engine/runtime.dart' show appSupportDir;
 import '../../../core/prefs/app_prefs.dart';
 import '../../setup/presentation/runtime_install.dart' show runtimePathsProvider;
 import '../../../core/ui/tick_box.dart';
-import '../../setup/presentation/setup_wizard.dart' show systemInfoProvider;
 import '../application/key_handover.dart';
 import '../data/keys_store.dart';
 import 'gpu_cache_section.dart';
-import 'local_gpu_panel.dart';
+import 'gpu_order.dart';
 import 'keychain_notice.dart';
 import 'llm_section.dart';
 import 'uninstall_sheet.dart';
@@ -434,13 +433,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         LlmSection(keys: _keys),
         const SizedBox(height: 26),
         _title(t, 'Where voices are made'),
-        Text(
-          'The first one is used; when it cannot run a job (no sign-in, no quota, no free GPU), '
-          'the next one is tried.',
-          style: t.caption1,
-        ),
+        Text('Kodama uses these in order. If one can\'t run, it tries the next.', style: t.caption1),
         const SizedBox(height: 10),
-        _GpuOrder(prefs: prefs),
+        GpuOrderList(prefs: prefs),
         const SizedBox(height: 12),
         TickBox(
           key: const Key('kaggle-parallel'),
@@ -702,140 +697,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     ),
   );
 }
-
-/// The GPU providers in order. Ticked = used; the first ticked one is the default, the others are
-/// tried in order when it cannot run a job. Each row shows its status: the last test, else the
-/// engine's system scan.
-class _GpuOrder extends ConsumerWidget {
-  const _GpuOrder({required this.prefs});
-
-  final AppPrefs prefs;
-
-  static final names = {'local': 'This computer', 'colab': 'Google Colab', 'kaggle': 'Kaggle', 'manual': 'Manual'};
-  static final desc = {
-    'local': 'Voices are made on ${PlatformWords.thisComputer} itself (the voice tools are a one-time download).',
-    'colab': 'Your Google account; runs by itself.',
-    'kaggle': 'Your Kaggle account; runs by itself (about 30 free GPU hours a week).',
-    'manual': 'You run the notebook yourself and bring back the results.',
-  };
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = MacosTheme.of(context).typography;
-    final order = prefs.gpuOrder;
-    final sys = ref.watch(systemInfoProvider).value;
-    // M7d: "This computer" only when the hardware check passes (else one line why, below the list)
-    final localOk = sys?.localGpu?.ok ?? false;
-    final off = allGpuProviders.where((p) => !order.contains(p) && (p != 'local' || localOk)).toList();
-    final shown = [...order.where((p) => p != 'local' || localOk), ...off];
-    final n = ref.read(prefsProvider.notifier);
-    final tests = ref.watch(testResultsProvider);
-    final scan = {
-      for (final s in sys?.gpuProviders ?? const <ProviderStatus>[]) s.id: s,
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (order.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: WarningLine('None is chosen: videos cannot be dubbed until you tick one (Manual always works). '
-                '"Only English subtitles" still works.', key: Key('gpu-none')),
-          ),
-        for (final p in shown)
-          Container(
-            key: Key('gpu-row-$p'),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border.all(color: MacosTheme.of(context).dividerColor),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: TickBox(
-                    key: Key('gpu-on-$p'),
-                    semanticLabel: 'Use ${names[p]}',
-                    value: order.contains(p),
-                    // M7d: every one can be switched off (then dubbing explains what to set up)
-                    onChanged: (v) => n.setGpuOrder(v ? [...order, p] : order.where((x) => x != p).toList()),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(names[p]!, style: t.headline),
-                          if (order.contains(p))
-                            Badge(
-                              ordinal(order.indexOf(p) + 1),
-                              Brand.grey,
-                              key: Key('gpu-role-$p'),
-                            )
-                          else
-                            Badge('Not used', Brand.grey),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(desc[p]!, style: t.caption1),
-                      if (p == 'local')
-                        const LocalGpuPanel()
-                      else
-                        _status(t, tests[p], scan[p], key: Key('gpu-status-$p')),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (order.indexOf(p) > 0)
-                  IconBtn(
-                      tooltip: 'Try this one earlier',
-                      controlSize: ControlSize.small,
-                      key: Key('gpu-up-$p'),
-                      icon: CupertinoIcons.arrow_up,
-                      onPressed: () => n.setGpuOrder(
-                        [...order]
-                          ..remove(p)
-                          ..insert(order.indexOf(p) - 1, p),
-                      ),
-                    ),
-                TestButton(p),
-              ],
-            ),
-          ),
-        if (!localOk && sys?.localGpu?.reason != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text('This computer: ${sys!.localGpu!.reason}',
-                key: const Key('gpu-local-reason'), style: t.caption1.copyWith(color: Brand.grey)),
-          ),
-      ],
-    );
-  }
-
-  static Widget _status(MacosTypography t, ProviderTest? test, ProviderStatus? scan, {Key? key}) {
-    final (ok, text) = test != null
-        ? (test.ok, test.ok ? test.message : '${test.message}${(test.action ?? '').isEmpty ? '' : '  ${test.action}'}')
-        : scan == null
-        ? (null, null)
-        : (scan.status == 'ready', scan.status == 'ready' ? (scan.quota ?? scan.note ?? 'Ready') : (scan.message ?? 'Not set up'));
-    if (text == null) return const SizedBox.shrink();
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.only(top: 3),
-      child: ok! ? OkLine(text) : WarningLine(text),
-    );
-  }
-}
-
 
 /// Settings' tabs: plain words in a row; the selected one is tinted like the sidebar's selection.
 class _TabBar extends StatelessWidget {

@@ -81,7 +81,7 @@ abstract class EngineApi {
 
   // ---- M6c GPU settings (docs/API.md "GPU settings")
   Future<GpuSettings> gpuSettings();
-  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix});
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix, String? colabPlan});
 
   /// M7c: turn "Speed up GPU setup" on or off for a provider (Kaggle for now).
   Future<GpuSettings> setEnvCache(String provider, bool on);
@@ -518,10 +518,11 @@ class HttpEngineApi implements EngineApi {
   Future<GpuSettings> gpuSettings() => _call(() => _dio.get('/gpu/settings'), (d) => GpuSettings.fromJson(_map(d)));
 
   @override
-  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix}) => _call(
+  Future<GpuSettings> setGpuSettings({int? keepAfterMin, bool? warmupOnFix, String? colabPlan}) => _call(
       () => _dio.put('/gpu/settings', data: {
             'keep_after_min': ?keepAfterMin,
             'warmup_on_fix': ?warmupOnFix,
+            'colab_plan': ?colabPlan,
           }),
       (d) => GpuSettings.fromJson(_map(d)));
 

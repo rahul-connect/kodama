@@ -92,7 +92,8 @@ Hardware scan, installed components and provider status.
  "providers": {
    "gpu": [{"id": "colab", "status": "ready", "label": "Colab (automatic, your Colab account)",
             "message": "Colab CLI installed (login: `colab sessions` once).",
-            "quota": "0.4 of 100 compute units used this month"}, …],
+            "quota": "0.4 of 100 compute units used this month",
+            "usage": {"used": 0.4, "unit": "compute units", "per": "month", "limit": 100}}, …],
    "llm": [{"id": "gemini-3.8-flash", "status": "ready", "requests_today": 0, "limit_per_day": 250}, …]},
  "data_root": "/Users/me/anime-dub-poc", "pid": 67291}
 ```
@@ -103,6 +104,9 @@ the one-line reason), `true` when it can (`ready` once the voice tools are downl
 `local_gpu` (M7d): the hardware check and the voice tools of this computer, as `GET /v1/gpu/local`.
 `quota` only where the engine can track it (Colab units, Kaggle hours); `manual` has a plain `note` instead
 (its GPU time is the user's own notebook session).
+`usage` (v1.0.3), with `quota`: what **Kodama itself** used this period (`used`, in `unit` per `per`) and the period's
+`limit`, `null` when there is no fixed total (Colab Free). Colab's `limit` follows `colab_plan` in the GPU settings.
+The app shows it only once the account is connected.
 
 ### `GET /v1/keys` · `PUT /v1/keys`
 The app hands its API keys (from the OS keychain) to the engine after every start. The engine keeps
@@ -569,13 +573,16 @@ stopped · Resume"; `resume` re-dubs them. A pause / quit during it leaves it `p
 ### GPU settings (M6c): `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/warmup`
 Optional ways to skip the Colab setup wait. Both are **off by default**: an idle GPU still uses Colab units.
 ```json
-{"keep_after_min": 0, "warmup_on_fix": false, "idle_units_per_10min": 0.3}
+{"keep_after_min": 0, "warmup_on_fix": false, "colab_plan": "pro", "idle_units_per_10min": 0.3}
 ```
 - `keep_after_min`: `0` or `10`. After a Colab job or re-dub, keep its session (set up) for this long; the next
   Colab job or re-dub within that time starts at once. Closed by itself afterwards.
 - `warmup_on_fix`: the app calls `POST /v1/gpu/warmup` when the first fix of a review is added.
 - `idle_units_per_10min`: what 10 idle minutes cost on Colab (from `limits.json`); read-only.
-`PUT` takes any of the first two and answers like `GET`. Errors: `400 bad_option`.
+- `colab_plan` (v1.0.3): `"free"`, `"pro"` (100 compute units a month), `"pro_plus"` (500), or `null` (not chosen
+  yet: `limits.json`'s value). Sets Colab's monthly `limit` in `usage`, the pre-flight and the quota waits; Free has
+  none.
+`PUT` takes any of `keep_after_min`, `warmup_on_fix`, `colab_plan` and answers like `GET`. Errors: `400 bad_option`.
 
 #### Speed up GPU setup (M7c): `env_cache` in `GET|PUT /v1/gpu/settings` · `POST /v1/gpu/cache/{provider}/delete`
 An opt-in copy of the ready GPU environment (IndexTTS2 + the separation and Whisper packages; no model weights) that

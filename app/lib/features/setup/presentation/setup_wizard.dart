@@ -15,7 +15,7 @@ import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/brand.dart';
 import '../../settings/data/keys_store.dart';
 import '../../settings/presentation/llm_section.dart';
-import '../../settings/presentation/local_gpu_panel.dart';
+import '../../settings/presentation/gpu_order.dart';
 import '../../settings/presentation/provider_widgets.dart';
 import '../../shell/engine_banner.dart';
 import 'runtime_install.dart' show hardwareProvider;
@@ -26,58 +26,31 @@ final systemInfoProvider = FutureProvider.autoDispose<SystemInfo?>((ref) async {
   return api?.system();
 });
 
-/// What each way of dubbing needs, in plain words (PRODUCT_SPEC §5.1).
-class Plan {
-  const Plan(this.id, this.title, this.summary, this.needs);
-
-  final String id;
-  final String title;
-  final String summary;
-  final List<String> needs;
-}
-
-const plans = [
-  Plan('colab', 'Google Colab', 'Voices are made on a free or paid GPU in your Google account. Fully automatic.', [
-    'A Google account',
-    'Colab compute units (a short clip uses about 0.2; a 23-min episode about 1.5)',
-    'Signing in once (next step)',
-  ]),
-  Plan('kaggle', 'Kaggle', 'Voices are made on Kaggle\'s free GPU (about 30 hours a week). Automatic.', [
-    'A Kaggle account with a verified phone number',
-    'A Kaggle API token (next step)',
-  ]),
-  Plan('manual', 'Manual', 'You run a notebook yourself and bring back the results. Always works.', [
-    'A Google account (Colab in the browser)',
-    'A few clicks per video',
-  ]),
-];
-
-/// M7d "This computer": only built when the hardware check passed ([l].ok).
-Plan localPlan(LocalGpu l) => Plan(
-  'local',
-  l.kind == 'cuda' ? 'This PC' : 'This Mac',
-  l.kind == 'cuda'
-      ? 'Voices are made on your ${l.name ?? 'NVIDIA card'}: no waiting for a cloud GPU, no quota.'
-      : 'Voices are made on this Mac itself. Experimental and slow: a dub takes several times longer than on Colab.',
-  ['A one-time download of about ${l.downloadGb.toStringAsFixed(0)} GB (asked first)', 'Nothing else'],
-);
-
 /// First run (and Settings → Run setup again): scan → plan → keys and sign-in → check.
 class SetupWizard extends ConsumerStatefulWidget {
-  const SetupWizard({super.key});
+  const SetupWizard({super.key, this.initialStep = 0});
+
+  /// v1.0.3: "Finish setup" in the Library opens the first step that is still missing.
+  final int initialStep;
 
   @override
   ConsumerState<SetupWizard> createState() => _SetupWizardState();
 }
 
 class _SetupWizardState extends ConsumerState<SetupWizard> {
-  int _step = 0;
+  late int _step = widget.initialStep.clamp(0, titles.length - 1);
   final _keys = {for (final n in KeysStore.names) n: TextEditingController()};
   String _llmPlan = 'free';
   bool _checking = false;
   bool _defaultsApplied = false;
 
   static final titles = [Platform.isWindows ? 'Your PC' : 'Your Mac', 'How to dub', 'Keys and sign-in', 'Check'];
+
+  @override
+  void initState() {
+    super.initState();
+    if (_step == 1) WidgetsBinding.instance.addPostFrameCallback((_) => _applyDefaults());
+  }
 
   @override
   void dispose() {
@@ -148,6 +121,9 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
   }
 
   Future<void> _finish() async {
+    // "Skip for now" on the first run still starts from this computer's suggestion (Colab ticked), so the
+    // Library's "Finish setup" banner can say what is missing
+    await _applyDefaults();
     await ref.read(prefsProvider.notifier).setSetupDone(true);
     if (mounted) context.go('/library');
   }
@@ -352,53 +328,19 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
 
   Widget _plan(MacosTypography t) {
     final sys = ref.watch(systemInfoProvider).value;
-    final prefs = ref.watch(prefsProvider);
-    final chosen = prefs.noGpu ? null : prefs.gpu;
-    ProviderStatus? st(String id) => sys?.gpuProviders.where((p) => p.id == id).firstOrNull;
     final rec = recommend(sys);
-    final local = sys?.localGpu;
-    final all = [if (local != null && local.ok) localPlan(local), ...plans];
-    String name(String id) => all.where((p) => p.id == id).firstOrNull?.title ?? providerName(id);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Where should the voices be made? The first one is used; the others are tried in order when it cannot '
-          'run. You can change this later in Settings.',
+          'Where should the voices be made? Kodama uses these in order. If one can\'t run, it tries the next. '
+          'You can change this later in Settings.',
+          key: const Key('gpu-order-intro'),
           style: t.body,
         ),
         if (sys != null) ...[const SizedBox(height: 6), Text(rec.gpuWhy, key: const Key('gpu-why'), style: t.caption1)],
         const SizedBox(height: 12),
-        for (final p in all) ...[
-          _PlanCard(
-            plan: p,
-            selected: p.id == chosen,
-            enabled: true,
-            recommended: sys != null && p.id == rec.best,
-            note: p.id == 'local' ? null : (st(p.id)?.quota ?? st(p.id)?.note),
-            onTap: () => ref.read(prefsProvider.notifier).setGpu(p.id),
-          ),
-          if (p.id == 'local' && prefs.gpuOrder.contains('local'))
-            const Padding(padding: EdgeInsets.fromLTRB(40, 0, 12, 10), child: LocalGpuPanel()),
-        ],
-        if (rec.localReason != null)
-          Row(
-            key: const Key('local-not-offered'),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              MacosIcon(CupertinoIcons.info_circle, size: 14, color: Brand.grey),
-              const SizedBox(width: 6),
-              Expanded(child: Text(rec.localReason!, style: t.caption1)),
-            ],
-          ),
-        if (prefs.gpuOrder.length > 1) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Order: ${[for (final (i, id) in prefs.gpuOrder.indexed) '${i + 1}. ${name(id)}'].join(' · ')}',
-            key: const Key('gpu-order-line'),
-            style: t.caption1,
-          ),
-        ],
+        GpuOrderList(prefs: ref.watch(prefsProvider), testButtons: false),
       ],
     );
   }
@@ -453,18 +395,18 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
           Text('Models on this computer: ${rec.localLlmReason}', key: const Key('llm-local-reason'), style: t.caption1),
         const SizedBox(height: 10),
         LlmSection(keys: _keys, compact: true, only: _llmPlan == 'free' ? const ['gemini', 'groq'] : null),
-        if (gpu == 'colab' || gpu == 'kaggle' || order.contains('kaggle')) ...[
-          const SizedBox(height: 10),
-          Text('GPU account', style: t.headline),
-          const SizedBox(height: 8),
-          if (gpu == 'colab') const ColabSignInPanel(),
-          if (gpu == 'kaggle' || order.take(2).contains('kaggle')) ...[
-            const SizedBox(height: 8),
-            Text('Kaggle token: kaggle.com → Settings → API → Generate New Token.', style: t.caption1),
-            const SizedBox(height: 6),
-            KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: gpu != 'kaggle'),
-          ],
-        ],
+        const SizedBox(height: 10),
+        Text('GPU accounts', style: t.headline),
+        const SizedBox(height: 8),
+        if (order.contains('colab')) const ColabSignInPanel(),
+        // v1.0.3: always offered; a token ticks Kaggle in "How to dub"
+        const SizedBox(height: 8),
+        Text(
+          'Kaggle (optional, about 30 free GPU hours a week): kaggle.com → Settings → API → Generate New Token.',
+          style: t.caption1,
+        ),
+        const SizedBox(height: 6),
+        KeyRow(name: 'kaggle', controller: _keys['kaggle']!, optional: !order.contains('kaggle') || gpu != 'kaggle'),
       ],
     );
   }
@@ -514,80 +456,6 @@ class _SetupWizardState extends ConsumerState<SetupWizard> {
           child: const Text('Check again'),
         ),
       ],
-    );
-  }
-}
-
-class _PlanCard extends StatelessWidget {
-  const _PlanCard({
-    required this.plan,
-    required this.selected,
-    required this.enabled,
-    required this.recommended,
-    required this.onTap,
-    this.note,
-  });
-
-  final Plan plan;
-  final bool selected, enabled, recommended;
-  final String? note;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final accent = Brand.strong(context);
-    return GestureDetector(
-      key: Key('plan-${plan.id}'),
-      onTap: enabled ? onTap : null,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.45,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: selected ? accent : CupertinoColors.systemGrey4, width: selected ? 2 : 1),
-            color: selected ? accent.withValues(alpha: 0.06) : null,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              MacosIcon(
-                selected ? CupertinoIcons.largecircle_fill_circle : CupertinoIcons.circle,
-                color: selected ? accent : Brand.grey,
-                size: 18,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(plan.title, style: t.headline),
-                        if (recommended) ...[
-                          const SizedBox(width: 8),
-                          Badge(
-                            'Suggested for this ${Platform.isWindows ? 'PC' : 'Mac'}',
-                            Brand.grey,
-                            key: Key('suggested-${plan.id}'),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(plan.summary, style: t.body),
-                    const SizedBox(height: 4),
-                    Text('Needs: ${plan.needs.join(' · ')}', style: t.caption1),
-                    if (note != null) Text(note!, style: t.caption1.copyWith(color: Brand.grey)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

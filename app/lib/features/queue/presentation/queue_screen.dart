@@ -25,11 +25,13 @@ import '../../settings/presentation/keychain_notice.dart';
 import '../../settings/presentation/llm_section.dart' show llmInfoProvider;
 import '../../shell/engine_banner.dart';
 import '../../shell/repair_notice.dart';
+import '../../setup/application/setup_gaps.dart';
+import '../../setup/presentation/finish_setup_banner.dart';
 import '../application/queue_controller.dart';
 import 'job_tile.dart';
 
 const videoExtensions = {'.mkv', '.mp4', '.mov', '.webm', '.avi', '.m4v', '.ts', '.m2ts', '.wmv', '.flv'};
-const gpuChoices = {'colab': 'Colab', 'kaggle': 'Kaggle', 'manual': 'Manual (notebook)'};
+const gpuChoices = {'colab': 'Colab', 'kaggle': 'Kaggle', 'manual': 'Colab in browser (manual)'};
 
 class QueueScreen extends StatelessWidget {
   const QueueScreen({super.key});
@@ -368,7 +370,14 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   /// M7d: what must be set up before dubbing (no GPU provider, no language model), or null.
   String? _setupBlocker(AppPrefs prefs) {
-    if (!_staged.any((f) => _usable(f) && !_subs.contains(f))) return null; // only subtitles: no GPU, no script
+    final gaps = ref.watch(setupGapsProvider);
+    final voices = _staged.any((f) => _usable(f) && !_subs.contains(f));
+    // v1.0.3: "Only English subtitles" needs only a language model; a dub needs that and a GPU that can run
+    if (!voices) return gaps?.llm ?? false ? 'Add a language model key first: it writes the English subtitles.' : null;
+    if (gaps != null && !gaps.complete) {
+      return 'Finish setup to dub: ${gaps.missing} ${gaps.llm && gaps.gpu ? 'are' : 'is'} missing.'
+          '${gaps.llm ? '' : ' "Only English subtitles" works already.'}';
+    }
     if (prefs.noGpu) {
       return 'Choose where voices are made first (Settings → Where voices are made; Manual always works). '
           '"Only English subtitles" works without it.';
@@ -479,6 +488,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
           const EngineBanner(),
           const KeychainNotice(inLibrary: true),
           const RepairNotice(),
+          const FinishSetupBanner(),
           _dropZone(t),
           if (_note != null)
             Padding(
@@ -683,8 +693,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
               key: const Key('open-settings'),
               controlSize: ControlSize.small,
               secondary: true,
-              onPressed: () => context.go('/settings'),
-              child: const Text('Open Settings'),
+              onPressed: () => context.go('/setup?step=${ref.read(setupGapsProvider)?.firstStep ?? 2}'),
+              child: const Text('Finish setup'),
             ),
           ]),
         ],

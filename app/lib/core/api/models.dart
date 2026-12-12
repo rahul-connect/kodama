@@ -566,12 +566,15 @@ class SystemInfo {
 }
 
 class ProviderStatus {
-  const ProviderStatus({required this.id, required this.status, this.message, this.quota, this.note});
+  const ProviderStatus({required this.id, required this.status, this.message, this.quota, this.note, this.usage});
 
   final String id;
   final String status; // ready | unavailable | not_implemented
   final String? message;
   final String? quota;
+
+  /// v1.0.3: what Kodama itself used this period (Colab units, Kaggle hours), shown once the account is connected.
+  final GpuUsage? usage;
 
   /// A plain note where no quota can be tracked (manual).
   final String? note;
@@ -582,7 +585,35 @@ class ProviderStatus {
         message: j['message'] as String?,
         quota: j['quota'] as String?,
         note: j['note'] as String?,
+        usage: j['usage'] is Map ? GpuUsage.fromJson(Map<String, dynamic>.from(j['usage'] as Map)) : null,
       );
+}
+
+/// `usage` of a GPU provider (docs/API.md `GET /v1/system`): Kodama's own use this period; `limit` null = no fixed
+/// total (Colab Free).
+class GpuUsage {
+  const GpuUsage({required this.used, required this.unit, required this.per, this.limit});
+
+  final double used;
+  final String unit; // "compute units" | "hours"
+  final String per; // "month" | "week"
+  final double? limit;
+
+  factory GpuUsage.fromJson(Map<String, dynamic> j) => GpuUsage(
+        used: (j['used'] as num?)?.toDouble() ?? 0,
+        unit: j['unit'] as String? ?? '',
+        per: j['per'] as String? ?? '',
+        limit: (j['limit'] as num?)?.toDouble(),
+      );
+
+  static String _n(double v) => v >= 10 || v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
+  /// "Kodama used ~1.4 units this month" · "… ~1.4 of 100 units this month" · "… ~3 of 30 hours this week".
+  String get text {
+    final u = unit == 'compute units' ? 'units' : unit;
+    final of = limit == null ? '' : ' of ${_n(limit!)}';
+    return 'Kodama used ~${_n(used)}$of $u this $per';
+  }
 }
 
 /// `POST /v1/providers/{id}/test`.
@@ -788,7 +819,16 @@ class JobQueue {
 
 /// `GET /v1/gpu/settings` (M6c): optional ways to skip the Colab setup wait (both off by default).
 class GpuSettings {
-  const GpuSettings({this.keepAfterMin = 0, this.warmupOnFix = false, this.idleUnitsPer10Min, this.envCache = const {}});
+  const GpuSettings({
+    this.keepAfterMin = 0,
+    this.warmupOnFix = false,
+    this.idleUnitsPer10Min,
+    this.envCache = const {},
+    this.colabPlan,
+  });
+
+  /// v1.0.3: the user's Colab plan, `free` | `pro` (100 units a month) | `pro_plus` (500); null = not chosen yet.
+  final String? colabPlan;
 
   /// M7c "Speed up GPU setup": per provider (`colab`, `kaggle`).
   final Map<String, EnvCache> envCache;
@@ -806,6 +846,7 @@ class GpuSettings {
         keepAfterMin: (j['keep_after_min'] as num?)?.toInt() ?? 0,
         warmupOnFix: j['warmup_on_fix'] == true,
         idleUnitsPer10Min: (j['idle_units_per_10min'] as num?)?.toDouble(),
+        colabPlan: j['colab_plan'] as String?,
         envCache: {
           for (final e in ((j['env_cache'] as Map?) ?? const {}).entries)
             if (e.value is Map) '${e.key}': EnvCache.fromJson(Map<String, dynamic>.from(e.value as Map)),

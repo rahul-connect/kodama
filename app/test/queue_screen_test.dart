@@ -191,6 +191,7 @@ void main() {
 
   testWidgets('pick videos → Dub sends GPU, fallbacks, quality and output folder', (tester) async {
     final api = FakeEngineApi([]);
+    api.colabAccount = 'me@example.com'; // a GPU that can run (else: Finish setup)
     final desktop = FakeDesktop(picked: ['/v/A.mkv', '/v/B.mp4', '/v/notes.txt']);
     await pumpQueue(tester, api: api, desktop: desktop, prefs: {
       'output_dir': '/Users/me/Dubbed',

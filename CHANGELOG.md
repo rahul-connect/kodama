@@ -3,6 +3,26 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.3] - 2026-12-12
+
+A clearer setup wizard.
+
+### Changed
+- **GPU usage numbers only once an account is connected**, and only Kodama's own use: "Kodama used ~1.4 units this
+  month" (Colab), "Kodama used ~3 of 30 hours this week" (Kaggle). Pick your Colab plan (Free / Pro: 100 /
+  Pro+: 500 units a month) in the wizard or Settings; with Free there is no monthly total.
+- **"How to dub" works like Settings → AI services:** a tick per way of making voices and arrows to change the
+  order ("Kodama uses these in order. If one can't run, it tries the next."). Colab is ticked by default; Kaggle is
+  ticked once you add its token.
+- "Manual" is now **"Colab in your browser (manual)"**: you open Kodama's notebook in Colab yourself and bring the
+  results back, for when automatic Colab doesn't work.
+- **"This computer" is always listed:** on a capable computer it says the voice models (~size) are downloaded
+  automatically after you approve; on others it is greyed out with the reason (e.g. "needs 16 GB of memory").
+- **After "Skip for now"** the Library says what is missing ("Finish setup to start dubbing: a language model key /
+  a GPU account") with a **Finish setup** button that opens the wizard at that step. Dub stays visible but is off,
+  with the reason; "Only English subtitles" works once a language-model key is added. Adding videos, existing
+  dubs, Watch & review and Settings all work. The banner goes away as soon as setup is complete.
+
 ## [1.0.2] - 2026-12-12
 
 Install from Terminal, and build from source in one command.
