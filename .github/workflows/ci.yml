@@ -86,3 +86,11 @@ jobs:
           UV_VERSION: ${{ env.UV_VERSION }}
       - name: Install the tools as a new user's Kodama does
         run: app/tool/check_tools_install.sh app/build/dist/Kodama-macOS.dmg
+
+  shellcheck:
+    # the install scripts (scripts/install.sh is what `curl … | bash` runs) and the build tools
+    name: Shell scripts (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -x scripts/*.sh app/tool/*.sh

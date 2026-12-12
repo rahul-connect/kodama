@@ -3,6 +3,25 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.2] - 2026-12-12
+
+Install from Terminal, and build from source in one command.
+
+### Added
+- **Terminal install for Mac:**
+  `curl -fsSL https://raw.githubusercontent.com/rahul-connect/kodama/main/scripts/install.sh | bash`
+  downloads the latest DMG from GitHub Releases, checks its SHA-256, installs Kodama into /Applications (replacing
+  an older copy, quitting a running one first), removes the quarantine attribute and opens it. Safe to run again;
+  sudo only when /Applications needs it. README and website show it under the first-open note.
+- Each release publishes `Kodama-SHA256.txt` (SHA-256 of the DMG and the Windows zip).
+
+### Changed
+- **Build from source:** `bash app/tool/install_dev_app.sh` first checks Xcode and its command line tools,
+  CocoaPods, Flutter and uv (each missing one named with how to install it; `--check` only checks), makes the local
+  signing certificate once if it is missing (else signs ad hoc), and installs into /Applications. The README lists
+  the exact commands and prerequisites.
+- CI runs shellcheck on the install and build scripts.
+
 ## [1.0.1] - 2026-12-12
 
 Fixes for the first install and for uninstalling.

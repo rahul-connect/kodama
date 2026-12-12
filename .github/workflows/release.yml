@@ -88,6 +88,12 @@ jobs:
           merge-multiple: true
       - name: Check the asset names
         run: ls -l dist && test -f dist/Kodama-macOS.dmg && test -f dist/Kodama-Windows.zip
+      - name: Checksums (scripts/install.sh checks the DMG against this file)
+        # "<sha256>  <file name>" per line, the format of `shasum -a 256` / `sha256sum`
+        run: |
+          cd dist
+          sha256sum Kodama-macOS.dmg Kodama-Windows.zip > Kodama-SHA256.txt
+          cat Kodama-SHA256.txt
       - name: Release notes from CHANGELOG.md
         # the section "## [1.0.0] ..." for tag v1.0.0, up to the next "## "; fails if there is none
         run: |
@@ -105,4 +111,5 @@ jobs:
           files: |
             dist/Kodama-macOS.dmg
             dist/Kodama-Windows.zip
+            dist/Kodama-SHA256.txt
           fail_on_unmatched_files: true

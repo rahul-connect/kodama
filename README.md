@@ -24,6 +24,15 @@ You only do this once.
 
 </td></tr></table>
 
+**Prefer Terminal?** On a Mac:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rahul-connect/kodama/main/scripts/install.sh | bash
+```
+
+It downloads the latest DMG from GitHub Releases, checks its SHA-256, puts Kodama in Applications (replacing an
+older copy) without the "can't verify" stop, and opens it. [Read the script](scripts/install.sh) first if you like.
+
 <p align="center">
   <a href="docs/media/demo.mp4"><img src="docs/media/demo.gif" width="800"
      alt="Kodama in 20 seconds: add a video, Dub, watch the progress, then Watch & review: the lines follow playback, one line is fixed and the fix applied"></a>
@@ -178,11 +187,29 @@ licences, and some of them limit what you may do with the dubs:
 
 ## Build from source
 
-You need [uv](https://docs.astral.sh/uv/), ffmpeg and [Flutter](https://flutter.dev) (stable).
+Build and install your own Kodama.app into /Applications (Mac):
 
 ```bash
 git clone https://github.com/rahul-connect/kodama.git
 cd kodama
+bash app/tool/install_dev_app.sh
+```
+
+It needs:
+
+- **Xcode** from the App Store, with its command line tools (`xcode-select --install`);
+- **CocoaPods** (`brew install cocoapods`);
+- **[Flutter](https://docs.flutter.dev/get-started/install/macos)** (stable);
+- **[uv](https://docs.astral.sh/uv/)** (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
+- **ffmpeg** to dub (`brew install ffmpeg`).
+
+The script checks these first and says what is missing and how to install it (`--check` only checks). It signs the
+app with a local self-signed certificate it makes once (macOS asks for your login password to trust it), so
+rebuilds keep Keychain access; if that fails, it signs ad hoc. This build runs the engine from your checkout.
+
+For development:
+
+```bash
 uv sync                       # the Python engine
 uv run pytest                 # engine tests (no GPU, no network)
 cd app && flutter test        # app tests (fake engine)

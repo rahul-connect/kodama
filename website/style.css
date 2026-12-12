@@ -148,3 +148,12 @@ footer p { margin: 0; }
 .first-open p { margin: 0 0 10px; }
 .first-open p:last-child { margin: 0; }
 .first-open img { display: block; max-width: 100%; height: auto; margin: 4px 0 12px; border-radius: 8px; }
+
+/* v1.0.2: "Prefer Terminal?" under the first-open note */
+.terminal { max-width: 600px; margin: 0 auto 22px; text-align: left; font-size: 15px; }
+.terminal p { margin: 0 0 8px; }
+.terminal pre {
+  margin: 0 0 8px; padding: 12px 14px; overflow-x: auto; border-radius: 8px;
+  background: var(--ink); color: var(--paper); font-size: 13px; line-height: 1.4;
+}
+.terminal code { font-family: ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-all; }

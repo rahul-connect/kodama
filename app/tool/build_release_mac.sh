@@ -40,7 +40,7 @@ for arch in aarch64 x86_64; do
     got="$(shasum -a 256 "$CACHE/$UV_VERSION-$f" | awk '{print $1}')"
     [ "$want" = "$got" ] || { rm -f "$CACHE/$UV_VERSION-$f"; echo "uv checksum mismatch ($f)" >&2; exit 1; }
   fi
-  rm -rf "$CACHE/$arch" && mkdir -p "$CACHE/$arch"
+  rm -rf "${CACHE:?}/$arch" && mkdir -p "$CACHE/$arch"
   tar -xzf "$CACHE/$UV_VERSION-$f" -C "$CACHE/$arch" --strip-components 1
 done
 lipo -create "$CACHE/aarch64/uv" "$CACHE/x86_64/uv" -output "$RES/bin/uv"
@@ -48,6 +48,7 @@ chmod +x "$RES/bin/uv"
 
 # 4. Signature (no Apple Developer ID yet): the stable self-signed one when available (Keychain access survives
 #    updates), else ad hoc. uv first, then the whole app.
+# shellcheck source=SCRIPTDIR/signing.sh
 source "$APP_DIR/tool/signing.sh"
 kodama_sign "$RES/bin/uv" "$APP"
 codesign --verify --deep --strict "$APP"

@@ -39,7 +39,8 @@ uv run job import-results <id> <results.zip>                                    
 uv run job start <id> --gpu colab     # or kaggle: runs remotely, imports by itself (M2); start again re-attaches
 uv run engine serve          # M3 local API (docs/API.md): 127.0.0.1, token in <app-data>/engine.json
 cd app && flutter test       # app widget tests (fake API); flutter run -d macos starts the engine itself
-app/tool/install_dev_app.sh  # build the app and replace the installed one (/Applications by default; dev: uses this repo's engine)
+app/tool/install_dev_app.sh  # checks Xcode/CocoaPods/Flutter/uv, builds, signs, installs into /Applications (dev: uses this repo's engine)
+scripts/install.sh           # the Terminal install of the latest release (curl … | bash): DMG + SHA-256 from Releases
 app/tool/build_release_mac.sh  # universal Kodama-macOS.dmg that works without this repo (app/build/dist/)
 app/tool/make_signing_cert.sh  # M7d, once per Mac: the stable self-signed signature (Keychain access survives updates)
 uv run pytest                # regression test: prepare -> fake-TTS worker -> assemble (no GPU, no LLM)
