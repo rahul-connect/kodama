@@ -158,10 +158,13 @@ class InstallProgress {
 }
 
 class InstallError implements Exception {
-  const InstallError(this.message, this.action);
+  const InstallError(this.message, this.action, {this.details = ''});
 
   final String message;
   final String action;
+
+  /// The technical reason (shown only behind Details), e.g. the URL and HTTP status of a refused download.
+  final String details;
 
   @override
   String toString() => message;
@@ -214,7 +217,8 @@ class RuntimeInstaller {
       final env = {...Platform.environment, ...paths.uvEnvironment()};
       Future<void> step(int n, String label, List<String> args, {bool optional = false, String? exe}) async {
         var last = '';
-        String? said; // a plain-words failure from runtime_setup ({"ok": false, "message": ...})
+        String? said; // a plain-words failure from runtime_setup ({"ok": false, "message": ..., "details": ...})
+        var saidDetails = '';
         out.add(InstallProgress(n, label));
         log.writeln('\$ ${[exe ?? 'uv', ...args].join(' ')}');
         final code = await run(exe ?? paths.uv, args, paths.engineSrc, env, (l) {
@@ -222,19 +226,27 @@ class RuntimeInstaller {
           final t = l.trim();
           if (t.isEmpty) return;
           last = t;
+          var detail = t;
           if (t.startsWith('{')) {
+            detail = '';
             try {
               final j = jsonDecode(t) as Map;
-              if (j['ok'] == false) said = '${j['message']}';
+              if (j['ok'] == false) {
+                said = '${j['message']}';
+                saidDetails = '${j['details'] ?? ''}';
+              }
+              // a source that did not work: "Couldn't download ffmpeg (the server refused). Kodama will try another source."
+              if (j['notice'] is String) detail = j['notice'] as String;
             } catch (_) {}
           }
-          out.add(InstallProgress(n, label, detail: t.startsWith('{') ? '' : t, fraction: _fraction(t)));
+          out.add(InstallProgress(n, label, detail: detail, fraction: _fraction(t)));
         });
         if (code != 0 && !optional) {
           throw InstallError(said ?? '$label did not finish.',
               last.contains('network') || last.contains('connect') || last.contains('dns')
                   ? 'Check your internet connection, then press Try again.'
-                  : 'Press Try again. If it happens again, Show log has the details.');
+                  : 'Press Try again. If it happens again, Show log has the details.',
+              details: saidDetails);
         }
       }
 

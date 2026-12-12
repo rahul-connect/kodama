@@ -34,6 +34,22 @@ def load16k(path: str | Path) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
+def _fetch(url: str, dest: Path, tries: int = 3) -> None:
+    """Download with a real User-Agent (some servers refuse Python's default one), 3 tries with a growing pause."""
+    import time  # noqa: PLC0415
+
+    for attempt in range(1, tries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Kodama/1.0 (+https://github.com/rahul-connect/kodama)"})
+            with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:  # noqa: S310 - fixed https URL
+                f.write(r.read())
+            return
+        except OSError:
+            if attempt == tries:
+                raise
+            time.sleep(2 * attempt)
+
+
 @lru_cache(maxsize=1)
 def _session():
     import onnxruntime as ort  # noqa: PLC0415
@@ -42,7 +58,7 @@ def _session():
     if not p.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".part")
-        urllib.request.urlretrieve(SILERO_URL, tmp)
+        _fetch(SILERO_URL, tmp)
         tmp.rename(p)
     return ort.InferenceSession(str(p), providers=["CPUExecutionProvider"])
 

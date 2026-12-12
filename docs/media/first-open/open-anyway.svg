@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="262" viewBox="0 0 720 262">
+  <!-- Drawn (not a screenshot): the Security part of macOS System Settings → Privacy & Security after Kodama was
+       stopped. Rendered to open-anyway.png with headless Chrome (README "First time on a Mac"). -->
+  <style>
+    text { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #1d1d1f; }
+    .small { font-size: 13px; fill: #6e6e73; }
+    .body { font-size: 14px; }
+    .head { font-size: 15px; font-weight: 600; }
+  </style>
+  <rect width="720" height="262" rx="12" fill="#ececec"/>
+  <!-- window title bar -->
+  <rect width="720" height="44" rx="12" fill="#e3e3e3"/>
+  <rect y="32" width="720" height="12" fill="#e3e3e3"/>
+  <circle cx="22" cy="22" r="6" fill="#ff5f57"/><circle cx="42" cy="22" r="6" fill="#febc2e"/><circle cx="62" cy="22" r="6" fill="#28c840"/>
+  <text x="96" y="27" class="head">Privacy &amp; Security</text>
+  <line x1="0" y1="44" x2="720" y2="44" stroke="#d2d2d2"/>
+  <text x="32" y="80" class="head">Security</text>
+  <!-- grouped box -->
+  <rect x="24" y="94" width="672" height="140" rx="10" fill="#ffffff" stroke="#dcdcdc"/>
+  <text x="44" y="126" class="body">Allow applications from</text>
+  <rect x="436" y="108" width="240" height="26" rx="6" fill="#ffffff" stroke="#cfcfcf"/>
+  <text x="450" y="126" class="body">App Store &amp; Known Developers</text>
+  <line x1="44" y1="150" x2="676" y2="150" stroke="#e6e6e6"/>
+  <text x="44" y="188" class="body">“Kodama” was blocked to protect your Mac.</text>
+  <!-- the button, highlighted -->
+  <rect x="546" y="168" width="130" height="30" rx="7" fill="#ffffff" stroke="#c9c9c9"/>
+  <text x="611" y="188" class="body" text-anchor="middle" style="font-weight:500">Open Anyway</text>
+  <rect x="540" y="162" width="142" height="42" rx="11" fill="none" stroke="#E2492F" stroke-width="3"/>
+  <!-- pointer -->
+  <path d="M 640 200 l 0 26 l 7 -6 l 5 11 l 4 -2 l -5 -11 l 9 0 z" fill="#1d1d1f" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

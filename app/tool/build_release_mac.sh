@@ -54,11 +54,49 @@ codesign --verify --deep --strict "$APP"
 codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /Designated requirement: /p'
 echo "Architectures: $(lipo -archs "$APP/Contents/MacOS/Kodama") (app), $(lipo -archs "$RES/bin/uv") (uv)"
 
-# 5. The disk image: Kodama.app + an Applications shortcut.
-rm -rf "$OUT/stage" && mkdir -p "$OUT/stage"
+# 5. The disk image: Kodama.app + an Applications shortcut, in a window with a background that says "Drag Kodama to
+#    Applications" and the one-line first-open hint (tool/dmg/background.tiff, drawn from background.svg). Finder lays
+#    out a read-write image (window size, icon positions, background), which is then compressed. If Finder cannot be
+#    scripted (no GUI session), the DMG is made without the layout and the build says so.
+rm -rf "$OUT/stage" && mkdir -p "$OUT/stage/.background"
 ditto "$APP" "$OUT/stage/Kodama.app"
 ln -s /Applications "$OUT/stage/Applications"
-rm -f "$OUT/Kodama-macOS.dmg"
-hdiutil create -quiet -volname "Kodama" -srcfolder "$OUT/stage" -ov -format UDZO "$OUT/Kodama-macOS.dmg"
+cp "$APP_DIR/tool/dmg/background.tiff" "$OUT/stage/.background/background.tiff"
+rm -f "$OUT/Kodama-macOS.dmg" "$OUT/rw.dmg"
+hdiutil create -quiet -volname "Kodama" -srcfolder "$OUT/stage" -ov -format UDRW -fs HFS+ "$OUT/rw.dmg"
+MNT="/Volumes/Kodama"
+[ -d "$MNT" ] && hdiutil detach -quiet -force "$MNT" || true
+hdiutil attach -quiet -readwrite -noverify -noautoopen -mountpoint "$MNT" "$OUT/rw.dmg"
+if perl -e 'alarm 120; exec @ARGV' osascript <<'AS'  # at most 2 min (a permission prompt must not hang CI)
+tell application "Finder"
+  tell disk "Kodama"
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {200, 120, 860, 520}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 112
+    set text size of opts to 13
+    set background picture of opts to file ".background:background.tiff"
+    set position of item "Kodama.app" of container window to {165, 190}
+    set position of item "Applications" of container window to {495, 190}
+    update without registering applications
+    delay 1
+    close
+  end tell
+end tell
+AS
+then
+  echo "DMG window: background + icon layout set"
+else
+  echo "warning: Finder could not lay out the DMG window; it has no background" >&2
+fi
+chflags hidden "$MNT/.background" 2>/dev/null || true
+sync
+hdiutil detach -quiet "$MNT" || { sleep 2; hdiutil detach -quiet -force "$MNT"; }
+hdiutil convert -quiet "$OUT/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT/Kodama-macOS.dmg"
+rm -f "$OUT/rw.dmg"
 rm -rf "$OUT/stage"
 echo "Built: $OUT/Kodama-macOS.dmg ($(du -h "$OUT/Kodama-macOS.dmg" | cut -f1))"

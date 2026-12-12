@@ -21,7 +21,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -164,7 +163,9 @@ def _code(dest: Path) -> None:
     if (dest / "pyproject.toml").exists():
         return
     tmp = dest.parent / "index-tts.zip"
-    urllib.request.urlretrieve(TTS_ZIP, tmp)  # noqa: S310 - fixed https URL
+    from kodama_engine.runtime_setup import fetch  # noqa: PLC0415 (Kodama's User-Agent, 3 tries)
+
+    fetch(TTS_ZIP, tmp, "voice tools")
     with zipfile.ZipFile(tmp) as z:
         top = z.namelist()[0].split("/")[0]
         z.extractall(dest.parent)

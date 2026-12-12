@@ -12,6 +12,18 @@
   <a href="https://rahul-connect.github.io/kodama/">Website</a>
 </p>
 
+<table align="center"><tr><td>
+
+**First time on a Mac:** macOS will say it can't verify Kodama, because it's a free app that isn't notarized by
+Apple. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+You only do this once.
+
+<img src="docs/media/first-open/open-anyway.png" width="360" alt="System Settings → Privacy &amp; Security: &quot;Kodama&quot; was blocked to protect your Mac, with the Open Anyway button">
+
+**First time on Windows:** SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
+
+</td></tr></table>
+
 <p align="center">
   <a href="docs/media/demo.mp4"><img src="docs/media/demo.gif" width="800"
      alt="Kodama in 20 seconds: add a video, Dub, watch the progress, then Watch & review: the lines follow playback, one line is fixed and the fix applied"></a>
@@ -160,8 +172,8 @@ licences, and some of them limit what you may do with the dubs:
 ## Uninstall
 
 - **Mac:** in Kodama, open **Settings → Advanced → Uninstall Kodama…** first. It lists and removes its tools, data,
-  Keychain items and the copies it stored in your GPU accounts. Your dubbed videos stay. Then drag Kodama to the
-  Trash. (Dragging the app to the Trash alone leaves those behind.)
+  Keychain items and the copies it stored in your GPU accounts, then quits and moves Kodama itself to the Bin. Your
+  dubbed videos stay. (Dragging the app to the Bin alone leaves those behind.)
 - **Windows:** **Settings → Advanced → Uninstall Kodama…**, then delete the unzipped folder.
 
 ## Build from source

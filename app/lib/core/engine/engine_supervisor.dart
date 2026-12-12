@@ -130,7 +130,7 @@ class EngineSupervisor {
       }
       return true;
     } on InstallError catch (e) {
-      _fail(e.message, e.action);
+      _fail(e.message, e.action, details: e.details);
     } catch (e) {
       _fail('$what did not finish: $e', 'Press Try again. If it happens again, Show log has the details.');
     }
@@ -222,9 +222,10 @@ class EngineSupervisor {
     _watchdog = Timer.periodic(healthEvery, (_) => _check());
   }
 
-  void _fail(String message, String action) {
+  void _fail(String message, String action, {String details = ''}) {
     _watchdog?.cancel();
-    _set(EngineStatus(EnginePhase.failed, message: message, action: action, detail: _tail.join('\n')));
+    _set(EngineStatus(EnginePhase.failed, message: message, action: action,
+        detail: details.isNotEmpty ? details : _tail.join('\n')));
   }
 
   Future<void> _check() async {

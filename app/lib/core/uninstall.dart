@@ -172,3 +172,59 @@ Future<int> dirSize(String path) async {
   } catch (_) {}
   return n;
 }
+
+/// v1.0.1: after an uninstall Kodama also removes itself. The app quits; a small detached helper waits for it to
+/// end, moves Kodama.app to the Trash (the Finder's own Trash, so Put Back works; wherever the app is installed) and
+/// shows "Kodama is uninstalled". Dubbed videos stay. macOS only (Windows has its own uninstaller).
+class SelfRemover {
+  SelfRemover({String? executable, bool? mac, Future<void> Function(String exe, List<String> args)? start})
+    : executable = executable ?? Platform.resolvedExecutable,
+      mac = mac ?? Platform.isMacOS,
+      _start = start ?? _detached;
+
+  final String executable;
+  final bool mac;
+  final Future<void> Function(String exe, List<String> args) _start;
+
+  static Future<void> _detached(String exe, List<String> args) =>
+      Process.start(exe, args, mode: ProcessStartMode.detached);
+
+  /// The installed Kodama.app this process runs from, or null (not macOS, or a development build in Flutter's
+  /// build folder, which is never moved).
+  String? get bundle {
+    if (!mac) return null;
+    final i = executable.indexOf('.app/Contents/MacOS/');
+    if (i < 0) return null;
+    final app = executable.substring(0, i + 4);
+    if (app.contains('/build/macos/Build/Products/')) return null;
+    return app;
+  }
+
+  /// The helper: waits for [pid] to end, trashes the app (JavaScript for Automation: NSFileManager.trashItem, no
+  /// Finder permission needed; `mv` into ~/.Trash if that fails), then the notification.
+  static const helper = r'''
+pid="$1"; app="$2"; out="$3"
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+sleep 0.5
+/usr/bin/osascript -l JavaScript - "$app" <<'JS' >/dev/null 2>&1 || mv "$app" "$HOME/.Trash/" 2>/dev/null
+ObjC.import('Foundation');
+function run(argv) {
+  const url = $.NSURL.fileURLWithPath(argv[0]);
+  if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, null, null)) throw new Error('not moved');
+}
+JS
+/usr/bin/osascript - "$out" <<'AS' >/dev/null 2>&1
+on run argv
+  display notification ("Your dubbed videos stay in " & item 1 of argv & ".") with title "Kodama is uninstalled"
+end run
+AS
+''';
+
+  /// Starts the helper (call right before quitting). False when there is nothing to move (see [bundle]).
+  Future<bool> afterQuit({required String outputDir}) async {
+    final app = bundle;
+    if (app == null) return false;
+    await _start('/bin/sh', ['-c', helper, 'kodama-uninstall', '$pid', app, outputDir]);
+    return true;
+  }
+}

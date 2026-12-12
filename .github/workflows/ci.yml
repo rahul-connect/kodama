@@ -1,4 +1,5 @@
-# CI on every push and pull request: engine tests + Flutter analyze/test, on macOS and Windows.
+# CI on every push and pull request: engine tests + Flutter analyze/test, on macOS and Windows, and the packaged
+# app's first-run tools install on a clean Mac (tools-install).
 # Windows is early: its jobs run with continue-on-error (some tests still fail there) and never fail the run.
 # Engine tests use Python 3.12, the version the app's runtime installs.
 name: CI
@@ -61,3 +62,26 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+
+  tools-install:
+    # v1.0.1: the packaged app's first-run tools install on a clean macos-15 runner (no Homebrew ffmpeg on PATH),
+    # with every pinned ffmpeg source checked, so a download host that starts refusing (v1.0.0: HTTP 403) fails here.
+    name: Tools install from the packaged app (macos-15)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build the release app (universal, ad hoc)
+        run: app/tool/build_release_mac.sh
+        env:
+          UV_VERSION: ${{ env.UV_VERSION }}
+      - name: Install the tools as a new user's Kodama does
+        run: app/tool/check_tools_install.sh app/build/dist/Kodama-macOS.dmg

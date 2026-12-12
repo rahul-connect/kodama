@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
+  <!-- The DMG window's background (build_release_mac.sh): Kodama.app sits at (165, 190), Applications at (495, 190).
+       background.tiff = this drawing at 1x + 2x (headless Chrome screenshots at 660x400, scale 1 and 2, joined by
+       tiffutil -cathidpicheck), so Finder shows it sharp on Retina screens. -->
+  <style>
+    text { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #141A28; }
+  </style>
+  <rect width="660" height="400" fill="#F3ECE2"/>
+  <text x="330" y="62" font-size="22" font-weight="600" text-anchor="middle">Drag Kodama to Applications</text>
+  <!-- arrow between the two icons -->
+  <path d="M 262 190 L 392 190" stroke="#E2492F" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path d="M 380 177 L 398 190 L 380 203" stroke="#E2492F" stroke-width="4" stroke-linecap="round"
+        stroke-linejoin="round" fill="none"/>
+  <line x1="40" y1="306" x2="620" y2="306" stroke="rgba(20,26,40,0.16)"/>
+  <text x="330" y="336" font-size="13" text-anchor="middle" fill="rgba(20,26,40,0.72)">First time: if macOS can't verify Kodama, click Done, then System Settings →</text>
+  <text x="330" y="356" font-size="13" text-anchor="middle" fill="rgba(20,26,40,0.72)">Privacy &amp; Security → Open Anyway. You only do this once.</text>
+</svg>

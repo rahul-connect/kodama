@@ -139,3 +139,12 @@ footer p { margin: 0; }
   .btn { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* v1.0.1: the first-open note right under the download buttons */
+.first-open {
+  max-width: 600px; margin: 0 auto 22px; padding: 16px 20px; text-align: left;
+  border: 1.5px solid var(--line); border-radius: 12px; font-size: 15px;
+}
+.first-open p { margin: 0 0 10px; }
+.first-open p:last-child { margin: 0; }
+.first-open img { display: block; max-width: 100%; height: auto; margin: 4px 0 12px; border-radius: 8px; }

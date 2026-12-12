@@ -42,6 +42,8 @@ jobs:
           [[ "$archs" == *x86_64* && "$archs" == *arm64* ]]
           codesign --verify --deep --strict "$RUNNER_TEMP/k/Kodama.app"
           hdiutil detach "$RUNNER_TEMP/k"
+      - name: Install the tools as a new user's Kodama does (no Homebrew ffmpeg; every ffmpeg source)
+        run: app/tool/check_tools_install.sh app/build/dist/Kodama-macOS.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: Kodama-macOS.dmg

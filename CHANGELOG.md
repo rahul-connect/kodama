@@ -3,6 +3,34 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.1] - 2026-12-12
+
+Fixes for the first install and for uninstalling.
+
+### Fixed
+- **The tools install no longer fails at ffmpeg with "HTTP Error 403: Forbidden".** The download host refused
+  Python's default user agent. ffmpeg now comes from GitHub release assets (pinned version, SHA-256 checked, with a
+  second source as a fallback), every download says who it is (`Kodama/1.0`) and is tried 3 times with a pause.
+  A failing source shows a plain message ("Couldn't download ffmpeg (the server refused). Kodama will try another
+  source.") with the technical reason behind **Details**.
+- A working ffmpeg already on the computer (e.g. Homebrew's) is used instead of a download.
+- Each ffmpeg build is checked for the encoders Kodama needs before it is used.
+- The other runtime downloads (the voice-detection model, the voice tools for "This computer") now also send a user
+  agent and retry.
+- Links (About → Made by, the repository) open with the system's `open` by its full path in the release app.
+
+### Changed
+- **Uninstall also removes the app:** after removing its data, keys and GPU copies, Kodama quits, a small helper
+  moves Kodama.app to the Bin (wherever it is installed) and a notification says "Kodama is uninstalled". Your
+  dubbed videos stay.
+- The DMG window shows "Drag Kodama to Applications" and how to open Kodama the first time.
+- README and website: a short first-open note right under the download buttons (Mac: Open Anyway in Privacy &
+  Security; Windows: SmartScreen More info → Run anyway).
+- Dev installs (`app/tool/install_dev_app.sh`) replace Kodama where it is already installed (/Applications by
+  default), so there are never two copies.
+- CI runs the packaged app's full tools install on a clean macos-15 runner (no Homebrew ffmpeg) and checks every
+  ffmpeg source, so a download that starts failing is caught before a release.
+
 ## [1.0.0] - 2026-12-11
 
 The first public version of Kodama, emotion-aware video dubbing: a desktop app that turns a video into an English

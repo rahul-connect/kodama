@@ -38,7 +38,7 @@ those are installed during first-run setup.
 
 | Tool | Used for | Licence | Link |
 |---|---|---|---|
-| FFmpeg / ffprobe (static builds by Martin Riedl for macOS, Gyan Doshi for Windows) | Reads and writes videos; downloaded during setup, run as a separate program | GPL-3.0 (these builds use `--enable-gpl --enable-version3`) | [ffmpeg.org](https://ffmpeg.org), [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de), [gyan.dev/ffmpeg](https://www.gyan.dev/ffmpeg/builds/) |
+| FFmpeg / ffprobe (static builds: macOS from [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) b6.1.1 on GitHub, else Martin Riedl's 9.1; Windows Gyan Doshi's 8.0 on GitHub, else ffmpeg-static; an ffmpeg already on the computer, e.g. Homebrew's, is used instead when it works) | Reads and writes videos; downloaded during setup (pinned, SHA-256-checked), run as a separate program | GPL-3.0 (GPL builds, e.g. `--enable-gpl --enable-version3`) | [ffmpeg.org](https://ffmpeg.org), [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static), [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de), [gyan.dev/ffmpeg](https://www.gyan.dev/ffmpeg/builds/) |
 | mpv (libmpv) + FFmpeg libraries, bundled by media_kit | The player in the app | LGPL-2.1+ (libmpv, `-Dgpl=false`) / LGPL-3.0+ (FFmpeg libraries) | [mpv.io](https://mpv.io), [media-kit/libmpv-darwin-build](https://github.com/media-kit/libmpv-darwin-build) |
 | media_kit | Player bindings | MIT | [github.com/media-kit/media-kit](https://github.com/media-kit/media-kit) |
 | python-audio-separator | Runs the separation model | MIT | [github.com/nomadkaraoke/python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator) |

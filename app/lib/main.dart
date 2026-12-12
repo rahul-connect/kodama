@@ -1,6 +1,6 @@
 import 'core/ui/brand.dart';
 import 'dart:async';
-import 'dart:io' show exit;
+import 'dart:io' show exit, stderr, stdout;
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
@@ -15,6 +15,7 @@ import 'app/router.dart';
 import 'core/engine/engine_providers.dart';
 import 'core/platform/background.dart';
 import 'core/prefs/app_prefs.dart';
+import 'core/engine/runtime.dart';
 import 'core/uninstall.dart';
 import 'core/prefs/file_prefs.dart';
 import 'features/settings/data/keys_store.dart';
@@ -29,6 +30,25 @@ Future<void> main(List<String> args) async {
     final prefs = await SharedPreferences.getInstance();
     await Uninstaller(keys: KeysStore(), prefs: prefs).run({'app_data', 'keys', 'models'});
     exit(0);
+  }
+  if (args.contains('--install-tools')) {
+    // CI (app/tool/check_tools_install.sh): the first-run tools install of a release build, headless, with the same
+    // code the setup wizard runs. Exit 0 only when the runtime is ready (Python, engine, ffmpeg + ffprobe).
+    final rt = RuntimePaths.bundled();
+    if (rt == null) {
+      stderr.writeln('Not a release build (no bundled engine).');
+      exit(2);
+    }
+    try {
+      await for (final s in RuntimeInstaller(rt).install()) {
+        stdout.writeln('step ${s.step}: ${s.label}${s.detail.isEmpty ? '' : ' · ${s.detail}'}');
+      }
+    } on InstallError catch (e) {
+      stderr.writeln('${e.message}\n${e.action}\n${e.details}');
+      exit(1);
+    }
+    stdout.writeln(rt.ready ? 'ready' : 'not ready: ${rt.problems().join(' ')}');
+    exit(rt.ready ? 0 : 1);
   }
   await const MacosWindowUtilsConfig().apply();
   MediaKit.ensureInitialized(); // the review player (mpv)

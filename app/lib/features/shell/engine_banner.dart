@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:kodama/core/ui/app_button.dart';
@@ -47,10 +48,7 @@ class EngineBanner extends ConsumerWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s.message, style: t.headline),
             if (s.action != null) Text('What to do: ${s.action}', style: t.body),
-            if (failed && (s.detail ?? '').trim().isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(s.detail!.trim(), style: t.caption2.copyWith(fontFamily: 'Menlo'), maxLines: 8),
-            ],
+            if (failed && (s.detail ?? '').trim().isNotEmpty) _Details(s.detail!.trim()),
           ]),
         ),
         if (installFailed)
@@ -75,6 +73,40 @@ class EngineBanner extends ConsumerWidget {
             onPressed: () => ref.read(engineSupervisorProvider).restart(),
             child: const Text('Restart engine'),
           ),
+      ]),
+    );
+  }
+}
+
+/// The technical reason behind a failure, only after a click on Details (plain words stay above it).
+class _Details extends StatefulWidget {
+  const _Details(this.text);
+
+  final String text;
+
+  @override
+  State<_Details> createState() => _DetailsState();
+}
+
+class _DetailsState extends State<_Details> {
+  var _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = MacosTheme.of(context).typography;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextBtn(
+          key: const Key('engine-details'),
+          label: _open ? 'Hide details' : 'Details',
+          onPressed: () => setState(() => _open = !_open),
+        ),
+        if (_open) ...[
+          const SizedBox(height: 4),
+          SelectableText(widget.text, key: const Key('engine-details-text'),
+              style: t.caption2.copyWith(fontFamily: 'Menlo'), maxLines: 8),
+        ],
       ]),
     );
   }

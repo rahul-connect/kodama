@@ -15,12 +15,13 @@ class Desktop {
     extensions: ['mkv', 'mp4', 'mov', 'webm', 'avi', 'm4v', 'ts', 'm2ts', 'wmv', 'flv'],
   );
 
+  // macOS: /usr/bin/open by its full path (a release app started from Finder gets only the system PATH).
   Future<void> showInFinder(String path) =>
-      Platform.isWindows ? Process.run('explorer.exe', ['/select,', path]) : Process.run('open', ['-R', path]);
+      Platform.isWindows ? Process.run('explorer.exe', ['/select,', path]) : Process.run('/usr/bin/open', ['-R', path]);
 
   // Windows: `start` is a cmd built-in; the empty "" is the window title.
   Future<void> open(String path) =>
-      Platform.isWindows ? Process.run('cmd', ['/c', 'start', '', path]) : Process.run('open', [path]);
+      Platform.isWindows ? Process.run('cmd', ['/c', 'start', '', path]) : Process.run('/usr/bin/open', [path]);
 
   /// A web page in the default browser (only https).
   Future<void> openUrl(String url) async {

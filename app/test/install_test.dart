@@ -90,6 +90,24 @@ void main() {
     });
   });
 
+  testWidgets('a failed install shows plain words; the technical reason only behind Details', (tester) async {
+    await tester.binding.setSurfaceSize(AppWindow.minSize);
+    await pumpWizard(
+        tester,
+        await fakeScope(
+            api: FakeEngineApi([]),
+            status: const EngineStatus(EnginePhase.failed,
+                message: "Couldn't download ffmpeg (the video tools) from any source.",
+                action: 'Check your internet connection, then press Try again.',
+                detail: 'GitHub: the server refused (HTTP Error 403: Forbidden)')));
+    await settle(tester);
+    expect(find.textContaining("Couldn't download ffmpeg"), findsWidgets);
+    expect(find.textContaining('HTTP Error 403'), findsNothing);
+    await tester.tap(find.byKey(const Key('engine-details')).first);
+    await settle(tester);
+    expect(find.textContaining('HTTP Error 403'), findsWidgets);
+  });
+
   group('RuntimeInstaller', () {
     late Directory tmp;
     late RuntimePaths paths;
@@ -165,6 +183,35 @@ void main() {
       });
       await tools.install().drain<void>();
       expect(paths.ready, isTrue);
+    });
+
+    test('v1.0.1: a refused ffmpeg source is a plain notice; the technical reason stays behind Details', () async {
+      final steps = <InstallProgress>[];
+      final inst = RuntimeInstaller(paths, run: (exe, args, cwd, env, line) async {
+        if (args.first == 'sync') fakeVenv(paths);
+        if (args.contains('ffmpeg')) {
+          line(jsonEncode({
+            'step': 'ffmpeg',
+            'notice': "Couldn't download ffmpeg (the server refused). Kodama will try another source.",
+            'details': 'https://example.invalid/ffmpeg.gz: HTTP Error 403: Forbidden',
+          }));
+          line(jsonEncode({
+            'ok': false,
+            'message': "Couldn't download ffmpeg (the video tools) from any source. Check your internet connection, "
+                'then press Try again.',
+            'details': 'GitHub: the server refused (HTTP Error 403: Forbidden)',
+          }));
+          return 1;
+        }
+        return 0;
+      });
+      await expectLater(
+          inst.install().handleError((Object e) => throw e).forEach(steps.add),
+          throwsA(isA<InstallError>()
+              .having((e) => e.message, 'message', allOf(contains("Couldn't download ffmpeg"), isNot(contains('HTTP'))))
+              .having((e) => e.details, 'details', contains('403'))));
+      expect(steps.map((s) => s.detail), contains("Couldn't download ffmpeg (the server refused). Kodama will try another source."));
+      expect(steps.map((s) => s.detail).where((d) => d.contains('HTTP')), isEmpty);
     });
   });
 }

@@ -422,4 +422,52 @@ void main() {
     await settle(tester);
     expect(quit, isFalse);
   });
+
+  testWidgets('v1.0.1: Uninstall and quit starts the helper that moves Kodama.app to the Trash, then quits',
+      (tester) async {
+    var quit = false;
+    final started = <List<String>>[];
+    final scope = await fakeScope(api: FakeEngineApi([]));
+    final tmp = Directory.systemTemp.createTempSync('kodama-un3');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    await pumpAt(tester, const SettingsView(), [
+      ...scope,
+      quitAppProvider.overrideWithValue(() => quit = true),
+      selfRemoverProvider.overrideWithValue(SelfRemover(
+          executable: '/Applications/Kodama.app/Contents/MacOS/Kodama',
+          mac: true,
+          start: (exe, args) async => started.add([exe, ...args]))),
+      uninstallerProvider.overrideWith(
+        (ref) => FixedPlan(
+          keys: ref.read(keysStoreProvider),
+          prefs: ref.read(sharedPrefsProvider),
+          support: p.join(tmp.path, 'support'),
+          home: tmp.path,
+        ),
+      ),
+    ], size: const Size(1100, 4000));
+    await tester.tap(find.byKey(const Key('advanced')));
+    await settle(tester);
+    await scrollTo(tester, 'uninstall');
+    await tester.tap(find.byKey(const Key('uninstall')));
+    await settle(tester);
+    if (Platform.isMacOS) expect(find.textContaining('moves Kodama itself to the Trash'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('uninstall-go')));
+    await settle(tester);
+    expect(started.single.take(2), ['/bin/sh', '-c']);
+    expect(started.single.skip(5), ['/Applications/Kodama.app', isNotEmpty]); // pid, app, dubbed-videos folder
+    expect(started.single[4], '$pid');
+    expect(quit, isTrue);
+  });
+
+  test('v1.0.1: only an installed Kodama.app moves itself to the Trash', () {
+    SelfRemover at(String exe, {bool mac = true}) => SelfRemover(executable: exe, mac: mac, start: (_, _) async {});
+    expect(at('/Applications/Kodama.app/Contents/MacOS/Kodama').bundle, '/Applications/Kodama.app');
+    expect(at('/Users/me/Applications/Kodama.app/Contents/MacOS/Kodama').bundle, '/Users/me/Applications/Kodama.app');
+    expect(at('/Users/me/Downloads/Kodama.app/Contents/MacOS/Kodama').bundle, '/Users/me/Downloads/Kodama.app');
+    // a development build is never moved, nor anything on Windows (its own uninstaller removes the app)
+    expect(at('/repo/app/build/macos/Build/Products/Debug/Kodama.app/Contents/MacOS/Kodama').bundle, isNull);
+    expect(at('C:\\Program Files\\Kodama\\Kodama.exe', mac: false).bundle, isNull);
+    expect(SelfRemover.helper, allOf(contains('trashItemAtURL'), contains('Kodama is uninstalled'), contains('kill -0')));
+  });
 }

@@ -22,6 +22,9 @@ final uninstallerProvider = Provider.autoDispose<Uninstaller>(
   ),
 );
 
+/// v1.0.1: what moves Kodama.app to the Trash once the app has quit (replaced in tests).
+final selfRemoverProvider = Provider<SelfRemover>((ref) => SelfRemover());
+
 /// How the app quits after an uninstall (replaced in tests).
 final quitAppProvider = Provider<void Function()>(
   (ref) =>
@@ -68,6 +71,8 @@ class _UninstallSheetState extends ConsumerState<UninstallSheet> {
     final failed = await _u.run(_chosen, stopEngine: () => ref.read(engineSupervisorProvider).stop());
     if (!mounted) return;
     if (failed.isEmpty) {
+      // the helper moves Kodama.app to the Trash once this process has ended, then says it is uninstalled
+      await ref.read(selfRemoverProvider).afterQuit(outputDir: ref.read(prefsProvider).outputDir);
       ref.read(quitAppProvider)();
       return;
     }
@@ -90,9 +95,9 @@ class _UninstallSheetState extends ConsumerState<UninstallSheet> {
           Text('Uninstall Kodama', style: t.title2),
           const SizedBox(height: 6),
           Text(
-            'This removes everything Kodama added to this computer and your GPU accounts, then quits. Your dubbed '
-            'videos stay in ${ref.watch(prefsProvider).outputDir}.${mac ? ' Afterwards, drag Kodama from Applications '
-                      'to the Trash.' : ''}',
+            'This removes everything Kodama added to this computer and your GPU accounts, then quits'
+            '${mac ? ' and moves Kodama itself to the Trash' : ''}. Your dubbed videos stay in '
+            '${ref.watch(prefsProvider).outputDir}.',
             style: t.body,
           ),
           const SizedBox(height: 12),
