@@ -274,8 +274,10 @@ class Runner:
 
     def wait_for_choice(self, job_id: str, err: ErrorInfo) -> Job | None:
         """M7e: a quality step (the dub script) found only lower-grade models. "wait": paused until the best model is
-        back (`resume_at`, continued by `auto_resume`). "ask": the same wait, plus the choice for the app
-        (`job.llm_choice`, answered with POST /v1/jobs/{id}/llm-choice); nobody answering = waiting."""
+        back (`resume_at`, continued by `auto_resume`). "ask" (v1.0.4): the choice for the app (`job.llm_choice`,
+        answered with POST /v1/jobs/{id}/llm-choice); nobody answering for `ask_timeout_min` = the job continues with
+        the next model (`continue_at`, also by `auto_resume`; its lines are tagged and "Improve n lines" offered)."""
+        from .. import llm_providers as lp  # noqa: PLC0415
         from . import quota  # noqa: PLC0415
 
         j = self.store.get(job_id)
@@ -285,10 +287,16 @@ class Runner:
         at = float(info.get("reset_at") or time.time() + 900)
         ask = info.get("policy", "ask") == "ask"
         why = info.get("reason_text") or "the best language model isn't available"
-        msg = (f"Waiting for your choice: {why}. Continues by itself {quota.at_when(at)}."
+        go_on = ask and info.get("next")
+        if go_on:  # the best model may be back sooner: whichever comes first
+            info = {**info, "continue_at": round(time.time() + 60 * lp.settings()["ask_timeout_min"])}
+        msg = (f"Waiting for your choice: {why}. Continues with the next model {quota.at_when(info['continue_at'])}."
+               if go_on else f"Waiting for your choice: {why}. Continues by itself {quota.at_when(at)}."
                if ask else f"Waiting for the best language model: {why}. Continues by itself {quota.at_when(at)}.")
-        p = {**{k: v for k, v in j.progress.items() if k != "activity"}, "resume_at": round(at),
-             "resume_reason": "llm_choice" if ask else "llm_best", "notice": {"message": msg, "details": None}}
+        p = {**{k: v for k, v in j.progress.items() if k != "activity"},
+             "resume_at": round(min(at, info["continue_at"]) if go_on else at),
+             "resume_reason": "llm_choice" if ask else "llm_best", "notice": {"message": msg, "details": None},
+             "llm_choice": info}
         if not ask:
             p.pop("llm_choice", None)
         self.store.update(job_id, progress=p)

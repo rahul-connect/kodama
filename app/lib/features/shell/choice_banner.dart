@@ -5,23 +5,33 @@ import 'package:macos_ui/macos_ui.dart';
 
 import '../../core/api/models.dart';
 import '../../core/ui/app_button.dart';
+import '../../core/ui/ticking.dart';
 import '../queue/application/queue_controller.dart';
 import '../queue/presentation/m7e_dialogs.dart';
 import '../../core/engine/engine_providers.dart';
 
-/// "Waiting for your choice: Google Gemini's free daily limit is used up. Continues by itself at 13:30."
-String choiceText(Job j) => [
+/// "Waiting for your choice: Google Gemini's free daily limit is used up. Continuing with GPT-OSS 120B on Groq in
+/// 4:32." (v1.0.4; without a next model: "Continues by itself at 13:30.")
+String choiceText(Job j, {DateTime? now}) => [
       'Waiting for your choice: ${j.llmChoice?.why ?? 'the best language model isn\'t available'}.',
-      if (j.resumeAt != null) 'Continues by itself ${atWhen(j.resumeAt!)}.',
+      if (countdownText(j.llmChoice, now: now) case final c?)
+        '$c.'
+      else if (j.resumeAt != null)
+        'Continues by itself ${atWhen(j.resumeAt!)}.',
     ].join(' ');
 
 /// One sentence for several videos: "5 videos are waiting: Google Gemini's free daily limit is used up, resets
 /// tomorrow 13:30".
-String batchChoiceText(List<Job> jobs) {
+String batchChoiceText(List<Job> jobs, {DateTime? now}) {
   final c = jobs.first.llmChoice;
   final at = [for (final j in jobs) if (j.resumeAt != null) j.resumeAt!]..sort();
+  // v1.0.4: the first one to continue by itself
+  final soonest = ([for (final j in jobs) if (j.llmChoice?.continueAt != null) j.llmChoice!]
+        ..sort((a, b) => a.continueAt!.compareTo(b.continueAt!)))
+      .firstOrNull;
+  final count = countdownText(soonest, now: now);
   return '${jobs.length} videos are waiting: ${c?.why ?? 'the best language model isn\'t available'}'
-      '${at.isEmpty ? '' : ', resets ${whenText(at.first)}'}';
+      '${count != null ? '. $count' : at.isEmpty ? '' : ', resets ${whenText(at.first)}'}';
 }
 
 /// Answer every waiting job with the same choice (the engine is asked once per job).
@@ -54,8 +64,12 @@ class ChoiceBanner extends ConsumerWidget {
       key: Key('choice-banner-${job.id}'),
       children: [
         Expanded(
-          child: Text(withTitle ? '${job.title}: ${choiceText(job)}' : choiceText(job),
-              key: Key('choice-text-${job.id}'), style: t.body),
+          child: Ticking(
+            builder: (_, now) => Text(
+                withTitle ? '${job.title}: ${choiceText(job, now: now)}' : choiceText(job, now: now),
+                key: Key('choice-text-${job.id}'),
+                style: t.body),
+          ),
         ),
         const SizedBox(width: 8),
         AppButton(
@@ -119,7 +133,12 @@ class _NeedsChoiceBannersState extends ConsumerState<NeedsChoiceBanners> {
           ChoiceBanner(shown.single, withTitle: true)
         else ...[
           _Frame(key: const Key('choice-batch'), children: [
-            Expanded(child: Text(batchChoiceText(shown), key: const Key('choice-batch-text'), style: t.body)),
+            Expanded(
+              child: Ticking(
+                builder: (_, now) =>
+                    Text(batchChoiceText(shown, now: now), key: const Key('choice-batch-text'), style: t.body),
+              ),
+            ),
             const SizedBox(width: 8),
             Wrap(spacing: 6, runSpacing: 4, children: [
               if (next != null)

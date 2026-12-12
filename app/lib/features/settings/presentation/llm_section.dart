@@ -72,11 +72,12 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
     super.dispose();
   }
 
-  Future<void> _set({List<String>? order, String? url, String? model, String? fallback}) async {
+  Future<void> _set({List<String>? order, String? url, String? model, String? fallback, int? askTimeout}) async {
     final api = ref.read(engineApiProvider);
     if (api == null) return;
     try {
-      await api.setLlm(order: order, customUrl: url, customModel: model, fallback: fallback);
+      await api.setLlm(
+          order: order, customUrl: url, customModel: model, fallback: fallback, askTimeoutMin: askTimeout);
       setState(() => _error = null);
     } on ApiError catch (e) {
       setState(() => _error = '${e.message} ${e.action}');
@@ -203,6 +204,15 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
                   items: fallbackChoices,
                   onChanged: (v) => _set(fallback: v),
                 ),
+                if (info.fallback == 'ask')
+                  MenuPick<int>(
+                    key: const Key('llm-ask-timeout'),
+                    icon: CupertinoIcons.timer,
+                    tooltip: 'How long Kodama waits for your answer before it continues with the next model',
+                    value: askTimeouts.containsKey(info.askTimeoutMin) ? info.askTimeoutMin : 5,
+                    items: askTimeouts,
+                    onChanged: (v) => _set(askTimeout: v),
+                  ),
               ],
             ),
             Text(
@@ -449,7 +459,10 @@ class _LlmSectionState extends ConsumerState<LlmSection> {
 
 /// M7e: the choices of "When the best model isn't available".
 const fallbackChoices = {
-  'ask': 'Ask me',
+  'ask': 'Ask me, then continue',
   'wait': 'Wait for it',
   'continue': 'Continue with the next in my list',
 };
+
+/// v1.0.4: how long "Ask me, then continue" waits for an answer.
+const askTimeouts = {1: 'after 1 minute', 5: 'after 5 minutes', 15: 'after 15 minutes'};

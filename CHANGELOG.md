@@ -3,6 +3,19 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.4] - 2026-12-12
+
+The best-model question no longer holds a dub up.
+
+### Changed
+- **"Ask me, then continue after 5 minutes"** is the new default for "When the best model isn't available". The
+  question, the Library banner and the video's card count down: "Continuing with GPT-OSS 120B on Groq in 4:32 ·
+  Choose…". If nobody answers, the dub continues with the next model in your list. Those lines are marked, and
+  "Improve n lines" is offered later, once the best model is back. If the best model comes back first, the dub
+  continues with it.
+- "Wait" and "Continue" stay as answers and as settings. Settings → AI services sets how long Kodama waits for
+  your answer (1, 5 or 15 minutes).
+
 ## [1.0.3] - 2026-12-12
 
 A clearer setup wizard.

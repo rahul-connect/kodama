@@ -1,3 +1,4 @@
+import '../../../core/ui/ticking.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:kodama/core/ui/tick_box.dart';
 import 'package:flutter/material.dart' show SelectableText;
@@ -72,6 +73,17 @@ Future<void> showLlmChoice(BuildContext context, Reader read, Job j) async {
                   'Lines written by another model can be improved later.',
                   style: t.body,
                 ),
+                if (c.continueAt != null) ...[
+                  // v1.0.4: nobody chooses → the job goes on by itself
+                  const SizedBox(height: 8),
+                  Ticking(
+                    builder: (_, now) => Text(
+                      'If you don\'t choose: ${countdownText(c, now: now)}.',
+                      key: const Key('choice-countdown'),
+                      style: t.body.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
                 if (others.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   StatefulBuilder(

@@ -1,3 +1,5 @@
+import 'dart:io' show sleep;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide EnginePhase;
@@ -48,6 +50,46 @@ void main() {
     expect(modelName('openrouter/gpt-oss-120b:free'), 'GPT-OSS 120B on OpenRouter');
     expect(modelName(null), 'the best model');
     expect(modelName('the best model'), 'the best model');
+  });
+
+  test('v1.0.4 countdown: minutes and seconds to the next model, "now" at zero, nothing when it only waits', () {
+    final at = DateTime(2026, 12, 12, 13, 5);
+    final c = LlmChoice.fromJson({...choice(), 'continue_at': at.millisecondsSinceEpoch ~/ 1000});
+    expect(c.continueAt, at);
+    expect(countdownText(c, now: at.subtract(const Duration(minutes: 4, seconds: 32))),
+        'Continuing with GPT-OSS 120B on Groq in 4:32');
+    expect(countdownText(c, now: at.subtract(const Duration(seconds: 9))), 'Continuing with GPT-OSS 120B on Groq in 0:09');
+    expect(countdownText(c, now: at.add(const Duration(seconds: 3))), 'Continuing with GPT-OSS 120B on Groq now');
+    expect(countdownText(LlmChoice.fromJson(choice())), isNull);
+    final j = Job.fromJson(asks(jobJson('j_x', 'paused'))
+      ..['llm_choice'] = {...choice(), 'continue_at': at.millisecondsSinceEpoch ~/ 1000});
+    expect(choiceText(j, now: at.subtract(const Duration(minutes: 1))),
+        "Waiting for your choice: Google Gemini's free daily limit is used up. "
+        'Continuing with GPT-OSS 120B on Groq in 1:00.');
+  });
+
+  testWidgets('v1.0.4: the countdown on the banner, the card and the question; it ticks down', (tester) async {
+    final soon = DateTime.now().add(const Duration(minutes: 4, seconds: 40));
+    final api = FakeEngineApi([
+      asks(jobJson('j_a', 'paused', file: '/v/Grand Blue S01E02.mkv'))
+        ..['llm_choice'] = {...choice(), 'continue_at': soon.millisecondsSinceEpoch ~/ 1000},
+    ]);
+    await pumpQueue(tester, api: api);
+    final card = tester.widget<Text>(find.byKey(const Key('where-j_a'))).data!;
+    expect(card, matches(RegExp(r'Continuing with GPT-OSS 120B on Groq in 4:[34]\d$')));
+    expect(find.byKey(const Key('choose-model-j_a')), findsOneWidget); // "… · Choose…"
+    await tester.tap(find.byKey(const Key('choose-model-j_a')));
+    await settle(tester);
+    final q = tester.widget<Text>(find.byKey(const Key('choice-countdown'))).data!;
+    expect(q, matches(RegExp(r"^If you don't choose: Continuing with GPT-OSS 120B on Groq in 4:[34]\d\.$")));
+    // Wait and Continue stay
+    expect(find.byKey(const Key('choice-wait')), findsOneWidget);
+    expect(find.byKey(const Key('choice-continue')), findsOneWidget);
+    sleep(const Duration(milliseconds: 1100)); // the countdown reads the real clock
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<Text>(find.byKey(const Key('choice-countdown'))).data, isNot(q)); // ticks
+    await tester.tap(find.byKey(const Key('choice-later')));
+    await settle(tester);
   });
 
   testWidgets('Watch & review: the progress banner turns orange with the question; the answer clears it at once',

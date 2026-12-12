@@ -70,6 +70,7 @@ DEFAULT_ORDER = ["gemini", "groq", "openrouter", "openai", "anthropic", "custom"
 GRADES = ("basic", "good", "best")  # low -> high
 GRADE_LABEL = {"best": "Best", "good": "Good", "basic": "Basic"}
 FALLBACKS = ("ask", "wait", "continue")  # "When the best model isn't available" (script writing)
+ASK_TIMEOUTS = (1, 5, 15)  # v1.0.4: "ask": minutes until the job continues with the next model by itself
 
 
 def grade(kind: str, model: str | None) -> tuple[str, bool]:
@@ -130,6 +131,7 @@ def settings() -> dict:
     custom = raw.get("custom") if isinstance(raw.get("custom"), dict) else {}
     return {"order": order, "off": [k for k in raw.get("off") or [] if k in KINDS],
             "fallback": raw.get("fallback") if raw.get("fallback") in FALLBACKS else "ask",
+            "ask_timeout_min": raw.get("ask_timeout_min") if raw.get("ask_timeout_min") in ASK_TIMEOUTS else 5,
             "models": {k: v for k, v in (raw.get("models") or {}).items() if k in KINDS and isinstance(v, str) and v},
             "custom": {"url": custom.get("url") or None, "model": custom.get("model") or None,
                        "name": custom.get("name") or None}}
@@ -161,6 +163,10 @@ def put_settings(body: dict) -> dict:
         if body["fallback"] not in FALLBACKS:
             raise BadSettings("fallback must be ask, wait or continue.")
         cur["fallback"] = body["fallback"]
+    if "ask_timeout_min" in body:
+        if body["ask_timeout_min"] not in ASK_TIMEOUTS or isinstance(body["ask_timeout_min"], bool):
+            raise BadSettings("ask_timeout_min must be 1, 5 or 15.")
+        cur["ask_timeout_min"] = body["ask_timeout_min"]
     if "custom" in body:
         c = body["custom"]
         if not isinstance(c, dict):
@@ -509,4 +515,5 @@ def describe(meter=None) -> dict:
             **dict(zip(("grade", "grade_tested"), grade(kind, model_for(kind, s) or info.get("model")))),
         })
     ready = [p["id"] for p in out if p["on"] and p["configured"]]
-    return {"providers": out, "order": s["order"], "custom": s["custom"], "ready": ready, "fallback": s["fallback"]}
+    return {"providers": out, "order": s["order"], "custom": s["custom"], "ready": ready, "fallback": s["fallback"],
+            "ask_timeout_min": s["ask_timeout_min"]}

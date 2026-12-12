@@ -235,8 +235,11 @@ class Engine:
             if not at or at > now or self.running(j.id):
                 continue
             reason = j.progress.get("resume_reason") or "gpu"
+            choice = j.progress.get("llm_choice") or {}
+            # v1.0.4: nobody chose in time and the best model is not back yet → the next model writes it
+            timed_out = reason == "llm_choice" and choice.get("continue_at") and (choice.get("reset_at") or 0) > now
             p = {k: v for k, v in j.progress.items() if k not in ("resume_at", "resume_reason", "notice", "llm_choice")}
-            st.update(j.id, progress=p)
+            st.update(j.id, progress=p, **({"options": {**j.options, "llm_policy": "continue"}} if timed_out else {}))
             try:
                 if j.state == S.PAUSED:
                     st.resume(j.id)
@@ -245,7 +248,10 @@ class Engine:
             except Exception:  # noqa: BLE001 - e.g. the user cancelled meanwhile
                 log.exception("auto resume %s", j.id)
                 continue
-            if reason in ("llm_choice", "llm_best"):
+            if timed_out:
+                st.bus.resumed(j.id, "llm_choice_timeout", f"{Path(j.file).stem}: nobody chose, so it continues with "
+                               "the next language model. You can improve those lines later.")
+            elif reason in ("llm_choice", "llm_best"):
                 st.bus.resumed(j.id, reason, f"{Path(j.file).stem}: continues now (the best language model is back).")
             else:
                 what = "the language model's daily limit" if reason == "llm" else "the GPU quota"
@@ -1227,7 +1233,9 @@ async def llm_choice(request: web.Request) -> web.Response:
 
         p = {k: v for k, v in j.progress.items() if k != "llm_choice"}
         p["resume_reason"] = "llm_best"
-        at = j.progress.get("resume_at")
+        at = (j.progress.get("llm_choice") or {}).get("reset_at") or j.progress.get("resume_at")
+        if at:
+            p["resume_at"] = round(at)  # not the ask timeout: wait for the best model itself
         p["notice"] = {"message": "Waiting for the best language model. Continues by itself"
                                   + (f" {quota.at_when(at)}." if at else "."), "details": None}
         eng.store.update(j.id, progress=p)

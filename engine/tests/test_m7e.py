@@ -161,14 +161,37 @@ def test_a_quality_step_without_the_best_model_pauses_with_the_choice(eng, tmp_p
     assert err.code == "llm_choice"
     j = r.fail(j.id, err)
     assert j.state == S.PAUSED
-    assert j.progress["resume_reason"] == "llm_choice" and j.progress["resume_at"] == CHOICE["reset_at"]
-    assert j.progress["llm_choice"]["next"]["grade"] == "good"
+    # v1.0.4: ask, then continue with the next model after 5 minutes (the default)
+    info = j.progress["llm_choice"]
+    assert info["next"]["grade"] == "good"
+    assert abs(info["continue_at"] - (time.time() + 300)) < 5
+    assert j.progress["resume_reason"] == "llm_choice" and j.progress["resume_at"] == info["continue_at"]
     assert j.progress["notice"]["message"].startswith("Waiting for your choice: Google Gemini's free daily limit is "
-                                                      "used up. Continues by itself at ")
+                                                      "used up. Continues with the next model at ")
     assert "busy" not in j.progress["notice"]["message"]
-    # nobody answers (unattended): after the reset it continues by itself
-    assert eng.auto_resume(now=CHOICE["reset_at"] + 1) == [j.id]
-    assert "llm_choice" not in eng.store.get(j.id).progress
+    assert eng.auto_resume(now=info["continue_at"] - 1) == []  # still asking
+    # nobody answers: it continues with the next model (its lines are tagged; "Improve n lines" later)
+    assert eng.auto_resume(now=info["continue_at"] + 1) == [j.id]
+    j = eng.store.get(j.id)
+    assert "llm_choice" not in j.progress and j.options["llm_policy"] == "continue"
+    assert runner_mod.llm_env(j)["KODAMA_LLM_POLICY"] == "continue"
+
+
+def test_the_ask_timeout_setting_and_the_best_model_back_first(eng, tmp_path, llms):
+    assert lp.settings()["ask_timeout_min"] == 5 and lp.describe()["ask_timeout_min"] == 5
+    lp.put_settings({"ask_timeout_min": 15})
+    assert lp.settings()["ask_timeout_min"] == 15
+    for bad in (2, "5", True, None):
+        with pytest.raises(lp.BadSettings):
+            lp.put_settings({"ask_timeout_min": bad})
+    soon = {**CHOICE, "reset_at": int(time.time()) + 120}  # the best model is back before 15 min
+    j = working_job(eng.store, tmp_path)
+    r = runner_mod.Runner(eng.store, echo=False)
+    j = r.fail(j.id, r.step_error("prepare", 1, "LLM_CHOICE_JSON " + json.dumps(soon) + "\n(LLM_CHOICE)", j))
+    assert abs(j.progress["llm_choice"]["continue_at"] - (time.time() + 900)) < 5
+    assert j.progress["resume_at"] == soon["reset_at"]
+    assert eng.auto_resume(now=soon["reset_at"] + 1) == [j.id]
+    assert eng.store.get(j.id).options.get("llm_policy") is None  # the best model writes it
 
 
 def test_the_wait_setting_pauses_without_asking(eng, tmp_path):
@@ -220,6 +243,7 @@ def test_answering_the_choice(eng, tmp_path, llms):
         assert eng.store.get(b.id).options["llm_first"] == "groq"
         w = await (await c.post(f"/v1/jobs/{c_.id}/llm-choice", headers=H, json={"choice": "wait"})).json()
         assert w["resume_reason"] == "llm_best" and w["llm_choice"] is None and w["state"] == "paused"
+        assert w["resume_at"] == CHOICE["reset_at"]  # Wait: for the best model, not the ask timeout
         again = await c.post(f"/v1/jobs/{c_.id}/llm-choice", headers=H, json={"choice": "continue"})
         assert again.status == 409
 

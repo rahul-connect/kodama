@@ -39,8 +39,15 @@ void main() {
         findsOneWidget);
     expect(find.descendant(of: find.byKey(const Key('llm-grade-groq')), matching: find.text('Good quality')),
         findsOneWidget);
-    expect(find.text('Ask me'), findsOneWidget); // the default
+    // v1.0.4: the default asks, then continues after 5 minutes; the time is adjustable (1 / 5 / 15)
+    expect(find.text('Ask me, then continue'), findsOneWidget);
+    expect(find.text('after 5 minutes'), findsOneWidget);
+    await pickMenu(tester, 'llm-ask-timeout', 15);
+    expect(api.calls, contains('set llm - timeout 15'));
+    expect(api.llmAskTimeout, 15);
+    expect(find.text('after 15 minutes'), findsOneWidget);
     await pickMenu(tester, 'llm-fallback', 'continue');
+    expect(find.byKey(const Key('llm-ask-timeout')), findsNothing); // only for "ask"
     expect(api.calls, contains('set llm - fallback continue'));
     expect(api.llmFallback, 'continue');
     expect(tester.takeException(), isNull);

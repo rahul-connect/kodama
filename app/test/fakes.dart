@@ -353,10 +353,12 @@ class FakeEngineApi implements EngineApi {
         'ready': [for (final id in llmOrder) if (llmConfigured.contains(id)) id],
         'custom': {'url': customUrl, 'model': customModel},
         'fallback': llmFallback,
+        'ask_timeout_min': llmAskTimeout,
       });
 
   // ---- M7e
   String llmFallback = 'ask';
+  int llmAskTimeout = 5;
   Map<String, dynamic>? improveJson; // `improve` of /lines (null: nothing to offer)
   final List<String> improved = [];
   final Map<String, Map<String, String>> styles = {}; // series id -> style
@@ -437,9 +439,12 @@ class FakeEngineApi implements EngineApi {
     String? customUrl,
     String? customModel,
     String? fallback,
+    int? askTimeoutMin,
   }) async {
-    calls.add('set llm ${order?.join(',') ?? '-'}${fallback == null ? '' : ' fallback $fallback'}');
+    calls.add('set llm ${order?.join(',') ?? '-'}${fallback == null ? '' : ' fallback $fallback'}'
+        '${askTimeoutMin == null ? '' : ' timeout $askTimeoutMin'}');
     if (fallback != null) llmFallback = fallback;
+    if (askTimeoutMin != null) llmAskTimeout = askTimeoutMin;
     if (order != null) llmOrder = order;
     if (customUrl != null) this.customUrl = customUrl;
     if (customModel != null) this.customModel = customModel;

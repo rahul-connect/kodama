@@ -88,7 +88,11 @@ class LlmInfo {
     this.customUrl,
     this.customModel,
     this.fallback = 'ask',
+    this.askTimeoutMin = 5,
   });
+
+  /// v1.0.4: "Ask me, then continue after N minutes" (1 · 5 · 15).
+  final int askTimeoutMin;
 
   /// M7e "When the best model isn't available": `ask` · `wait` · `continue`.
   final String fallback;
@@ -110,6 +114,7 @@ class LlmInfo {
     customUrl: _m(j['custom'])['url'] as String?,
     customModel: _m(j['custom'])['model'] as String?,
     fallback: j['fallback'] as String? ?? 'ask',
+    askTimeoutMin: (j['ask_timeout_min'] as num?)?.toInt() ?? 5,
   );
 }
 

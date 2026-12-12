@@ -1,3 +1,4 @@
+import '../../../core/ui/ticking.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/near_tooltip.dart';
 import 'package:flutter/cupertino.dart';
@@ -129,7 +130,10 @@ class JobTile extends ConsumerWidget {
               Text('${j.fixesWaiting} fix${j.fixesWaiting == 1 ? '' : 'es'} waiting',
                   key: Key('fixes-waiting-${j.id}'), style: t.caption1.copyWith(color: Brand.grey)),
             const SizedBox(height: 4),
-            Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
+            if (j.needsChoice && j.llmChoice?.continueAt != null) // v1.0.4: the countdown, every second
+              Ticking(builder: (_, now) => Text(_choiceLine(j, now), key: Key('where-${j.id}'), style: t.caption1))
+            else
+              Text(_where(j), key: Key('where-${j.id}'), style: t.caption1),
             if (j.source?.mode == 'transcribed' || j.source?.mode == 'translated')
               Text(_sourceText(j.source!), key: Key('source-${j.id}'), style: t.caption1),
             if (working || (j.state == JobState.paused && j.resumeAt == null && !j.waitsForComputer)) ...[
@@ -178,6 +182,10 @@ class JobTile extends ConsumerWidget {
       ]),
     );
   }
+
+  /// v1.0.4: "Waiting for your choice: … Continuing with GPT-OSS 120B on Groq in 4:32" (Choose… is next to it).
+  static String _choiceLine(Job j, DateTime now) =>
+      'Waiting for your choice: ${j.llmChoice!.why}. ${countdownText(j.llmChoice, now: now)}';
 
   /// Where the job runs (or ran), in plain words.
   static String _where(Job j) {

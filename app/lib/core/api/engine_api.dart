@@ -179,6 +179,7 @@ abstract class EngineApi {
     String? customUrl,
     String? customModel,
     String? fallback,
+    int? askTimeoutMin,
   });
 
   /// M7e: answer "the best model isn't available" (`continue` · `wait` · `provider` + [provider]).
@@ -551,9 +552,11 @@ class HttpEngineApi implements EngineApi {
     String? customUrl,
     String? customModel,
     String? fallback,
+    int? askTimeoutMin,
   }) =>
       _call(
           () => _dio.put('/llm', data: {
+                'ask_timeout_min': ?askTimeoutMin,
                 'order': ?order,
                 'models': ?models,
                 if (customUrl != null || customModel != null) 'custom': {'url': customUrl, 'model': customModel},

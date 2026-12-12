@@ -802,8 +802,9 @@ session is stopped only after every download. `activity` shows each transfer.
 
 **Grades and the fallback setting.** `GET /v1/llm` gives each provider `grade` (`"best"` · `"good"` · `"basic"`, for
 writing the dub script, from our tests or the model's class) and `grade_tested` (bool), plus top-level `fallback`:
-`"ask"` (default) · `"wait"` · `"continue"` — "When the best model isn't available". `PUT /v1/llm {"fallback": …}`
-changes it (400 `bad_option` otherwise).
+`"ask"` (default) · `"wait"` · `"continue"` — "When the best model isn't available", and `ask_timeout_min` (`1` · `5`
+(default) · `15`, v1.0.4: how long "ask" waits for an answer). `PUT /v1/llm {"fallback": …, "ask_timeout_min": …}`
+changes them (400 `bad_option` otherwise).
 
 Only **quality steps** (the dub script and its word-range fixes, translated subtitles) follow that setting; speaker
 naming, the name list, checks and explanations take any model in the user's order. When a quality step finds only
@@ -811,10 +812,15 @@ models of a lower grade than the best one set up:
 - `continue`: the next model writes it (its lines are tagged, below);
 - `wait`: the job is paused with `resume_reason: "llm_best"` and `resume_at` (when the best model is back: its quota
   reset, else 15 min); it continues by itself (`resumed` event, `reason: "llm_best"`);
-- `ask`: the same wait (so an unattended run just waits), plus `resume_reason: "llm_choice"`, a `warning` event
-  `llm_choice` and on the job:
+- `ask` (v1.0.4: "Ask me, then continue after 5 minutes"): paused with `resume_reason: "llm_choice"`, a `warning`
+  event `llm_choice` and the choice on the job (below) with `continue_at` = now + `ask_timeout_min`; `resume_at` is
+  the earlier of `continue_at` and `reset_at`. Nobody answers by `continue_at` and the best model is not back: the
+  job continues by itself with the next model (job option `llm_policy: "continue"`, a `resumed` event with
+  `reason: "llm_choice_timeout"`); its lines are tagged as below and "Improve n lines" is offered later. The best
+  model back first: it continues with the best model (`resumed`, `reason: "llm_choice"`). Without a next model
+  there is no `continue_at` (it only waits). On the job:
   The job's `notice` then names the real reason: "Waiting for your choice: Google Gemini's free daily limit is used up.
-  Continues by itself at 13:30." (`llm_best`: "Waiting for the best language model: … Continues by itself at 13:30.").
+  Continues with the next model at 13:05." (`llm_best`: "Waiting for the best language model: … Continues by itself at 13:30.").
   `reason`: `daily_limit` (its free daily quota is used up) · `minute_limit` (its per-minute limit) · `down` (it
   failed or is overloaded); `reason_text`: the same in words ("Google Gemini's free daily limit is used up",
   "… per-minute limit is reached", "… isn't answering right now"). Labels are model ids;
@@ -824,7 +830,7 @@ models of a lower grade than the best one set up:
                  "reason_text": "Google Gemini's free daily limit is used up",
                  "next": {"provider": "groq", "label": "groq/openai/gpt-oss-120b", "grade": "good"},
                  "others": [{"provider": "openrouter", "label": "openrouter/…", "grade": "good"}],
-                 "reset_at": 1765400000, "policy": "ask"}
+                 "reset_at": 1765400000, "continue_at": 1765390300, "policy": "ask"}
   ```
   (`null` otherwise).
 
@@ -832,7 +838,7 @@ The app asks once for all jobs waiting for this choice (one banner and one notif
 job with the same choice ("Continue all with …", "Wait", or "Apply to all waiting videos" in the dialog).
 `POST /v1/jobs/{id}/llm-choice {"choice": "continue" | "wait" | "provider", "provider": "<id>"}` answers it:
 `continue` goes on now with the next model, `provider` goes on with that set-up provider first, `wait` keeps waiting
-without the question (`resume_reason` becomes `llm_best`). The answer holds for this job (job options `llm_policy`,
+without the question (`resume_reason` becomes `llm_best`, `resume_at` the best model's `reset_at`). The answer holds for this job (job options `llm_policy`,
 `llm_first`). 409 `no_choice` when the job is not waiting for one; 400 when the provider is not set up.
 
 **Lines written by a lower-grade model.** `GET /v1/jobs/{id}/lines`: each line has `script_grade` (grade of the model

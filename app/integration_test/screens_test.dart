@@ -586,6 +586,31 @@ void main() {
     });
   }
 
+  // v1.0.4: the best-model question counts down to the next model.
+  for (final (label, dark) in [('min', false), ('dark', true)]) {
+    testWidgets('screens: best-model question with the countdown ($label)', (tester) async {
+      final reset = DateTime.now().add(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000;
+      final soon = DateTime.now().add(const Duration(minutes: 4, seconds: 32)).millisecondsSinceEpoch ~/ 1000;
+      final api = demoApi()
+        ..jobs['j_choice'] = (jobJson('j_choice', 'paused', file: '/Users/me/Videos/Episode 09.mkv')
+          ..['resume_reason'] = 'llm_choice'
+          ..['resume_at'] = soon
+          ..['llm_choice'] = {
+            'step': 'dub script', 'best': 'gemini-3.8-flash', 'best_grade': 'best', 'reason': 'daily_limit',
+            'reason_text': "Google Gemini's free daily limit is used up",
+            'next': {'provider': 'groq', 'label': 'groq/openai/gpt-oss-120b', 'grade': 'good'},
+            'others': <Object>[], 'reset_at': reset, 'continue_at': soon, 'policy': 'ask',
+          });
+      await pumpApp(tester, AppWindow.minSize, api: api, dark: dark);
+      await frames(tester);
+      await capture(tester, '${label}_choice_banner');
+      await tester.ensureVisible(find.byKey(const Key('choose-model-j_choice')));
+      await tester.tap(find.byKey(const Key('choose-model-j_choice')));
+      await frames(tester);
+      await capture(tester, '${label}_choice_countdown');
+    });
+  }
+
   // M7d part 2: This computer, wizard defaults, quota waits.
   for (final (label, dark) in [('min', false), ('dark', true)]) {
     testWidgets('screens: wizard plan on an NVIDIA PC + the download explainer ($label)', (tester) async {

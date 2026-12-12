@@ -52,7 +52,13 @@ String modelName(String? id) {
 /// `job.llm_choice`: the best model isn't available for a quality step; the user chooses how to go on.
 class LlmChoice {
   const LlmChoice(
-      {required this.best, required this.next, this.others = const [], this.resetAt, this.reason, this.reasonText});
+      {required this.best,
+      required this.next,
+      this.others = const [],
+      this.resetAt,
+      this.continueAt,
+      this.reason,
+      this.reasonText});
 
   final String best;
 
@@ -66,11 +72,16 @@ class LlmChoice {
   final List<LlmOption> others;
   final DateTime? resetAt;
 
+  /// v1.0.4: nobody chooses by then → the job continues with [next] by itself (null: it only waits).
+  final DateTime? continueAt;
+
   factory LlmChoice.fromJson(Map<String, dynamic> j) => LlmChoice(
     best: j['best'] as String? ?? 'the best model',
     next: LlmOption.fromJson(_m(j['next'])),
     others: [for (final o in (j['others'] as List?) ?? const []) LlmOption.fromJson(_m(o))],
     resetAt: j['reset_at'] is num ? DateTime.fromMillisecondsSinceEpoch(((j['reset_at'] as num) * 1000).round()) : null,
+    continueAt:
+        j['continue_at'] is num ? DateTime.fromMillisecondsSinceEpoch(((j['continue_at'] as num) * 1000).round()) : null,
     reason: j['reason'] as String?,
     reasonText: j['reason_text'] as String?,
   );
@@ -297,4 +308,15 @@ class VoiceAlternatives {
     alternatives: [for (final a in (j['alternatives'] as List?) ?? const []) VoiceAlternative.fromJson(_m(a))],
     locked: j['locked'] == true,
   );
+}
+
+/// v1.0.4: "Continuing with GPT-OSS 120B on Groq in 4:32" (null when the job only waits). At zero: "… now".
+String? countdownText(LlmChoice? c, {DateTime? now}) {
+  final at = c?.continueAt;
+  if (c == null || at == null) return null;
+  final left = at.difference(now ?? DateTime.now());
+  final who = modelName(c.next.label);
+  if (left.inSeconds <= 0) return 'Continuing with $who now';
+  final m = left.inMinutes, s = left.inSeconds % 60;
+  return 'Continuing with $who in $m:${s.toString().padLeft(2, '0')}';
 }
