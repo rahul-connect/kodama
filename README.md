@@ -17,12 +17,6 @@
      alt="Kodama in 20 seconds: add a video, Dub, watch the progress, then Watch & review: the lines follow playback, one line is fixed and the fix applied"></a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/library-dark.png">
-    <img src="docs/media/library-light.png" width="820" alt="The Kodama Library: videos being dubbed and finished dubs">
-  </picture>
-</p>
 
 ## What Kodama does
 
