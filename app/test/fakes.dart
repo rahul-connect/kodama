@@ -211,8 +211,11 @@ class FakeEngineApi implements EngineApi {
     jobs.remove(id);
   }
 
+  /// Thumbnails by job id (the README screenshots use drawn scenes); none by default.
+  final Map<String, Uint8List> thumbs = {};
+
   @override
-  Future<Uint8List?> thumbnail(String id) async => null;
+  Future<Uint8List?> thumbnail(String id) async => thumbs[id];
 
   final Map<String, String> logs = {};
 

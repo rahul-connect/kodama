@@ -111,12 +111,13 @@ Future<void> pumpThemed(
   required Size size,
   bool dark = false,
   FakeEngineApi? api,
+  FakeDesktop? desktop,
 }) async {
   await tester.binding.setSurfaceSize(size);
   await tester.pumpWidget(
     ProviderScope(
       retry: (_, _) => null,
-      overrides: await fakeScope(api: api ?? voicesApi()),
+      overrides: await fakeScope(api: api ?? voicesApi(), desktop: desktop),
       child: MacosApp(
         theme: Brand.light(),
         darkTheme: Brand.dark(),
@@ -140,7 +141,8 @@ void main() {
     testWidgets('About ($mode, 1000×680): mark, name, descriptor, version, tagline, why, your data, links, author', (
       tester,
     ) async {
-      await pumpThemed(tester, const AboutView(), size: AppWindow.minSize, dark: dark);
+      final desktop = FakeDesktop();
+      await pumpThemed(tester, const AboutView(), size: AppWindow.minSize, dark: dark, desktop: desktop);
       expect(find.byKey(const Key('about-mark')), findsOneWidget);
       expect(find.text('Kodama'), findsOneWidget);
       expect(text(tester, 'about-descriptor'), 'Emotion-aware video dubbing');
@@ -160,6 +162,8 @@ void main() {
         expect(find.byKey(Key('link-$l')), findsOneWidget);
       }
       expect(text(tester, 'about-author'), 'Made by Rahul Agarwal');
+      await tester.tap(find.byKey(const Key('link-author')));
+      expect(desktop.calls.last, 'url https://www.linkedin.com/in/rahul-connect/'); // opens in the browser
       await tester.tap(find.byKey(const Key('link-Report a problem')));
       expect(tester.takeException(), isNull);
     });

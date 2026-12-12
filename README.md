@@ -197,6 +197,18 @@ Release builds: `app/tool/build_release_mac.sh` (universal, ad-hoc signed `Kodam
 
 What comes next: [docs/ROADMAP.md](docs/ROADMAP.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
+## Contributing
+
+Kodama is a personal project and doesn't accept pull requests. Bug reports are welcome in
+[Issues](https://github.com/rahul-connect/kodama/issues).
+
 ## Licence
 
 [MIT](LICENSE) © 2026 Rahul Agarwal. Models and tools: see [Licences](#licences).
+
+## About the author
+
+Made by Rahul Agarwal. I build practical AI applications and I'm open to remote AI engineering work. Say hi on
+LinkedIn.
+
+[LinkedIn](https://www.linkedin.com/in/rahul-connect/) · [GitHub](https://github.com/rahul-connect)

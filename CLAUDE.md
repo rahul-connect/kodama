@@ -50,9 +50,10 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
   root `pyproject.toml`. mlx-whisper, faster-whisper (CTranslate2) and ONNX are fine.
 - `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows), the release on tags `v*`
   (ad-hoc `Kodama-macOS.dmg` + `Kodama-Windows.zip`, notes = that version's section of `CHANGELOG.md`; no secrets)
-  and the website (`website/` → GitHub Pages on push to main). Not pushed anywhere yet.
-- `README.md` screenshots (`docs/media/`, invented data only): `cd app && KODAMA_SHOTS=../docs/media flutter test
-  integration_test/readme_shots_test.dart -d macos`.
+  and the website (`website/` → GitHub Pages on push to main). Public: github.com/rahul-connect/kodama.
+- `README.md` screenshots (`docs/media/`, invented data only; thumbnails and the video frame are the drawn scenes of
+  `docs/media/scenes/`, made by `make_scenes.py`): `cd app && KODAMA_SHOTS=../docs/media flutter test
+  integration_test/readme_shots_test.dart -d macos`. The website uses copies in `website/img/shots/` (PNG + WebP).
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`; M7d also `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`,
   `CUSTOM_LLM_API_KEY`) live in `.env` locally (dev), the app's Keychain items and Colab Secrets. They
   never go into a job zip, a log or a commit.

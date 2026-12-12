@@ -46,6 +46,9 @@ const responsibleUse = [
 
 /// Where Kodama lives (the GitHub user of the bundle id `io.github.rahul-connect.kodama`).
 const repoUrl = 'https://github.com/rahul-connect/kodama';
+
+/// "Made by Rahul Agarwal" opens this in the browser.
+const authorUrl = 'https://www.linkedin.com/in/rahul-connect/';
 const links = [
   ('Website', 'https://rahul-connect.github.io/kodama'),
   ('GitHub', repoUrl),
@@ -168,7 +171,19 @@ class AboutView extends ConsumerWidget {
         link('Acknowledgements', () => context.go('/settings/about/acknowledgements'), key: const Key('acknowledgements')),
         Text('The models and tools Kodama is built on, and their licences.', style: dim),
         const SizedBox(height: 22),
-        Text('Made by Rahul Agarwal', key: const Key('about-author'), style: dim),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: GestureDetector(
+            key: const Key('link-author'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref.read(desktopProvider).openUrl(authorUrl),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Text('Made by Rahul Agarwal',
+                  key: const Key('about-author'), style: dim.copyWith(decoration: TextDecoration.underline)),
+            ),
+          ),
+        ),
       ],
     );
   }

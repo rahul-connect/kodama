@@ -84,27 +84,20 @@ main section { max-width: 1080px; margin: 0 auto; padding: 72px 24px; }
 .grid p { margin: 0; color: var(--muted); }
 .grid article { border-top: 1.5px solid var(--ink); padding-top: 18px; }
 
-.sketch { margin: 0; }
-.sketch svg { width: 100%; height: auto; display: block; }
-.sketch figcaption { text-align: center; font-size: 15px; color: var(--muted); margin-top: 14px; }
-.ink * { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.ink .paper { fill: var(--card); }
-.ink .text { stroke-width: 5; opacity: 0.85; }
-.ink .text.bold { stroke-width: 7; }
-.ink .faint, .ink .text.faint { opacity: 0.35; }
-.ink .thumb { fill: var(--line); stroke: none; }
-.ink .track { stroke: var(--line); stroke-width: 5; }
-.ink .accent { stroke: var(--vermilion); }
-.ink .accent.thick, .ink .thick { stroke-width: 5; }
-.ink .soft { opacity: 0.45; }
-.ink .accent-line { stroke: var(--vermilion); }
-.ink .tint { fill: var(--tint); stroke: none; }
-.ink .tint-soft { fill: var(--tint); stroke: var(--line); }
-.ink .fill { fill: var(--ink); }
-.ink .badge { stroke: var(--muted); }
-.ink .dash { stroke-dasharray: 7 7; stroke: var(--muted); }
-.ink .screen { fill: var(--screen); stroke: var(--ink); }
-.ink .play { fill: #F3ECE2; stroke: #F3ECE2; opacity: 0.85; }
+/* app screenshots in an ink & paper window frame */
+.shot { margin: 0; }
+.window {
+  border-radius: 14px; overflow: hidden; background: var(--card);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 1px 2px rgba(20, 26, 40, 0.06), 0 18px 48px -12px rgba(20, 26, 40, 0.28);
+}
+.bar { display: flex; gap: 8px; align-items: center; height: 34px; padding: 0 14px; border-bottom: 1.5px solid var(--line); }
+.bar span { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--muted); opacity: 0.6; }
+.window img { display: block; width: 100%; height: auto; }
+.shot figcaption { text-align: center; font-size: 15px; color: var(--muted); margin-top: 18px; }
+@media (prefers-color-scheme: dark) {
+  .window { box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.6); }
+}
 
 /* section rules drawn inside the padding, so they line up with the text */
 .split, #faq { background: linear-gradient(var(--line), var(--line)) top center / calc(100% - 48px) 1.5px no-repeat; }

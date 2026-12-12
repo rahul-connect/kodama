@@ -88,6 +88,7 @@ Future<GoRouter> pumpApp(
   bool dark = false,
   EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
   List<String>? picked,
+  DubPlayer Function()? player,
 }) async {
   final scope = await fakeScope(
     status: status,
@@ -101,7 +102,7 @@ Future<GoRouter> pumpApp(
     prefs: {'setup_done': setupDone},
   );
   final container = ProviderContainer(
-    overrides: [...scope, playerFactoryProvider.overrideWithValue(FakePlayer.new)],
+    overrides: [...scope, playerFactoryProvider.overrideWithValue(player ?? FakePlayer.new)],
     retry: (_, _) => null,
   );
   addTearDown(container.dispose);
