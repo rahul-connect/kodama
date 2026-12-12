@@ -1,4 +1,5 @@
 import 'core/ui/brand.dart';
+import 'core/ui/safe_start.dart';
 import 'dart:async';
 import 'dart:io' show exit, stderr, stdout;
 import 'dart:ui';
@@ -54,7 +55,14 @@ Future<void> main(List<String> args) async {
   MediaKit.ensureInitialized(); // the review player (mpv)
   await useHomePrefs(); // $KODAMA_HOME: settings in <KODAMA_HOME>/app_settings.json, never the real ones
   final prefs = await SharedPreferences.getInstance();
-  final container = ProviderContainer(overrides: [sharedPrefsProvider.overrideWithValue(prefs)]);
+  // v1.0.7: a bad appearance can never lock the user out (Light fallback + the error shown)
+  final guard = StartupGuard(prefs)..begin();
+  ErrorWidget.builder = StartupGuard.errorBox;
+  final container = ProviderContainer(overrides: [
+    sharedPrefsProvider.overrideWithValue(prefs),
+    startupGuardProvider.overrideWithValue(guard),
+  ]);
+  guard.onFallback = () => container.read(prefsProvider.notifier).setAppearance('light');
   unawaited(container.read(engineSupervisorProvider).start());
   container.listen(keyHandoverProvider, (_, _) {}); // keys go to every engine that comes up
   container.read(backgroundControllerProvider); // M8c: menu bar / tray, keep running when the window closes
@@ -78,6 +86,7 @@ class _KodamaAppState extends ConsumerState<KodamaApp> {
     // in the background, or pause and quit); then stop the engine. Remote GPU runs go on and are re-attached.
     _lifecycle = AppLifecycleListener(onExitRequested: () async {
       if (!await ref.read(backgroundControllerProvider).confirmQuit()) return AppExitResponse.cancel;
+      ref.read(startupGuardProvider)?.confirm(); // a quit right after opening is not a failed start
       await ref.read(engineSupervisorProvider).stop();
       return AppExitResponse.exit;
     });
@@ -110,7 +119,10 @@ class _KodamaAppState extends ConsumerState<KodamaApp> {
           'dark' => ThemeMode.dark,
           _ => ThemeMode.system,
         },
-        builder: (context, child) => BrandBrightness(child: child ?? const SizedBox()),
+        builder: (context, child) => StartupProblemBanner(
+          guard: ref.watch(startupGuardProvider),
+          child: BrandBrightness(child: child ?? const SizedBox()),
+        ),
         debugShowCheckedModeBanner: false,
         routerConfig: ref.watch(routerProvider),
       );

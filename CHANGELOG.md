@@ -3,6 +3,18 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.7] - 2026-12-12
+
+### Fixed
+- **Dark appearance no longer blanks the window.** Choosing Dark in Settings → General left only the dark window
+  background, with nothing clickable, also after a restart. On a Mac where this happened, Kodama 1.0.7 opens normally;
+  if it doesn't, it falls back to Light by itself (see below).
+- **A bad setting can't lock you out:** if the window fails to draw while Kodama starts, it switches to the Light
+  appearance and shows what went wrong at the top of the window. A part of the window that fails to draw shows its
+  error instead of an empty area.
+- Watch & review's player controls no longer overflow beside the sidebar with long audio or subtitle track names.
+- Quitting no longer logs an error from the app delegate.
+
 ## [1.0.6] - 2026-12-12
 
 ### Fixed

@@ -95,8 +95,13 @@ enum Background {
     guard let w = window else { return }
     w.backgroundColor = dark ? NSColor(srgbRed: 0x0E / 255.0, green: 0x13 / 255.0, blue: 0x20 / 255.0, alpha: 1)
                              : NSColor.windowBackgroundColor
+    // v1.0.7: macos_ui's window wraps the whole Flutter view in an NSVisualEffectView; hiding that one hid the
+    // entire UI (a blank dark window, nothing clickable). Only effect views that do not hold the Flutter view hide.
+    func holdsFlutter(_ v: NSView) -> Bool {
+      v.subviews.contains { String(describing: type(of: $0)).contains("Flutter") || holdsFlutter($0) }
+    }
     func walk(_ v: NSView) {
-      if let e = v as? NSVisualEffectView { e.isHidden = dark }
+      if let e = v as? NSVisualEffectView { e.isHidden = dark && !holdsFlutter(e) }
       v.subviews.forEach(walk)
     }
     if let root = w.contentView?.superview ?? w.contentView { walk(root) }

@@ -4,7 +4,7 @@
 ; ffmpeg itself on first run, into %APPDATA%\Kodama\runtime (lib/core/engine/runtime.dart).
 
 #ifndef AppVersion
-  #define AppVersion "1.0.6"
+  #define AppVersion "1.0.7"
 #endif
 
 [Setup]

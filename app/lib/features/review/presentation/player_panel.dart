@@ -106,7 +106,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         ),
       const SizedBox(height: 4),
       LayoutBuilder(builder: (context, c) {
-        final roomy = c.maxWidth >= 620;
+        final roomy = c.maxWidth >= 760; // v1.0.7: 620 overflowed beside the sidebar with long track names
         return Row(children: [
           StreamBuilder<bool>(
             stream: player.playing,

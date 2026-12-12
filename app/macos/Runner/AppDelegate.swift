@@ -10,7 +10,6 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationWillTerminate(_ notification: Notification) {
     Background.quitting = true
-    super.applicationWillTerminate(notification)
   }
 
   /// M8c: clicking Kodama in the Dock / Finder while its window is hidden (dubbing in the background) shows it.
