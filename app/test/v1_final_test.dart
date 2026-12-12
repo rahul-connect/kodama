@@ -98,7 +98,9 @@ void main() {
       expect(find.byKey(const Key('choice-batch')), findsOneWidget);
       expect(find.byKey(const Key('choice-banner-j_1')), findsNothing); // not one per video
       expect(text(tester, 'choice-batch-text'),
-          "5 videos are waiting: Google Gemini's free daily limit is used up, resets tomorrow "
+          "5 videos are waiting: Google Gemini's free daily limit is used up, resets "
+          // now + 20 h is still today before 04:00 (CI runs at any hour)
+          '${reset.day == DateTime.now().day ? '' : 'tomorrow '}'
           '${reset.hour.toString().padLeft(2, '0')}:${reset.minute.toString().padLeft(2, '0')}');
       expect(find.textContaining('busy'), findsNothing);
       expect(find.text('Continue all with GPT-OSS 120B on Groq'), findsOneWidget);

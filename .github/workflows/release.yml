@@ -25,6 +25,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -54,6 +55,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
       - name: unzip (the Windows image has none; the Flutter setup needs it)
         run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2

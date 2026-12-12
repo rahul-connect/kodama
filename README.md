@@ -180,6 +180,9 @@ cd app && flutter test        # app tests (fake engine)
 flutter run -d macos          # the app; it starts the engine from this folder
 ```
 
+CI runs the engine and app tests on macOS and Windows (Python 3.12). Windows is early: its test jobs are
+allowed to fail and don't block a build, and some tests still fail there.
+
 Release builds: `app/tool/build_release_mac.sh` (universal, ad-hoc signed `Kodama-macOS.dmg`) and, on Windows,
 `pwsh app/tool/build_release_windows.ps1` (`Kodama-Windows.zip`). GitHub Actions builds both on a `v*` tag.
 

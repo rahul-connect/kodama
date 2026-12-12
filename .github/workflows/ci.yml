@@ -1,5 +1,6 @@
 # CI on every push and pull request: engine tests + Flutter analyze/test, on macOS and Windows.
-# Windows is experimental (M7b): its jobs may fail without failing the run until it has been tested.
+# Windows is early: its jobs run with continue-on-error (some tests still fail there) and never fail the run.
+# Engine tests use Python 3.12, the version the app's runtime installs.
 name: CI
 on:
   push:

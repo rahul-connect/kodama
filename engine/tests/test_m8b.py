@@ -245,7 +245,11 @@ def test_redub_runs_only_the_part_that_changed(long_job, monkeypatch):
 
 
 def test_preflight_names_parts_and_colab_units(tmp_path, monkeypatch):
+    from kodama_engine import llm_providers
     from kodama_engine.core import preflight
+
+    # a Gemini key, as after setup; never the developer's .env (with no key at all the limits stop the estimate)
+    monkeypatch.setattr(llm_providers, "key", lambda kind: "test-key" if kind == "gemini" else None)
 
     store = Store()
     j = store.create(str(tmp_path / "movie.mkv"), {"full": True, "duration": TWO_HOURS}, None, "colab", "movie_full")
