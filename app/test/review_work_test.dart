@@ -110,20 +110,6 @@ void main() {
     expect(find.byKey(const Key('problem-2')), findsNothing);
   });
 
-  testWidgets('given voices: one grey line with Change… instead of orange warnings', (tester) async {
-    final api = demoApi()
-      ..voicesNoteJson = {
-        'message': '3 minor characters had too little speech to copy, so Kodama gave them matching voices.',
-        'characters': ['Yagi', 'Referee', 'Announcer'],
-      };
-    await pumpReview(tester, api);
-    expect(find.text('3 minor characters had too little speech to copy, so Kodama gave them matching voices.'),
-        findsOneWidget);
-    expect(find.byKey(const Key('voices-note-change')), findsOneWidget);
-    expect(find.textContaining('Only 2.7 s'), findsNothing);
-    expect(find.textContaining('⚠'), findsNothing);
-  });
-
   testWidgets('fixes, marks and a half-typed text are kept: Library and back, an engine restart; Apply clears them',
       (tester) async {
     final api = demoApi();

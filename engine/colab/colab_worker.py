@@ -915,6 +915,10 @@ NEAR_S = 60.0  # nearby lines (the same scene) for a short or noisy line's refer
 NEAR_MAX_S = 6.0  # the nearby-lines reference stops growing here
 NEAR_MIN_LINE_S = 1.0  # a nearby line must hold at least this much clean speech
 VOICE_MIN_SIM = 0.3  # the dub vs the line's own original below this: retake with the own clip, then "Possible problem"
+# v1.0.6: a noisy line (music / crowd as loud as the voice) that nothing else sounds like keeps its noisy own clip; a
+# dub compared with that same noisy clip passes VOICE_MIN_SIM too easily (S02E04 #4: 0.44, a wrong voice), so it must
+# match it as closely as two lines of one voice do, else it is retaken and then gets "Possible problem"
+NOISY_OWN_MIN_SIM = SAME_VOICE_SIM
 
 
 def unit(v) -> np.ndarray:
@@ -978,8 +982,10 @@ def voice_refs(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Path,
         for k in ("spk_ref", "spk_ref_hash", "spk_bank"):
             ln.pop(k, None)
         ln["voice_ref"] = "own"
+        ln["ref_noisy"] = clean[ln["id"]] == 0 and ln["place_end"] > ln["place"]  # only its noisy own clip
 
     for ln in dubbed:
+        ln.pop("ref_noisy", None)
         if ln.get("force_bank") and ln.get("spk_ref"):
             ln["voice_ref"] = "chosen"
         elif clean[ln["id"]] >= OWN_REF_S or (e := LINE_EMBS.get(ln["id"])) is None:
@@ -1336,6 +1342,7 @@ def _process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key:
 
     meta = {"id": lid, "key": key, "speaker": ln.get("speaker"), "spk_ref": "bank" if spk != emo else "own clip",
             "voice_ref": ln.get("voice_ref") or ("own" if spk == emo else "character"),
+            "ref_noisy": bool(ln.get("ref_noisy")) or None,
             "ref_len": round(ref_len, 3), "gen_len": round(gen_len, 3), "target_len": round(target, 3),
             "runon_allowed_ms": round(ln.get("runon", 0.0) * 1000), "stretch": round(tempo, 3),
             "final_len": round(final_len, 3), "end_error_ms": round(end_err * 1000), "needs_rewrite": needs_rewrite,
@@ -1377,7 +1384,8 @@ def take_problems(meta: dict, heard: str | None, text: str) -> list[str]:
     if meta.get("failed") or (meta.get("skipped") and not meta.get("final_len")):
         return ["no_voice"]
     out = []
-    if isinstance(meta.get("own_sim"), (int, float)) and meta["own_sim"] < VOICE_MIN_SIM:
+    least = NOISY_OWN_MIN_SIM if meta.get("ref_noisy") else VOICE_MIN_SIM
+    if isinstance(meta.get("own_sim"), (int, float)) and meta["own_sim"] < least:
         out.append("weak_voice_match")
     if heard is not None and len(_norm_words(text)) >= 3 and word_match(text, heard) < WRONG_WORDS:
         out.append("wrong_words")

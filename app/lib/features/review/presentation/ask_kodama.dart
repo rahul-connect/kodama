@@ -9,7 +9,6 @@ import '../../../core/engine/engine_providers.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
-import '../../voices/voice_choice.dart';
 import '../application/review_controller.dart';
 
 /// What Ask Kodama is opened with from a seek-bar range or a line's Fix menu (video seconds).
@@ -240,12 +239,6 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
     widget.onAdded?.call();
   }
 
-  void _voice(AskItem p) {
-    final series = widget.state.lines.seriesId;
-    if (series == null || p.character == null) return;
-    showVoiceChoice(context, seriesId: series, character: p.character!, jobId: widget.jobId, lineIds: p.lines);
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
@@ -367,18 +360,10 @@ class _AskKodamaTabState extends ConsumerState<AskKodamaTab> {
           for (final p in a.proposal)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
+              // v1.0.6: voices are fixed per line (Fix → Wrong voice), never for a whole character by its name
               child: p.type == 'voice'
-                  ? Row(children: [
-                      Expanded(child: Text(p.label, key: Key('ask-item-${p.id}'), style: t.body)),
-                      const SizedBox(width: 6),
-                      AppButton(
-                        key: Key('ask-voice-${p.id}'),
-                        controlSize: ControlSize.regular,
-                        secondary: true,
-                        onPressed: widget.state.lines.seriesId == null ? null : () => _voice(p),
-                        child: const Text('Choose a voice'),
-                      ),
-                    ])
+                  ? Text('${p.label} (fix a wrong voice on its line: Fix → Wrong voice)',
+                      key: Key('ask-item-${p.id}'), style: t.body)
                   : TickBox(
                       key: Key('ask-item-${p.id}'),
                       value: !s.off.contains(p.id),

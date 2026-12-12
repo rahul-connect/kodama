@@ -33,8 +33,14 @@ class ReviewScreen extends ConsumerWidget {
     final job = ref.watch(queueProvider.select((q) => q.jobs.where((v) => v.job.id == jobId).firstOrNull?.job));
     return MacosScaffold(
       toolBar: ToolBar(
-        title: Text(job?.title ?? 'Review'),
-        titleWidth: 420,
+        // v1.0.6: one line over all the width the toolbar has (the toolbar clamps this to it), "…" only when it does
+        // not fit, the full title on hover
+        title: MacosTooltip(
+          message: job?.title ?? 'Review',
+          child: Text(job?.title ?? 'Review',
+              key: const Key('review-title'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+        ),
+        titleWidth: 10000,
         leading: Align(
           alignment: Alignment.centerLeft,
           widthFactor: 1,

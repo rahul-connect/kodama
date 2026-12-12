@@ -11,7 +11,6 @@ import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
 import '../../settings/presentation/provider_widgets.dart' show Badge;
-import '../../voices/voice_choice.dart';
 import '../application/marks.dart';
 import '../application/review_controller.dart';
 import 'ask_kodama.dart';
@@ -262,7 +261,6 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (s.clarity case final cl? when cl.proposals.isNotEmpty) ShortenedNotice(count: cl.proposals.length, controller: c),
             SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
-            if (s.lines.voicesNote case final n?) VoicesNoteLine(note: n, seriesId: s.lines.seriesId, jobId: widget.jobId, state: s),
             if (s.lines.lines.any((l) => l.revoice))
               RevoiceNotice(
                 jobId: widget.jobId,
@@ -1411,47 +1409,6 @@ class FixedIcon extends StatelessWidget {
       child: Stack(children: [
         Positioned(left: 0, top: 0, child: Icon(CupertinoIcons.pencil, size: 11, color: grey)),
         Positioned(right: 0, bottom: 0, child: Icon(CupertinoIcons.checkmark_alt, size: 8, color: grey)),
-      ]),
-    );
-  }
-}
-
-/// Characters with too little speech of their own got a matching voice: ONE grey line (not a warning) + "Change…",
-/// which opens the voice choice of that character (a menu first when there are several).
-class VoicesNoteLine extends StatelessWidget {
-  const VoicesNoteLine({super.key, required this.note, required this.seriesId, required this.jobId, required this.state});
-
-  final VoicesNote note;
-  final String? seriesId;
-  final String jobId;
-  final ReviewState state;
-
-  void _open(BuildContext context, String character) => showVoiceChoice(context,
-      seriesId: seriesId!,
-      character: character,
-      jobId: jobId,
-      lineIds: [for (final l in state.lines.lines) if (l.character == character) l.id]);
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final dim = Brand.grey;
-    return Padding(
-      key: const Key('voices-note'),
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Text(note.message, style: t.caption1.copyWith(color: dim)),
-        if (seriesId != null && note.characters.length == 1)
-          TextBtn(key: const Key('voices-note-change'), label: 'Change…', onPressed: () => _open(context, note.characters.first))
-        else if (seriesId != null && note.characters.isNotEmpty)
-          MenuPick<String>(
-            key: const Key('voices-note-change'),
-            icon: CupertinoIcons.person_crop_circle,
-            tooltip: 'Choose another voice for one of them',
-            items: {for (final c in note.characters) c: c},
-            label: 'Change…',
-            onChanged: (c) => _open(context, c),
-          ),
       ]),
     );
   }

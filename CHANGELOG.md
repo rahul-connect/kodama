@@ -3,6 +3,17 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.6] - 2026-12-12
+
+### Fixed
+- **A noisy line no longer keeps a wrong voice unnoticed.** A line whose own audio is covered by music or crowd
+  noise, and that no other line sounds like, is voiced from its own clip; its dub must now match that clip as
+  closely as two lines of one voice do, else it is made again and then marked "Possible problem", so you can fix it.
+- **No voice choices by character name left:** the "minor characters … matching voices" line, its Change…, and the
+  dialog with other characters' voices are gone. A wrong voice is fixed on its line with Fix.
+- **Watch & review title:** one line over the whole width, "…" only when it doesn't fit, the full title on hover.
+- Episodes of a saved voice are named by their clean title, not the file name.
+
 ## [1.0.5] - 2026-12-12
 
 Voices no longer follow speaker names, so a wrong name can't give a line another character's voice.

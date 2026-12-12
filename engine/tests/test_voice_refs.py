@@ -106,6 +106,23 @@ def test_a_dub_that_does_not_sound_like_its_own_original_is_retaken_then_flagged
     assert "weak_voice_match" in service.VOICE_CHECKS  # still failing after the retakes: "Possible problem"
 
 
+def test_a_noisy_yell_nothing_sounds_like_keeps_its_clip_but_must_really_match_it(scene):
+    """S02E04 #4 "This is everything I've got!": a yell with crowd noise as loud as the voice (0.7 dB), no line of
+    the scene nor a saved voice sounds like it (best 0.41), so its noisy own clip is the reference. The dub measured
+    0.44 against that same noisy clip, passed the 0.3 check and kept a wrong voice. Now it is held to 0.6."""
+    near = np.eye(8)[3] * 0.4 + np.eye(8)[4] * 0.92  # another voice, ~0.4 alike
+    ls = [line(4, 40.2, 1.6, "Miyata", spk_bank="voices/Aoki.wav"),  # in the music: noisy
+          line(15, 50.0, 1.6, "MC", spk_bank="voices/Bando.wav"),  # clean, but another voice
+          line(3, 20.0, 1.6, "Miyata")]  # clean and long: its own clip
+    got = refs(ls, scene, {4: np.eye(8)[3], 15: near, 3: A})
+    assert got[4]["voice_ref"] == "own" and got[4]["ref_noisy"] is True and "spk_bank" not in got[4]
+    assert got[3]["voice_ref"] == "own" and got[3]["ref_noisy"] is False
+    meta = {"final_len": 1.0, "target_len": 1.0, "runon_allowed_ms": 0, "own_sim": 0.438}
+    assert w.take_problems(meta, None, "This is everything") == []  # a clean own clip: 0.44 is the same voice
+    assert w.take_problems({**meta, "ref_noisy": True}, None, "This is everything") == ["weak_voice_match"]
+    assert w.take_problems({**meta, "ref_noisy": True, "own_sim": 0.65}, None, "This is everything") == []
+
+
 def test_names_with_low_confidence_show_as_voice_n_and_no_fix_follows_a_guessed_name():
     rows = [{"id": 1, "character": "Aoki", "skip": False, "_conf": "low", "_group": "S2"},
             {"id": 2, "character": "Bando", "skip": False, "_conf": "subtitles", "_group": "Bando"},

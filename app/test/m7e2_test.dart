@@ -5,7 +5,6 @@ import 'fakes.dart';
 import 'quick_fix_test.dart' show tapKey;
 import 'queue_screen_test.dart' show settle, text;
 import 'review_helpers.dart' show tab;
-import 'review_screen_test.dart' show clips;
 import 'watch_review_test.dart' show pump;
 
 /// M7e part 2 at 1000×680: Ask Kodama (a proposal first, Add → Fixes, Apply; refusals; the cap note; the best-model
@@ -61,7 +60,7 @@ void main() {
     expect(text(tester, 'ask-reply'), "Here's what I'd change in the episode.");
     await show(tester, 'ask-estimate');
     expect(text(tester, 'ask-estimate'), 'Re-dub: about 9 min on the GPU');
-    expect(find.byKey(const Key('ask-voice-3')), findsOneWidget); // a voice is a choice, not a tick
+    expect(find.byKey(const Key('ask-item-3')), findsOneWidget); // a voice: fixed on its line, not a tick
     await show(tester, 'ask-add');
     expect(find.text('Add 3 fixes'), findsOneWidget);
     expect(api.patches, isEmpty);
@@ -124,35 +123,12 @@ void main() {
     expect(find.byKey(const Key('ask-range')), findsNothing);
   });
 
-  testWidgets("I don't like this voice: other voices with samples, the chosen one for the series, re-dub offered",
-      (tester) async {
+  testWidgets("v1.0.6: Ask Kodama's voice item points to the line's Fix, no voice dialog by a name", (tester) async {
     final api = voicesApi(demoApi()..askJson = [whole]);
-    api.alternativesJson['Ippo'] = [
-      {'id': 'alt1', 'clips': ['c_i3'], 'seconds': 5.2, 'episode': 'Hajime_no_Ippo_New_Challenger_24', 'text': 'Okay.'},
-      {'id': 'alt2', 'clips': ['c_i4', 'c_i5'], 'seconds': 6.1, 'episode': 'Hajime_no_Ippo_Rising_02', 'text': 'Here I go!'},
-    ];
     await pump(tester, api);
     await ask(tester, "I don't like Ippo's voice");
-    await tap(tester, 'ask-voice-3');
-    expect(find.byKey(const Key('voice-choice')), findsOneWidget);
-    expect(find.byKey(const Key('alt-alt1')), findsOneWidget);
-    expect(find.byKey(const Key('alt-alt2')), findsOneWidget);
-    expect(text(tester, 'voice-lock-state'), 'The current voice was picked automatically.');
-    await tester.tap(find.byKey(const Key('alt-play-alt2')));
-    await settle(tester);
-    expect(api.played.last, 'sample Ippo c_i4,c_i5');
-    expect(clips.played, isNotEmpty);
-
-    await tester.tap(find.byKey(const Key('alt-use-alt2')));
-    await settle(tester);
-    expect(api.voicePatches.last, {'reference': {'character': 'Ippo', 'clips': ['c_i4', 'c_i5']}});
-    expect(text(tester, 'voice-redub-text'), startsWith("Re-dub Ippo's 1 line in this episode with it?"));
-    expect(api.redubs, isEmpty);
-    await tester.tap(find.byKey(const Key('voice-redub')));
-    await settle(tester);
+    expect(find.byKey(const Key('ask-voice-3')), findsNothing);
     expect(find.byKey(const Key('voice-choice')), findsNothing);
-    expect(find.text('Fixes (1)'), findsOneWidget); // a pending fix, nothing runs yet
-    expect(api.redubs, isEmpty);
   });
 
   testWidgets('Fix → Wrong voice: "Keep this voice" locks it for the series, the locked state is visible', (tester) async {
@@ -174,6 +150,6 @@ void main() {
     expect(api.voicePatches.last, {'lock': {'character': 'Ippo', 'locked': true}});
     expect(find.byKey(const Key('voice-locked-Ippo')), findsOneWidget);
     expect(find.text('Choose automatically'), findsOneWidget);
-    expect(find.byKey(const Key('dislike-Ippo')), findsOneWidget);
+    expect(find.byKey(const Key('dislike-Ippo')), findsNothing); // v1.0.6: no "Voice of <name>" dialog
   });
 }
