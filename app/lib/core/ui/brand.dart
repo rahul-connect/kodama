@@ -52,11 +52,16 @@ abstract final class Brand {
   static MacosThemeData light() =>
       MacosThemeData.light(accentColor: AccentColor.graphite).copyWith(primaryColor: vermilion);
 
+  /// v1.0.8: what macos_ui paints behind the window's content while a menu, popup or dialog is open (it turns the
+  /// see-through window background off then). The macOS dark window grey, so nothing behind a menu changes colour;
+  /// it was navy, and the whole window turned navy until the menu closed. Cards and selection stay navy.
+  static const darkWindow = Color(0xFF282828);
+
   static MacosThemeData dark() {
     final base = MacosThemeData.dark(accentColor: AccentColor.graphite);
     return base.copyWith(
       primaryColor: vermilion,
-      canvasColor: darkCanvas,
+      canvasColor: darkWindow,
       dividerColor: darkBorder,
       typography: MacosTypography(color: darkText),
       iconTheme: base.iconTheme.copyWith(color: darkSecondary),

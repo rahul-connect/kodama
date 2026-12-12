@@ -67,9 +67,16 @@ void main() {
     expect(find.byKey(const Key('voice-Aoki')), findsOneWidget); // best match first
     expect(find.text('Aoki · 74 %'), findsOneWidget);
     await tapKey(tester, 'voice-Aoki');
+    // v1.0.8: picking a character re-dubs the line in that character's voice; the panel closes and says so
+    expect(find.byKey(const Key('quick-form')), findsNothing);
+    expect(find.text('Added to Fixes'), findsOneWidget);
     expect(text(tester, 'char-1'), 'Aoki');
-    // v1.0.5: a name is a label: saved without a re-dub (the voice comes from the line's own audio)
-    expect(await pendingCount(tester), '1 fix waiting · 0 lines to re-dub');
+    expect(find.byKey(const Key('pending-1')), findsOneWidget); // the blue pencil
+    expect(await pendingCount(tester), '1 fix waiting · 1 line to re-dub');
+    await tab(tester, 'fixes');
+    expect(find.text("Re-dub in Aoki's voice"), findsOneWidget);
+    expect(find.textContaining('Wrong voice →'), findsNothing);
+    await tester.pump(const Duration(seconds: 4)); // the note goes by itself
   });
 
   testWidgets('Wrong voice opens the character\'s saved voice (no separate Voices screen)', (tester) async {

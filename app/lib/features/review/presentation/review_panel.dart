@@ -7,6 +7,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/prefs/app_prefs.dart';
+import '../../../core/ui/app_alert.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
@@ -122,6 +123,58 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     }
   }
 
+  /// The "⋯" menu: batch actions with their line counts (empty: no menu).
+  Map<String, String> _batch(ReviewState s) {
+    final re = s.lines.lines.where((l) => l.revoice).length;
+    return {
+      if (s.lines.improve case final o? when o.count > 0)
+        'improve': 'Improve ${o.count} line${o.count == 1 ? '' : 's'} with ${modelName(o.model)}',
+      if (re > 0) 'revoice': 'Re-voice with original voices ($re line${re == 1 ? '' : 's'})',
+    };
+  }
+
+  /// A batch action: the GPU estimate first, then it starts.
+  Future<void> _runBatch(BuildContext context, ReviewState s, String a) async {
+    final c = ref.read(reviewProvider(widget.jobId).notifier);
+    final est = a == 'improve'
+        ? (await ref.read(improveEstimateProvider(widget.jobId).future))?.estimate?.summary
+        : (await ref.read(revoiceOfferProvider(widget.jobId).future))?.estimate?.summary;
+    if (!context.mounted) return;
+    final what = _batch(s)[a] ?? '';
+    final ok = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (ctx) => AppAlertDialog(
+        key: const Key('batch-confirm'),
+        appIcon: const KodamaMark(size: 56),
+        title: Text(what),
+        message: Text(
+          [
+            if (a == 'revoice') 'These lines got their voice from a speaker name. Only lines whose voice changes are made again.',
+            if (a == 'improve') 'A better model rewrites these lines, then they are re-dubbed.',
+            if (est != null && est.isNotEmpty) '${est[0].toUpperCase()}${est.substring(1)}.',
+          ].join(' '),
+          key: const Key('batch-estimate'),
+          textAlign: TextAlign.center,
+        ),
+        primaryButton: PushButton(
+          key: const Key('batch-go'),
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Start'),
+        ),
+        secondaryButton: PushButton(
+          key: const Key('batch-cancel'),
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    a == 'improve' ? await c.improve() : await c.revoice();
+  }
+
   List<ReviewLine> _shown(ReviewState s, Set<int> marks) {
     final q = _query.trim().toLowerCase();
     return [
@@ -129,7 +182,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
         if (switch (_filter) {
               'marked' => marks.contains(l.id),
               'fixed' => l.fixed,
-              'ai' => s.isFlagged(l),
+              'ai' => s.problem(l),
               final f when f.startsWith('char:') => s.view(l).who == f.substring(5),
               _ => true,
             } &&
@@ -249,39 +302,23 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
       'all': 'All lines (${s.lines.lines.length})',
       'marked': 'Marked (${marks.length})',
       'fixed': 'Fixed (${s.lines.lines.where((l) => l.fixed).length})',
-      if (s.flaggedCount > 0 || _filter == 'ai') 'ai': 'AI suggests checking (${s.flaggedCount})',
+      'ai': 'AI suggests checking (${s.problemCount})', // v1.0.8: always, whatever the hints setting
       if (names)
         for (final ch in chars) 'char:$ch': ch,
       'names': names ? 'Hide character names' : 'Show character names', // v1.0.5: for every video
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: (h * 0.22).clamp(44.0, 160.0)),
-        child: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (s.clarity case final cl? when cl.proposals.isNotEmpty) ShortenedNotice(count: cl.proposals.length, controller: c),
-            SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
-            if (s.lines.lines.any((l) => l.revoice))
-              RevoiceNotice(
-                jobId: widget.jobId,
-                onRevoice: () => ref.read(reviewProvider(widget.jobId).notifier).revoice(),
-              ),
-            if (s.lines.improve != null)
-              ImproveNotice(
-                jobId: widget.jobId,
-                offer: s.lines.improve!,
-                onImprove: () => ref.read(reviewProvider(widget.jobId).notifier).improve(),
-              ),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 6),
+      // v1.0.8: no suggestion banners above the list (per-line suggestions are the lines' "Possible problem" flags;
+      // batch actions are in the "⋯" menu next to the filter)
       Row(children: [
         Expanded(
           child: MacosSearchField<void>(
             key: const Key('line-search'),
             controller: _search,
             placeholder: 'Search lines',
+            // v1.0.8: readable in Dark (macos_ui's own placeholder is 25 % white): the app's field tokens, WCAG AA
+            decoration: Brand.field,
+            placeholderStyle: Brand.placeholder,
             onChanged: (v) => setState(() {
               _query = v;
               _toTop();
@@ -308,6 +345,15 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
             if (f != 'ai' && s.onlyFlagged) c.setOnlyFlagged(false);
           }),
         ),
+        if (_batch(s).isNotEmpty)
+          MenuPick<String>(
+            key: const Key('list-more'),
+            icon: CupertinoIcons.ellipsis,
+            tooltip: 'More',
+            label: '',
+            items: _batch(s),
+            onChanged: (a) => _runBatch(context, s, a),
+          ),
         if (s.lines.dubbed)
           IconBtn(
             key: const Key('ask-open'),
@@ -680,6 +726,7 @@ class _LineRow extends StatelessWidget {
               line: l,
               original: original,
               suggested: state.suggestion(original),
+              extra: state.shortened[l.id]?.problems ?? const [],
               preselect: null,
               onPick: onFixMenu,
               onSuggested: (f) {
@@ -737,97 +784,6 @@ String localTime(DateTime at, {DateTime? now}) {
   };
 }
 
-/// A warning above the lines when the speakers could not be named, or a character has no good voice reference;
-/// in plain words, with the technical words behind "Details". When Gemini's free daily limit was the reason it
-/// says when Kodama names them by itself; once it has, it offers to re-dub only the lines whose voice changed.
-class SpeakerNotice extends StatefulWidget {
-  const SpeakerNotice({super.key, required this.info, this.onOpenFixes});
-
-  final LinesInfo info;
-  final VoidCallback? onOpenFixes;
-
-  static const maxVoices = 3;
-
-  @override
-  State<SpeakerNotice> createState() => _SpeakerNoticeState();
-}
-
-class _SpeakerNoticeState extends State<SpeakerNotice> {
-  bool _details = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    final sp = widget.info.speakers;
-    final voices = [for (final v in widget.info.voices) if (v.warning != null) v];
-    final again = sp?.namedAgain ?? const <int>[];
-    if ((sp == null || !sp.hasWarning) && voices.isEmpty && again.isEmpty) return const SizedBox.shrink();
-    final color = Brand.warningText;
-    String? action = sp?.warningAction;
-    if (sp != null && sp.quota && sp.retryAt != null) {
-      final when = sp.retryAt!.isAfter(DateTime.now()) ? ' (${localTime(sp.retryAt!)})' : ' (in a moment)';
-      action = 'Kodama will name them automatically after it resets$when, or set them yourself with Fix → Wrong voice.';
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (again.isNotEmpty)
-        Container(
-          key: const Key('named-again'),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(color: Brand.strong(context).withValues(alpha: 0.05), borderRadius: Btn.radius),
-          child: Row(children: [
-            Expanded(
-              child: Text(
-                'Speakers were named automatically. ${again.length} line${again.length == 1 ? '' : 's'} get'
-                '${again.length == 1 ? 's' : ''} another voice; only ${again.length == 1 ? 'it is' : 'they are'} re-dubbed.',
-                style: t.caption1,
-              ),
-            ),
-            if (widget.onOpenFixes != null)
-              AppButton(
-                key: const Key('named-again-review'),
-                controlSize: ControlSize.small,
-                secondary: true,
-                onPressed: widget.onOpenFixes,
-                child: const Text('Review in Fixes'),
-              ),
-          ]),
-        ),
-      if ((sp != null && sp.hasWarning) || voices.isNotEmpty)
-        Container(
-          key: const Key('speaker-notice'),
-          margin: EdgeInsets.only(top: again.isEmpty ? 0 : 6),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Brand.warning.withValues(alpha: 0.08),
-            borderRadius: Btn.radius,
-            border: Border.all(color: Brand.warning.withValues(alpha: 0.4)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (sp != null && sp.hasWarning) ...[
-              Text('⚠ ${sp.warningMessage}', key: const Key('speaker-warning'), style: t.caption1.copyWith(color: color)),
-              if (action != null) Text(action, key: const Key('speaker-action'), style: t.caption1),
-              if (sp.warningDetails != null) ...[
-                TextBtn(
-                  key: const Key('speaker-details-toggle'),
-                  label: _details ? 'Hide details' : 'Details',
-                  onPressed: () => setState(() => _details = !_details),
-                ),
-                if (_details)
-                  Text(sp.warningDetails!,
-                      key: const Key('speaker-details'), style: t.caption1.copyWith(color: Brand.grey)),
-              ],
-            ],
-            for (final v in voices.take(SpeakerNotice.maxVoices))
-              Text('⚠ ${v.character}: ${v.warning}',
-                  key: Key('voice-warning-${v.character}'), style: t.caption1.copyWith(color: color)),
-            if (voices.length > SpeakerNotice.maxVoices)
-              Text('and ${voices.length - SpeakerNotice.maxVoices} more character(s) without a good voice reference',
-                  style: t.caption1),
-          ]),
-        ),
-    ]);
-  }
-}
 
 /// The Fixes tab: every pending fix (click one to go there), the estimate and Apply / Undo / Discard.
 class FixesTab extends StatelessWidget {
@@ -861,12 +817,13 @@ class FixesTab extends StatelessWidget {
     final failed = [for (final l in s.lines.lines) if (l.failed && !ids.contains(l.id)) l];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
-        child: ids.isEmpty && s.nameFixes.isEmpty && failed.isEmpty && s.styleFix == null && s.runIds.isEmpty &&
-                s.runNames.isEmpty
+        // v1.0.8: every waiting fix counts (a fix that re-dubs nothing left this list empty while the tab said "Fixes (1)")
+        child: ids.isEmpty && s.fixes.isEmpty && s.nameFixes.isEmpty && failed.isEmpty && s.styleFix == null &&
+                s.runIds.isEmpty && s.runNames.isEmpty
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
-                  child: Text('No fixes yet. Open a line and choose Fix, or drag across the seek bar.',
+                  child: Text('No fixes yet. Open a line and choose Fix.',
                       key: const Key('no-fixes'), textAlign: TextAlign.center, style: t.caption1),
                 ),
               )
@@ -990,7 +947,8 @@ class FixesTab extends StatelessWidget {
     final parts = <String>[
       if (f?.suggested case final label? when f!.dubText != null) '$label → "${f.dubText ?? v.dubText}"'
       else if (f?.dubText != null) 'Wrong words → "${f!.dubText ?? v.dubText}"',
-      if (f?.character != null || (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
+      if ((f?.character != null && f?.voiceBank != true) ||
+          (f == null && o.pending && s.lines.speakers?.namedAgain.contains(o.id) == true))
         'Wrong voice → ${v.character ?? 'Unknown'}',
       if (f?.skip == true) f?.suggested ?? 'Keep the original voice',
       if (f?.skip == false) 'Dub again',
@@ -1087,7 +1045,8 @@ class _ApplyBar extends StatelessWidget {
     final t = MacosTheme.of(context).typography;
     final n = state.pendingCount;
     final err = state.error;
-    if (n == 0 && err == null && state.undo.isEmpty) return const SizedBox.shrink();
+    final named = state.namesSaved;
+    if (n == 0 && err == null && state.undo.isEmpty && named == 0) return const SizedBox.shrink();
     return Container(
       key: const Key('apply-bar'),
       margin: const EdgeInsets.only(top: 8),
@@ -1114,12 +1073,18 @@ class _ApplyBar extends StatelessWidget {
             style: t.caption1,
           ),
         ],
+        if (named > 0)
+          Padding(
+            padding: EdgeInsets.only(top: n > 0 ? 4 : 0),
+            child: OkLine('$named name change${named == 1 ? '' : 's'}, no re-dub needed',
+                key: const Key('names-saved')),
+          ),
         if (err != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: ErrorLine('${err.message} ${err.action}', key: const Key('apply-error')),
           ),
-        if (n == 0 && state.undo.isNotEmpty) Text('No fixes waiting.', style: t.caption1),
+        if (n == 0 && state.undo.isNotEmpty && named == 0) Text('No fixes waiting.', style: t.caption1),
         if (n > 0 || state.undo.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [
@@ -1173,8 +1138,11 @@ class _FixMenu extends StatelessWidget {
     required this.preselect,
     required this.onPick,
     required this.onSuggested,
+    this.extra = const [],
   });
 
+  /// Problems the clarity check found on this line (e.g. shortened, name_lost).
+  final List<String> extra;
   final ReviewLine line, original;
   final SuggestedFix? suggested;
   final String? preselect;
@@ -1185,7 +1153,8 @@ class _FixMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = MacosTheme.of(context).typography;
     final suggested = this.suggested;
-    final problems = problemsLine(original) ?? (suggested != null ? 'Possible problem: shortened too much' : null);
+    final problems = problemsLine(original, extra: extra) ??
+        (suggested != null ? 'Possible problem: shortened too much' : null);
     // a chip is highlighted only when the user picked it (the suggested fix is its own button)
     final chosen = preselect;
     Widget b(String key, String label) => AppButton(
@@ -1218,6 +1187,11 @@ class _FixMenu extends StatelessWidget {
                   child: Text(suggested.label),
                 ),
               ]),
+              if (suggested.fields['dub_text'] case final String text when text.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text('Proposed: "$text"', key: Key('suggested-text-${line.id}'), style: t.caption1),
+                ),
               if (suggested.reason case final why?)
                 Padding(
                   padding: const EdgeInsets.only(top: 3),
@@ -1414,39 +1388,6 @@ class FixedIcon extends StatelessWidget {
   }
 }
 
-/// Older dubs: "n lines were shortened too much. Rewrite them?" (once per job): Rewrite adds the engine's proposals to
-/// Fixes (nothing runs until Apply fixes); Dismiss hides it for this job.
-class ShortenedNotice extends StatelessWidget {
-  const ShortenedNotice({super.key, required this.count, required this.controller});
-
-  final int count;
-  final Review controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = MacosTheme.of(context).typography;
-    return Container(
-      key: const Key('shortened-offer'),
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(color: Brand.card(context), borderRadius: Btn.radius),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('$count line${count == 1 ? ' was' : 's were'} shortened too much. Rewrite ${count == 1 ? 'it' : 'them'}?',
-            key: const Key('shortened-text'), style: t.caption1),
-        const SizedBox(height: 6),
-        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          AppButton(
-            key: const Key('shortened-rewrite'),
-            controlSize: ControlSize.small,
-            onPressed: controller.rewriteShortened,
-            child: const Text('Rewrite'),
-          ),
-          TextBtn(key: const Key('shortened-dismiss'), label: 'Dismiss', onPressed: controller.dismissClarity),
-        ]),
-      ]),
-    );
-  }
-}
 
 final revoiceOfferProvider = FutureProvider.autoDispose.family<RevoiceOffer?, String>((ref, jobId) async {
   final api = ref.watch(engineApiProvider);
@@ -1457,114 +1398,4 @@ final revoiceOfferProvider = FutureProvider.autoDispose.family<RevoiceOffer?, St
   }
 });
 
-/// v1.0.5: an older dub whose voices were chosen by speaker names: "Re-voice with original voices", the GPU estimate
-/// shown first; only lines whose voice reference changes are made again.
-class RevoiceNotice extends ConsumerStatefulWidget {
-  const RevoiceNotice({super.key, required this.jobId, required this.onRevoice});
 
-  final String jobId;
-  final Future<bool> Function() onRevoice;
-
-  @override
-  ConsumerState<RevoiceNotice> createState() => _RevoiceNoticeState();
-}
-
-class _RevoiceNoticeState extends ConsumerState<RevoiceNotice> {
-  bool _hidden = false, _busy = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final o = ref.watch(revoiceOfferProvider(widget.jobId)).value;
-    if (_hidden || o == null || o.count == 0) return const SizedBox.shrink();
-    final t = MacosTheme.of(context).typography;
-    final n = '${o.count} line${o.count == 1 ? '' : 's'}';
-    final est = o.estimate?.summary ?? '';
-    return Padding(
-      key: const Key('revoice-offer'),
-      padding: const EdgeInsets.only(top: 4),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            '$n got ${o.count == 1 ? 'its' : 'their'} voice from a speaker name, which can be wrong. '
-            'Re-voice with original voices${est.isEmpty ? '' : ': ${est[0].toUpperCase()}${est.substring(1)} of GPU time'}'
-            '. Only lines whose voice changes are made again.',
-            key: const Key('revoice-text'),
-            style: t.caption1,
-          ),
-          AppButton(
-            key: const Key('revoice-go'),
-            controlSize: ControlSize.small,
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    final ok = await widget.onRevoice();
-                    if (mounted) setState(() => _busy = false);
-                    if (ok && mounted) setState(() => _hidden = true);
-                  },
-            child: const Text('Re-voice with original voices'),
-          ),
-          TextBtn(key: const Key('revoice-later'), label: 'Not now', onPressed: () => setState(() => _hidden = true)),
-        ],
-      ),
-    );
-  }
-}
-
-class ImproveNotice extends ConsumerStatefulWidget {
-  const ImproveNotice({super.key, required this.jobId, required this.offer, required this.onImprove});
-
-  final String jobId;
-  final ImproveOffer offer;
-  final Future<bool> Function() onImprove;
-
-  @override
-  ConsumerState<ImproveNotice> createState() => _ImproveNoticeState();
-}
-
-class _ImproveNoticeState extends ConsumerState<ImproveNotice> {
-  bool _hidden = false, _busy = false;
-
-  @override
-  Widget build(BuildContext context) {
-    if (_hidden) return const SizedBox.shrink();
-    final t = MacosTheme.of(context).typography;
-    final o = widget.offer;
-    final est = ref.watch(improveEstimateProvider(widget.jobId)).value?.estimate;
-    final n = '${o.count} line${o.count == 1 ? '' : 's'}';
-    return Padding(
-      key: const Key('improve-offer'),
-      padding: const EdgeInsets.only(top: 4),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            '$n ${o.count == 1 ? 'was' : 'were'} written by a lower-grade model. Improve $n with ${modelName(o.model)}?'
-            '${est == null || est.summary.isEmpty ? '' : ' ${est.summary[0].toUpperCase()}${est.summary.substring(1)}.'}',
-            key: const Key('improve-text'),
-            style: t.caption1,
-          ),
-          AppButton(
-            key: const Key('improve-go'),
-            controlSize: ControlSize.small,
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    final ok = await widget.onImprove();
-                    if (mounted) setState(() => _busy = false);
-                    if (ok && mounted) setState(() => _hidden = true);
-                  },
-            child: Text('Improve $n'),
-          ),
-          TextBtn(key: const Key('improve-later'), label: 'Not now', onPressed: () => setState(() => _hidden = true)),
-        ],
-      ),
-    );
-  }
-}

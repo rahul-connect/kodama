@@ -1,6 +1,6 @@
 [project]
 name = "kodama-engine"
-version = "1.0.7"
+version = "1.0.8"
 description = "Kodama engine: prepare, assemble, remix, evaluate (Mac side) + the GPU worker in colab/"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -233,50 +233,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('speakers not named for lack of Gemini quota: plain words, local reset time, Details', (tester) async {
-    final reset = DateTime.now().add(const Duration(hours: 5));
-    final api = demoApi()
-      ..speakersJson = {
-        'source': 'none',
-        'model': 'failed: grouping by voice only',
-        'warning': {
-          'message': "Gemini's free limit for today is used up, so speakers couldn't be named.",
-          'action': 'Kodama will name them automatically after it resets, or set them yourself with Fix → Wrong voice.',
-          'details': 'Speaker names: failed; Gemini: gemini-3.8-flash over its quota (429 RESOURCE_EXHAUSTED)',
-          'code': 'llm_quota',
-          'retry_at': reset.millisecondsSinceEpoch / 1000,
-        },
-      };
-    await pump(tester, api);
-    expect(text(tester, 'speaker-warning'), "⚠ Gemini's free limit for today is used up, so speakers couldn't be named.");
-    expect(text(tester, 'speaker-action'),
-        'Kodama will name them automatically after it resets (${localTime(reset)}), or set them yourself with Fix → Wrong voice.');
-    expect(find.textContaining('RESOURCE_EXHAUSTED'), findsNothing); // technical words only behind Details
-    await tester.tap(find.byKey(const Key('speaker-details-toggle')));
-    await settle(tester);
-    expect(text(tester, 'speaker-details'), contains('429 RESOURCE_EXHAUSTED'));
-  });
-
-  testWidgets('speakers named later by themselves: offer to re-dub only the lines whose voice changed', (tester) async {
-    final api = demoApi()
-      ..speakersJson = {'source': 'language model', 'model': 'gemini-3.8-flash', 'warning': null,
-                        'named_again': {'at': 1765000000, 'changed': [2, 4]}};
-    api.lineJson = [
-      for (final l in demoLines()) {...l, if (l['id'] == 2 || l['id'] == 4) 'pending': true},
-    ];
-    await pump(tester, api);
-    expect(find.byKey(const Key('named-again')), findsOneWidget);
-    expect(find.textContaining('2 lines get another voice'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('named-again-review')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await settle(tester);
-    expect(find.byKey(const Key('fixrow-2')), findsOneWidget);
-    expect(find.byKey(const Key('fixrow-4')), findsOneWidget);
-    expect(text(tester, 'pending-count'), '2 fixes waiting · 2 lines to re-dub');
-    expect(text(tester, 'estimate'), startsWith('About'));
-    expect(api.estimates.last, [2, 4]);
-  });
-
   test('reset times in local words', () {
     final now = DateTime(2026, 12, 5, 14, 0);
     expect(localTime(DateTime(2026, 12, 5, 17, 30), now: now), 'at 17:30');

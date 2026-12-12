@@ -51,10 +51,20 @@ Two arcs facing each other: the original voice (solid) and its echo (lighter). T
 | Vermilion echo | #E5482D at 45 % | Echo arc |
 | Paper | #F3ECE2 | Light backgrounds |
 
+### Dark theme (the design since v1.0.8)
+- **Window and sidebar:** macOS's own see-through grey (the native vibrancy), never painted over.
+- **Cards, dialogs, tooltips and the opened line:** navy (Card / Sidebar tokens below); the selected line's highlight
+  is navy too.
+- **Menus, popups and dialogs never change the background behind them.** While one is open macos_ui stops the
+  see-through and paints the theme's canvas colour instead; in Dark that is the macOS dark window grey `#282828`
+  (`Brand.darkWindow`), so nothing visible changes. It must never be navy (the whole window turned navy in v1.0.7).
+- Text fields (and "Search lines") use the field tokens: Sidebar fill, Border, placeholder `#8C93A3` (WCAG AA).
+
 ### Dark theme tokens (app: `Brand` in `app/lib/core/ui/brand.dart`)
 | Token | Hex | Use |
 |---|---|---|
-| Canvas | #141A28 (Ink) | Window background |
+| Window | #282828 | What shows behind content while a menu / popup / dialog is open (the see-through grey otherwise) |
+| Canvas | #141A28 (Ink) | Navy surfaces drawn by Kodama itself |
 | Sidebar | #0E1320 | Sidebar, a little darker |
 | Card | #1E2537 | Cards, dialogs, tooltips, a little lighter |
 | Border | #2F3850 | Thin borders and dividers, lighter again |
@@ -65,7 +75,7 @@ Two arcs facing each other: the original voice (solid) and its echo (lighter). T
 | Error (red) | #FF8D85 | Failed, errors |
 | Engine (green) | #6AD997 | The engine's running dot only |
 
-Every text / status token passes WCAG AA (4.5 : 1) on canvas, sidebar and cards. Primary buttons invert (paper fill,
+Every text / status token passes WCAG AA (4.5 : 1) on the window grey, canvas, sidebar and cards. Primary buttons invert (paper fill,
 ink text); outline buttons get light borders. Vermilion stays brand only. The video player area stays black. The mark
 on dark is the master icon's (vermilion echo; the small icon's stronger echo at 32 px and below). The light theme uses
 the system colours as before.

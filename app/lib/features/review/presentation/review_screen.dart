@@ -105,6 +105,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     _fsEntry = null;
     _pos?.cancel();
     _lineStop?.cancel();
+    _noteTimer?.cancel();
     _focus.dispose();
     unawaited(_player.dispose());
     super.dispose();
@@ -309,6 +310,18 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     _pick(kind);
   }
 
+  String? _note;
+  Timer? _noteTimer;
+
+  /// A short confirmation at the bottom of the window for a few seconds.
+  void _say(String note) {
+    _noteTimer?.cancel();
+    setState(() => _note = note);
+    _noteTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _note = null);
+    });
+  }
+
   void _closeQuick() => setState(() {
         _sel = null;
         _kind = null;
@@ -399,12 +412,39 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
               ids: _sel!.ids,
               state: s,
               onDone: _closeQuick,
+              onNote: _say,
             )
           : null,
     );
 
     // a seek-bar quick fix or "Describe a problem" opens in the panel: show it
     final panelOn = _panel || _sel != null && _kind != null;
+    final screen = _screen(job, busy, jv, panelOn, player, panel);
+    // always a Stack: swapping the tree when the note comes and goes would reset the panel (its tab, open line)
+    return Stack(children: [
+            screen,
+            if (_note != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 24,
+              child: Center(
+                child: Container(
+                  key: const Key('note'),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Brand.card(context),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Brand.border),
+                  ),
+                  child: OkLine(_note!),
+                ),
+              ),
+            ),
+          ]);
+  }
+
+  Widget _screen(Job? job, bool busy, JobView? jv, bool panelOn, Widget player, Widget panel) {
     return Focus(
       focusNode: _focus,
       autofocus: true,
@@ -420,7 +460,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (job != null && job.needsChoice)
               ChoiceBanner(job)
-            else if (busy && job.running)
+            else if (busy && job!.running)
               _RedubBanner(view: jv!),
             Expanded(
               child: LayoutBuilder(builder: (context, c) {

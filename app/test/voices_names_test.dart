@@ -27,15 +27,16 @@ void main() {
     await pumpReview(tester, api);
     expect(text(tester, 'char-1'), 'Voice 1');
     expect(text(tester, 'char-2'), 'Aoki');
-    // a new name is a label: saved without a re-dub
+    // v1.0.8: Wrong voice → a character re-dubs the line in that character's voice
     await fixLine(tester, 1, 'wrong_voice');
     await tapKey(tester, 'voice-Aoki');
     expect(text(tester, 'char-1'), 'Aoki');
-    expect(await pendingCount(tester), '1 fix waiting · 0 lines to re-dub');
+    expect(await pendingCount(tester), '1 fix waiting · 1 line to re-dub');
     await tapKey(tester, 'apply');
     await settle(tester);
-    expect(api.patches.single, [{'id': 1, 'character': 'Aoki'}]);
-    expect(api.redubs, isEmpty);
+    expect(api.patches.single, [{'id': 1, 'character': 'Aoki', 'voice_bank': true}]);
+    expect(api.redubs.single, [1]);
+    await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
   });
 
@@ -90,18 +91,21 @@ void main() {
     api.lineJson[0]['revoice'] = true;
     api.lineJson[2]['revoice'] = true;
     await pumpReview(tester, api);
-    expect(text(tester, 'revoice-text'),
-        '2 lines got their voice from a speaker name, which can be wrong. Re-voice with original voices: '
-        'About 6 min of GPU time. Only lines whose voice changes are made again.');
-    await tester.tap(find.byKey(const Key('revoice-go')));
+    // v1.0.8: no banner; the list's "⋯" menu has it with the count, the estimate first
+    expect(find.byKey(const Key('revoice-offer')), findsNothing);
+    await pickMenu(tester, 'list-more', 'revoice');
+    expect(find.text('Re-voice with original voices (2 lines)'), findsOneWidget);
+    expect(text(tester, 'batch-estimate'), contains('About 6 min'));
+    expect(api.revoiced, isEmpty);
+    await tester.tap(find.byKey(const Key('batch-go')));
     await settle(tester);
     expect(api.revoiced, ['j_done']);
-    expect(find.byKey(const Key('revoice-offer')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('a dub made with original voices offers nothing', (tester) async {
     await pumpReview(tester, demoApi());
     expect(find.byKey(const Key('revoice-offer')), findsNothing);
+    expect(find.byKey(const Key('list-more')), findsNothing); // no batch action: no "⋯" menu
   });
 }

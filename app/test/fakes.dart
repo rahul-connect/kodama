@@ -611,7 +611,8 @@ class FakeEngineApi implements EngineApi {
           l[e.key] = e.value;
         }
       }
-      l['pending'] = true;
+      // like the engine: a new name alone (`character`) is a label, nothing waits for a re-dub
+      if (c.keys.any((k) => k != 'id' && k != 'character')) l['pending'] = true;
     }
     return _lines();
   }

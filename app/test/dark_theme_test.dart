@@ -34,7 +34,7 @@ void main() {
       'text': Brand.darkText, 'secondary': Brand.grey, 'warning': Brand.warning, 'error': Brand.error,
       'working': Brand.working, 'green': Brand.engineGreen, 'placeholder': Brand.placeholder.color!,
     };
-    for (final bg in [Brand.darkCanvas, Brand.darkSidebar, Brand.darkCard]) {
+    for (final bg in [Brand.darkWindow, Brand.darkCanvas, Brand.darkSidebar, Brand.darkCard]) {
       for (final e in fg.entries) {
         expect(contrast(e.value, bg), greaterThanOrEqualTo(4.5), reason: '${e.key} on $bg');
       }

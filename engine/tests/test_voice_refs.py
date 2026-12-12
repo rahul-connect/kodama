@@ -160,3 +160,27 @@ def test_a_new_name_is_only_a_label_and_older_dubs_can_be_re_voiced(ep, eng):  #
         assert again.status == 409
 
     api(eng, go)
+
+
+def test_re_dub_in_a_characters_voice_uses_their_clearest_lines_preferring_the_users_never_the_line_itself(scene):
+    """v1.0.8 Fix → Wrong voice → a character: the reference comes from that character's own clean lines in this job
+    (lines the user named first, then the longest), up to FORCED_MAX_S; never the fixed line; else the saved voice."""
+    vocals, bg, res = scene
+    speakers = [{"name": "Aoki", "bank": {"file": "voices/Aoki.wav"}}, {"name": "Bando", "bank": {"file": "voices/Bando.wav"}}]
+    ls = [line(1, 10.0, 2.0, "Aoki", force_bank=True),  # the fixed line: really someone else's voice
+          line(2, 20.0, 5.0, "Aoki"),  # long, clean
+          line(3, 30.0, 1.5, "Aoki", character_confidence="manual"),  # named by the user: first
+          line(4, 40.2, 1.5, "Aoki"),  # music over it: not clean
+          line(5, 50.0, 6.0, "Bando"),  # another character
+          line(6, 60.0, 2.0, "Bando", force_bank=True),  # Bando has no other clean line but 5
+          line(7, 70.0, 2.0, "Chiba", force_bank=True)]  # no lines, no saved voice: left alone
+    assert w.force_banks(ls, speakers, res, vocals, bg) == 2
+    got = {ln["id"]: ln for ln in ls}
+    assert got[1]["voice_from"] == [3, 2]  # the user's line first, then the longest; never 1 or the noisy 4
+    assert got[1]["spk_bank"] == "voices/chosen/Aoki.wav" and got[1]["speaker"] == "Aoki" and got[1]["spk_ref_hash"]
+    assert got[6]["voice_from"] == [5] and got[6]["spk_bank"] == "voices/chosen/Bando.wav"
+    assert "spk_ref" not in got[7]
+    # without the audio (or no other clean line): the character's saved voice
+    ls = [line(1, 10.0, 2.0, "Aoki", force_bank=True)]
+    assert w.force_banks(ls, speakers, res) == 1
+    assert ls[0]["spk_bank"] == "voices/Aoki.wav" and "voice_from" not in ls[0]

@@ -591,17 +591,49 @@ def borrow_voice(name: str, ids: list[int], embs: dict, lib: dict, job: Path) ->
     return (best[0][1], best[0][2], best[0][0]) if best else None
 
 
-def force_banks(lines: list[dict], speakers: list[dict], res: Path) -> int:
-    """The "Re-dub in <name>'s voice" fix (force_bank): the line uses its character's voice reference, never its own
-    clip, even when voice grouping put it elsewhere."""
+FORCED_MAX_S = 8.0  # the "Re-dub in <name>'s voice" reference stops growing here
+
+
+def force_banks(lines: list[dict], speakers: list[dict], res: Path, vocals: np.ndarray | None = None,
+                bg: np.ndarray | None = None) -> int:
+    """The "Re-dub in <name>'s voice" fix (force_bank: the user picked that character for this line): the line uses
+    that character's voice, never its own clip. v1.0.8: the reference is built from that character's clearest lines
+    in this job (lines the user named themselves first, then the longest clean ones; never the line itself), else
+    the character's voice bank / saved voice."""
     banks = {s["name"]: s["bank"] for s in speakers if s.get("type", "character") == "character" and s.get("bank")}
     n = 0
     for ln in lines:
-        b = banks.get(ln.get("character"))
-        if ln.get("force_bank") and not ln["skip"] and b and (res / b["file"]).exists():
+        name = ln.get("character")
+        if not ln.get("force_bank") or ln["skip"] or not name:
+            continue
+        f = None
+        if vocals is not None and bg is not None:
+            own = [m for m in lines if m is not ln and not m["skip"] and m.get("character") == name
+                   and not m.get("force_bank") and clean_s(m, vocals, bg) >= NEAR_MIN_LINE_S]
+            own.sort(key=lambda m: (m.get("character_confidence") != "manual", -(m["place_end"] - m["place"])))
+            pick, total = [], 0.0
+            for m in own:
+                if total >= FORCED_MAX_S:
+                    break
+                pick.append(m)
+                total += m["place_end"] - m["place"] + BANK_GAP_S
+            if pick:
+                import character_bank as cb  # noqa: PLC0415
+
+                d = res / "voices" / "chosen"
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / f"{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_') or 'voice'}.wav"
+                pieces = [vocals[int(m["place"] * SR) : int(m["place_end"] * SR)]
+                          for m in sorted(pick, key=lambda m: m["place"])]
+                save(f, cb.assemble_bank(pieces, SR))
+                ln["voice_from"] = [m["id"] for m in pick]
+        if f is None and (b := banks.get(name)) and (res / b["file"]).exists():
             f = res / b["file"]
-            ln["spk_ref"], ln["spk_ref_hash"], ln["spk_bank"], ln["speaker"] = str(f), file_hash(f), b["file"], ln["character"]
-            n += 1
+        if f is None:
+            continue
+        ln["spk_ref"], ln["spk_ref_hash"], ln["speaker"] = str(f), file_hash(f), name
+        ln["spk_bank"] = str(f.relative_to(res))
+        n += 1
     return n
 
 
@@ -962,7 +994,7 @@ def voice_refs(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Path,
     fallback = json.loads(fb_p.read_text()) if fb_p.exists() else {}
     dubbed = [l for l in lines if not l["skip"]]
     banks = sorted({l["spk_bank"] for l in dubbed if l.get("spk_bank") and (res / l["spk_bank"]).exists()
-                    and not l["spk_bank"].startswith("voices/nearby/")})
+                    and not l["spk_bank"].startswith(("voices/nearby/", "voices/chosen/"))})
     be_p = res / "voices" / "bank_embs.json"
     known = json.loads(be_p.read_text()) if be_p.exists() else {}
     want = [b for b in banks if known.get(b, {}).get("hash") != file_hash(res / b)]
@@ -2246,7 +2278,7 @@ def main() -> None:
     BUILTIN_DIR = args.indextts_dir / "examples" if args.indextts_dir else None
     speakers = speaker_bank(lines, vocals, bg, res, job, sep_cli, sep_key, args.speaker_threshold,
                             meta.get("character_trust", True))
-    if n := force_banks(lines, speakers, res):
+    if n := force_banks(lines, speakers, res, vocals, bg):
         log("spk", f"{n} line(s) re-dubbed in their character's voice")
     voice_refs(lines, vocals, bg, res, job, sep_cli)
     bleed = set(optional("bleed check", find_bleed, [], lines, bg, res, job, sep_cli))

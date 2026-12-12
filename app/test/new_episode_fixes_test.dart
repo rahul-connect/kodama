@@ -124,30 +124,16 @@ void main() {
     expect(find.byKey(const Key('ask-range')), findsNothing);
   });
 
-  testWidgets('speakers not identified / no good voice reference: a clear warning above the lines', (tester) async {
-    final ok = demoApi();
-    await pumpReview(tester, ok);
-    expect(find.byKey(const Key('speaker-notice')), findsNothing);
-
+  testWidgets('v1.0.8: speaker / voice-reference notes are not shown above the lines (names are labels)', (tester) async {
     final api = demoApi()
       ..speakersJson = {
         'source': 'language model',
-        'model': 'groq/openai/gpt-oss-120b',
-        'warning': {
-          'message': 'Speakers could not be identified for 10 of 40 lines (guessed by groq/openai/gpt-oss-120b).',
-          'action': 'Set the right character on those lines (Fix → Wrong voice).',
-        },
-      }
-      ..voicesJson = [
-        {'character': 'Kamogawa', 'lines': 9, 'reference': {'lines': [3, 12], 'seconds': 7.4, 'snr_db': 19.2}, 'warning': null},
-        {'character': 'Aoki', 'lines': 2, 'reference': null,
-         'warning': 'no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice'},
-      ];
+        'warning': {'message': 'Speakers could not be identified for 10 of 40 lines.', 'action': 'Set them yourself.'},
+      };
     await pumpReview(tester, api);
-    expect(text(tester, 'speaker-warning'), startsWith('⚠ Speakers could not be identified for 10 of 40 lines'));
-    expect(find.textContaining('Set the right character'), findsOneWidget);
-    expect(text(tester, 'voice-warning-Aoki'), startsWith('⚠ Aoki: no good voice reference'));
-    expect(find.byKey(const Key('voice-warning-Kamogawa')), findsNothing);
+    expect(find.byKey(const Key('speaker-notice')), findsNothing);
+    expect(find.byKey(const Key('speaker-warning')), findsNothing);
+    expect(find.textContaining('could not be identified'), findsNothing);
   });
 
   testWidgets('warnings, flags and the Fix… menu fit the minimum window size', (tester) async {
@@ -158,7 +144,6 @@ void main() {
         'warning': {'message': 'Speakers could not be identified: no language model answered.', 'action': 'Add a Gemini key.'},
       };
     await pumpReview(tester, api, size: size);
-    expect(find.byKey(const Key('speaker-warning')), findsOneWidget);
     await tapKey(tester, 'fix-2');
     await tester.ensureVisible(find.byKey(const Key('fixmenu-2-ask')));
     await tapKey(tester, 'fixmenu-2-ask');

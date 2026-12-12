@@ -93,36 +93,27 @@ void main() {
     expect(api.redubs.single, [4]);
   });
 
-  testWidgets('older dub: "n lines were shortened too much" once; Rewrite adds the proposals to Fixes', (tester) async {
+  testWidgets('older dub: shortened lines are "Possible problem" lines (no banner): the proposal, Re-dub with new text, '
+      'counted in "AI suggests checking"', (tester) async {
     final api = demoApi()..clarityJson = shortened();
     await pumpReview(tester, api);
     expect(api.clarityCalls, 1);
-    expect(text(tester, 'shortened-text'), '2 lines were shortened too much. Rewrite them?'); // only lines with a proposal
-    await tapKey(tester, 'shortened-rewrite');
-    expect(find.byKey(const Key('shortened-offer')), findsNothing);
+    expect(find.byKey(const Key('shortened-offer')), findsNothing); // v1.0.8: no suggestion banners above the list
+    expect(find.byKey(const Key('problem-4')), findsOneWidget); // the line's own flag
+    await openLine(tester, 4);
+    await tapKey(tester, 'fix-4');
+    expect(text(tester, 'problems-4'), 'Possible problem: a name was dropped');
+    expect(text(tester, 'suggested-text-4'), 'Proposed: "Ryuhei Sawamura?"');
+    expect(find.text('Re-dub with new text'), findsOneWidget);
+    await tapKey(tester, 'suggested-4');
     expect(api.redubs, isEmpty); // nothing runs until Apply fixes
     await tab(tester, 'fixes');
-    expect(find.text('Wrong words → "Ryuhei Sawamura?"'), findsOneWidget);
-    expect(find.text('Wrong words → "Now, choose one."'), findsNothing); // line 3 already says that: no change
-    expect(api.reviewSaved['j_done']?['clarity_dismissed'], isTrue); // saved in the engine
-  });
-
-  testWidgets('Dismiss hides the offer for that job; it is not asked again', (tester) async {
-    final api = demoApi()..clarityJson = shortened();
-    await pumpReview(tester, api);
-    await tapKey(tester, 'shortened-dismiss');
-    expect(find.byKey(const Key('shortened-offer')), findsNothing);
-    expect(api.patches, isEmpty);
-    // the engine keeps it: a new review screen does not ask again
-    final calls = api.clarityCalls;
-    await pumpReview(tester, api);
-    expect(api.clarityCalls, calls);
-    expect(find.byKey(const Key('shortened-offer')), findsNothing);
-    // dismissed by an older app version (its setting) counts too
-    final again = demoApi()..clarityJson = shortened();
-    await pumpReview(tester, again, prefs: {'clarity_dismissed_j_done': true});
-    expect(again.clarityCalls, 0);
-    expect(find.byKey(const Key('shortened-offer')), findsNothing);
+    expect(find.text('Re-dub with new text → "Ryuhei Sawamura?"'), findsOneWidget);
+    // the filter counts them, also with "Show AI quality hints in the list" off
+    await tab(tester, 'lines');
+    await pickMenu(tester, 'line-filter', 'ai');
+    expect(find.byKey(const Key('jump-3')), findsOneWidget);
+    expect(find.byKey(const Key('jump-4')), findsOneWidget);
   });
 
   testWidgets('no offer when nothing was shortened or no language model answers', (tester) async {

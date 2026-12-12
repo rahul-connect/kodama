@@ -185,12 +185,16 @@ void main() {
     await pump(tester, api);
     expect(find.byKey(const Key('lower-2')), findsOneWidget);
     expect(find.byKey(const Key('lower-1')), findsNothing);
-    expect(text(tester, 'improve-text'),
-        '1 line was written by a lower-grade model. Improve 1 line with Gemini 3.8 Flash? About 7 min.');
+    // v1.0.8: no banner; the "⋯" menu of the list has it, with the count; the GPU estimate first
+    expect(find.byKey(const Key('improve-offer')), findsNothing);
+    expect(find.byKey(const ValueKey('menu-item-improve')), findsNothing);
+    await pickMenu(tester, 'list-more', 'improve');
+    expect(find.text('Improve 1 line with Gemini 3.8 Flash'), findsOneWidget); // the dialog's title
+    expect(text(tester, 'batch-estimate'), contains('About 7 min.'));
+    expect(api.improved, isEmpty);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const Key('improve-go')));
+    await tester.tap(find.byKey(const Key('batch-go')));
     await settle(tester);
     expect(api.improved, ['j_done']);
-    expect(find.byKey(const Key('improve-offer')), findsNothing);
   });
 }

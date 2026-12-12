@@ -23,7 +23,12 @@ class LaneSelection {
 
 /// The details of a quick fix that needs them (voice, words, shorter line, emotion), above the line list.
 class QuickFixForm extends ConsumerStatefulWidget {
-  const QuickFixForm({super.key, required this.jobId, required this.kind, required this.ids, required this.state, required this.onDone});
+  const QuickFixForm(
+      {super.key, required this.jobId, required this.kind, required this.ids, required this.state, required this.onDone,
+      this.onNote});
+
+  /// A short confirmation for the window ("Added to Fixes"), after the form closed.
+  final ValueChanged<String>? onNote;
 
   final String jobId, kind;
   final List<int> ids;
@@ -119,9 +124,11 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
     widget.onDone();
   }
 
+  /// v1.0.8: the line is re-dubbed in [c]'s voice ("Re-dub in Aoki's voice"); the panel closes and says so.
   void _voice(String c) {
     _c.quick('wrong_voice', widget.ids, character: c);
     widget.onDone();
+    widget.onNote?.call('Added to Fixes');
   }
 
   Future<void> _named() async {
@@ -193,7 +200,8 @@ class _QuickFixFormState extends ConsumerState<QuickFixForm> {
         final chars = widget.state.lines.characters;
         final m = _matches;
         body.addAll([
-          Text('Which character says ${n == 1 ? 'this line' : 'these lines'}? The line will use that voice.', style: t.caption1),
+          Text('Which character says ${n == 1 ? 'this line' : 'these lines'}? '
+              '${n == 1 ? 'It is' : 'They are'} re-dubbed in that character\'s voice.', style: t.caption1),
           const SizedBox(height: 6),
           if (m == null)
             Text('Listening for who it sounds like…', style: t.caption1.copyWith(color: dim))

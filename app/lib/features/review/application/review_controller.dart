@@ -147,7 +147,11 @@ class ReviewState {
     this.runNames = const {},
     this.runIds = const {},
     this.queuedIds = const [],
+    this.namesSaved = 0,
   });
+
+  /// v1.0.8: name-only changes saved at once this visit (labels: nothing to re-dub), shown apart in the bottom bar.
+  final int namesSaved;
 
   /// The re-dub running now: its fixes (as applied, with their labels), name fixes and lines. Those lines show
   /// "Re-dubbing…" and are locked until it finishes.
@@ -206,6 +210,10 @@ class ReviewState {
   final List<FixSnapshot> undo;
 
   bool isFlagged(ReviewLine l) => l.flagged || (showHints && l.hints.isNotEmpty);
+
+  /// v1.0.8 "AI suggests checking (n)": lines with a possible problem (failing checks, a strong flag, shortened too
+  /// much), always counted, whether or not the hints setting is on.
+  int get problemCount => lines.lines.where(problem).length;
   int get flaggedCount => lines.lines.where(isFlagged).length;
   int get hintCount => lines.lines.where((l) => l.hints.isNotEmpty).length;
   List<ReviewLine> get shown => onlyFlagged ? lines.lines.where(isFlagged).toList() : lines.lines;
@@ -282,6 +290,7 @@ class ReviewState {
     Map<String, String?>? runNames,
     Set<int>? runIds,
     List<int>? queuedIds,
+    int? namesSaved,
   }) =>
       ReviewState(
         media: media ?? this.media,
@@ -304,6 +313,7 @@ class ReviewState {
         runNames: runNames ?? this.runNames,
         runIds: runIds ?? this.runIds,
         queuedIds: queuedIds ?? this.queuedIds,
+        namesSaved: namesSaved ?? this.namesSaved,
       );
 
   /// Lines (by id) whose time span touches [fromS, toS] (line times, not video times); a click (from == to)
@@ -343,7 +353,7 @@ class Review extends _$Review {
     final ids = {for (final l in lines.lines) l.id};
     final fixes = <int, LineFix>{
       for (final e in work.fixes.entries)
-        if (ids.contains(e.key) && !LineFix.fromChange(e.value).isEmpty) e.key: LineFix.fromChange(e.value),
+        if (ids.contains(e.key) && !LineFix.fromChange(e.value).isEmpty) e.key: _upgraded(LineFix.fromChange(e.value)),
     };
     final nameFixes = {
       for (final e in work.names.entries)
@@ -371,6 +381,10 @@ class Review extends _$Review {
   }
 
   bool _clarityDone = false;
+
+  /// v1.0.8: a waiting "Wrong voice → name" saved by 1.0.5–1.0.7 as a name only becomes "Re-dub in the name's voice"
+  /// (name-only changes are saved at once now, so a waiting one is always such a pick).
+  static LineFix _upgraded(LineFix f) => f.labelOnly ? f.merge(const LineFix(voiceBank: true)) : f;
   Future<void> _saving = Future.value();
 
   /// Saves go out one after another (the latest wins); a failed save is tried again with the next change.
@@ -518,15 +532,37 @@ class Review extends _$Review {
         nameFixes[e.key] = e.value!.trim();
       }
     }
+    // v1.0.8: a new name alone is a label: saved at once, nothing waits for a re-dub
+    final labels = {
+      for (final id in add.keys)
+        if (fixes[id] case final f? when f.labelOnly) id: f,
+    };
+    fixes.removeWhere((id, _) => labels.containsKey(id));
     state = AsyncData(s.copyWith(fixes: fixes, nameFixes: nameFixes, clearError: true, undo: _pushed(s)));
     _estimate();
+    if (labels.isNotEmpty) unawaited(_saveLabels(labels));
+  }
+
+  Future<void> _saveLabels(Map<int, LineFix> labels) async {
+    final api = ref.read(engineApiProvider);
+    if (api == null) return;
+    final ids = labels.keys.toList()..sort();
+    try {
+      final lines = await api.patchLines(jobId, [for (final id in ids) labels[id]!.toJson(id)]);
+      final s = _s;
+      if (s != null) state = AsyncData(s.copyWith(lines: lines, namesSaved: s.namesSaved + ids.length));
+    } on ApiError catch (e) {
+      final s = _s;
+      if (s != null) state = AsyncData(s.copyWith(error: e));
+    }
   }
 
   /// A timeline quick fix on [ids]. Wrong voice: [character]; wrong words / too fast: [texts] per line;
   /// wrong emotion: a new take with a stronger emotion reference, optionally like line [emotionFrom].
   void quick(String kind, List<int> ids, {String? character, Map<int, String>? texts, int? emotionFrom, String? emotion}) {
     final f = switch (kind) {
-      'wrong_voice' => {for (final id in ids) id: LineFix(character: character)},
+      // v1.0.8: picking a character re-dubs the line in that character's voice (Rename stays a label)
+      'wrong_voice' => {for (final id in ids) id: LineFix(character: character, voiceBank: true)},
       'wrong_words' || 'too_fast' => {for (final e in (texts ?? const <int, String>{}).entries) e.key: LineFix(dubText: e.value)},
       'cut_off' => {for (final id in ids) id: const LineFix(moreRoom: true, newTake: true)},
       'wrong_emotion' => {

@@ -19,7 +19,7 @@ Map<String, dynamic> line(int id) => demoLines().firstWhere((l) => l['id'] == id
 
 FakeEngineApi problemsApi() {
   final api = demoApi();
-  api.lineJson[3] // line 4: doesn't sound like Aoki
+  api.lineJson[3] // line 4: doesn't sound like the original speaker
     ..['flags'] = ['voice_mismatch']
     ..['checks'] = ['voice_mismatch']
     ..['suggested_fix'] = {
@@ -53,7 +53,7 @@ void main() {
     await pumpReview(tester, api);
     await openLine(tester, 4);
     await tapKey(tester, 'fix-4');
-    expect(text(tester, 'problems-4'), "Possible problem: doesn't sound like Aoki");
+    expect(text(tester, 'problems-4'), "Possible problem: doesn't sound like the original speaker");
     expect(find.text('Suggested fix:'), findsOneWidget);
     final b = tester.widget<AppButton>(find.byKey(const Key('suggested-4')));
     expect(b.icon, CupertinoIcons.pencil);

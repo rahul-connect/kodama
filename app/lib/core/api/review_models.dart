@@ -625,8 +625,8 @@ String? fixForFlag(String f) => switch (f) {
 /// What may be wrong with a line, as ONE short line for its Fix menu (null: nothing), e.g.
 /// "Possible problems: no voice · unclear words (heard 'Haruka!')". The engine's still-failing `checks` when it sends
 /// them, else the strong flags (an older engine).
-String? problemsLine(ReviewLine l) {
-  final codes = l.checks.isNotEmpty ? l.checks : l.flags;
+String? problemsLine(ReviewLine l, {List<String> extra = const []}) {
+  final codes = [...(l.checks.isNotEmpty ? l.checks : l.flags), ...extra]; // extra: the clarity check's (v1.0.8)
   final seen = <String>{};
   final parts = [
     for (final c in codes)
@@ -648,7 +648,8 @@ String? _problem(String c, ReviewLine l) {
     'shortened' => 'shortened too much',
     'name_lost' => 'a name was dropped',
     'question_lost' => 'no longer a question',
-    'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' => "doesn't sound like ${l.character ?? 'the character'}",
+    // v1.0.8: no name: the check compares the dub with this line's own original audio
+    'wrong_voice?' || 'weak_voice_match' || 'voice_mismatch' => "doesn't sound like the original speaker",
     'inconsistent_voice' => 'voice differs from other lines',
     'weak_delivery' => 'flat or wrong emotion',
     'loudness' => 'too loud or quiet',
@@ -692,7 +693,7 @@ String flagText(String f) => switch (f) {
       'too_long' => 'Too fast or cut',
       'too_short' => 'Too short',
       'wrong_voice?' => 'Maybe the wrong voice',
-      'weak_voice_match' || 'voice_mismatch' => "Doesn't sound like the character",
+      'weak_voice_match' || 'voice_mismatch' => "Doesn't sound like the original speaker",
       'inconsistent_voice' => 'Voice differs from other lines',
       'timing' => 'Timing off',
       'wrong_words' => 'Words not clear',

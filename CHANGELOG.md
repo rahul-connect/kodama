@@ -3,6 +3,30 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.8] - 2026-12-12
+
+### Changed
+- **Wrong voice → a character now re-dubs the line in that character's voice.** The voice comes from that
+  character's clearest lines in this video (lines you fixed or named yourself first), else their saved voice. The fix
+  says "Re-dub in <name>'s voice", the panel closes with "Added to Fixes" and the line gets the blue pencil. Fixes
+  waiting from earlier versions as "Wrong voice → <name>" become re-dubs too. Renaming a character still only changes
+  the name. (Lines re-dubbed this way are made again on the next GPU run.)
+- **No suggestion banners above the lines.** A line the AI thinks was shortened too much is a normal "Possible
+  problem" line: its Fix menu shows the proposed line and "Re-dub with new text". "AI suggests checking (n)" is always
+  in the line filter, also with the AI hints in the list turned off. "Improve n lines with …" and "Re-voice with
+  original voices" are in the new "⋯" menu next to the filter, with their line count; both show the GPU time first.
+- Voice warnings no longer name a character: "doesn't sound like the original speaker" (the check compares the dub
+  with the line's own original audio).
+- Name-only changes are saved at once; the Fixes tab says "2 name changes, no re-dub needed" apart from the lines to
+  re-dub.
+
+### Fixed
+- **The Fixes tab no longer says "No fixes yet" while fixes wait;** a fix shows and goes at once. Its empty text no
+  longer mentions dragging the seek bar.
+- **Dark: opening a menu no longer turns the whole window navy** until it closes. Menus, popups and dialogs leave
+  the background as it is (macOS's see-through grey window and sidebar, navy cards and selection).
+- Dark: the "Search lines" placeholder is easier to read.
+
 ## [1.0.7] - 2026-12-12
 
 ### Fixed
