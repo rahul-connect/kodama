@@ -108,7 +108,22 @@ class ReviewLine {
     this.checks = const [],
     this.suggestedFix,
     this.retakes = 0,
+    this.label,
+    this.voiceRef,
+    this.revoice = false,
   });
+
+  /// v1.0.5: the name to show ("Voice 2" when the speaker is not known for sure); names are labels, not voices.
+  final String? label;
+
+  /// Where the voice came from: `own` · `nearby` · `character` · `chosen` (null before the GPU run).
+  final String? voiceRef;
+
+  /// Dubbed before v1.0.5 with a voice chosen by its speaker name ("Re-voice with original voices").
+  final bool revoice;
+
+  /// What the name column shows.
+  String get who => label ?? character ?? 'Unknown';
 
   /// Dub quality: the checks the line still fails after the GPU run (`no_voice`, `wrong_words`, `length`, `timing`,
   /// `too_long`, `too_short`, `japanese_left`, `shortened`, `name_lost`, `question_lost`).
@@ -176,6 +191,24 @@ class ReviewLine {
         checks: [for (final c in (j['checks'] as List?) ?? const []) c as String],
         suggestedFix: j['suggested_fix'] is Map ? SuggestedFix.fromJson((j['suggested_fix'] as Map).cast()) : null,
         retakes: j['retakes'] as int? ?? 0,
+        label: j['label'] as String?,
+        voiceRef: j['voice_ref'] as String?,
+        revoice: j['revoice'] as bool? ?? false,
+      );
+}
+
+/// v1.0.5 `GET /v1/jobs/{id}/revoice`: lines of an older dub whose voice was chosen by a name, and the estimate.
+class RevoiceOffer {
+  const RevoiceOffer({required this.count, this.lineIds = const [], this.estimate});
+
+  final int count;
+  final List<int> lineIds;
+  final RedubEstimate? estimate;
+
+  factory RevoiceOffer.fromJson(Map<String, dynamic> j) => RevoiceOffer(
+        count: j['count'] as int? ?? 0,
+        lineIds: [for (final i in (j['line_ids'] as List?) ?? const []) i as int],
+        estimate: j['estimate'] is Map ? RedubEstimate.fromJson((j['estimate'] as Map).cast()) : null,
       );
 }
 

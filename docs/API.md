@@ -469,6 +469,17 @@ character and not another one), or `null` with a `warning` (its lines then use t
    "character": "Mira", "emotion": "thoughtful", "skip": false, "flags": ["too_long"], "hints": ["weak_voice_match"],
    "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"], "heard": "Sawamura?"}]}
 ```
+- v1.0.5 voices and names. Each line also has `label` (the name to show: the character when the speaker is known
+  from the subtitles, the user or a sure guess; otherwise `"Voice N"`, N per voice group of the GPU run, in order of
+  first appearance; `null` for a kept-original line without a name), `voice_ref` (where its voice came from:
+  `own` = its own separated original voice, `nearby` = with nearby lines that sound like it, `character` = a saved voice
+  of this clip that sounds like it, `chosen` = the voice the user picked with `voice_bank`; `null` before the GPU run)
+  and `revoice` (bool: dubbed before v1.0.5 with a voice chosen by its speaker name). A name is a label: the GPU never
+  picks a voice by name, so a PATCH that changes only `character` is not `pending` (nothing to re-dub).
+  `GET /v1/jobs/{id}/revoice` → `{"count", "line_ids", "estimate"}` (the `revoice` lines and the re-dub estimate as
+  `GET …/redub`; `count: 0`, `estimate: null` when there is nothing). `POST /v1/jobs/{id}/revoice` → 202 + the job:
+  a re-dub of those lines with the script kept (`progress.revoice`); the GPU regenerates only lines whose voice
+  reference changes. 409 `job_busy` / `nothing_to_revoice`.
 - PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`
   (`skip: true` = keep the original voice for this line), and the take fixes (M5b):
   `new_take` (true: a new random take, i.e. a new seed), `stronger_emotion` (true: a wider emotion reference, more of
@@ -955,6 +966,7 @@ checks `wrong_voice?`, `weak_voice_match`, `voice_mismatch`, `inconsistent_voice
 | `shortened`, `name_lost`, `question_lost` | `redub_new_text` | Re-dub with new text | `{"dub_text": "<subtitle>"}` |
 | `no_voice`, `wrong_words`, `length`, `too_long`, `too_short`, `timing` | `redub_more_time` | Re-dub with more time | `{"new_take": true, "more_room": true}` |
 | voice checks | `redub_voice` | Re-dub in Reyes's voice | `{"new_take": true, "voice_bank": true}` |
+| voice checks, the speaker shown as "Voice N" (v1.0.5) | `redub_take` | Re-dub with a new take | `{"new_take": true}` |
 | `japanese_left` | `lower_original` | Lower the original voice | `{"lower_original": true}` |
 | emotion / delivery only | `redub_emotion` | Re-dub with stronger emotion | `{"new_take": true, "stronger_emotion": true}` |
 

@@ -68,7 +68,8 @@ void main() {
     expect(find.text('Aoki · 74 %'), findsOneWidget);
     await tapKey(tester, 'voice-Aoki');
     expect(text(tester, 'char-1'), 'Aoki');
-    expect(await pendingCount(tester), '1 fix waiting · 1 line to re-dub');
+    // v1.0.5: a name is a label: saved without a re-dub (the voice comes from the line's own audio)
+    expect(await pendingCount(tester), '1 fix waiting · 0 lines to re-dub');
   });
 
   testWidgets('Wrong voice opens the character\'s saved voice (no separate Voices screen)', (tester) async {

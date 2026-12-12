@@ -415,6 +415,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 3),
         Text('Off: what the AI noticed about a line is shown only when you open Fix on that line.', style: t.caption1),
+        const SizedBox(height: 8),
+        TickBox(
+          key: const Key('show-names'),
+          value: prefs.showNames,
+          onChanged: (v) => ref.read(prefsProvider.notifier).setShowNames(v),
+          label: Text('Show character names', style: t.body),
+        ),
+        const SizedBox(height: 3),
+        Text('For every video. Off: the name column is hidden in Watch & review; Fix and Ask Kodama still work.',
+            style: t.caption1),
         const SizedBox(height: 26),
         ..._whileRunning(t),
 

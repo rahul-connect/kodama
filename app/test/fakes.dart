@@ -392,6 +392,27 @@ class FakeEngineApi implements EngineApi {
         'estimate': {'lines': improveJson?['count'] ?? 0, 'total_s': 420, 'setup_s': 300, 'summary': 'about 7 min'},
       });
 
+  final List<String> revoiced = [];
+
+  @override
+  Future<RevoiceOffer> revoiceOffer(String id) async {
+    final ids = [for (final l in lineJson) if (l['revoice'] == true) l['id'] as int];
+    return RevoiceOffer.fromJson({
+      'count': ids.length,
+      'line_ids': ids,
+      'estimate': ids.isEmpty ? null : {'lines': ids.length, 'total_s': 360, 'setup_s': 300, 'summary': 'about 6 min'},
+    });
+  }
+
+  @override
+  Future<Job> revoice(String id) async {
+    revoiced.add(id);
+    for (final l in lineJson) {
+      l['revoice'] = false;
+    }
+    return redub(id, const []);
+  }
+
   @override
   Future<Job> improve(String id) async {
     improved.add(id);

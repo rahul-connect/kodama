@@ -3,6 +3,24 @@
 All notable changes to Kodama. Versions follow [Semantic Versioning](https://semver.org). The release workflow
 publishes the section of each tag (`v1.0.0` → `## [1.0.0]`) as the GitHub Release notes.
 
+## [1.0.5] - 2026-12-12
+
+Voices no longer follow speaker names, so a wrong name can't give a line another character's voice.
+
+### Changed
+- **Each line is voiced from its own original audio** when it has at least ~1.5 s of clean speech. Shorter or noisy
+  lines use nearby lines of the same scene that sound like them, then a saved voice that really sounds like them,
+  and otherwise their own clip. A voice is never picked by a name.
+- **Each dub is checked against the line's own original voice.** If it doesn't sound like it, the line is made again
+  with its own clip as the voice (within the usual retake limit); if it still doesn't, it gets "Possible problem".
+- **Names are labels:** a speaker Kodama isn't sure about shows as "Voice 1", "Voice 2"… Renaming a line or choosing
+  another character in Fix changes only the label and re-dubs nothing; "Re-dub in <name>'s voice" still picks a voice
+  when you ask for it.
+- **"Re-voice with original voices"** in Watch & review for dubs made before this version: it shows the GPU time first
+  and makes again only the lines whose voice changes.
+- **"Show character names"** in the Watch & review list menu and in Settings → General → Review: one setting for
+  every video (on by default). Off hides the name column; Fix and Ask Kodama still work.
+
 ## [1.0.4] - 2026-12-12
 
 The best-model question no longer holds a dub up.

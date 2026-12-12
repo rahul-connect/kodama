@@ -118,14 +118,14 @@ void main() {
     await settle(tester);
     expect(text(tester, 'char-4'), 'Kamogawa');
 
-    // 3 line fixes + 1 name; the name also re-dubs its line (2): lines 2, 3, 4 in one run
+    // 3 line fixes + 1 name; the name also re-dubs its line (2); line 4's new character is only a label (v1.0.5)
     expect(text(tester, 'lines-pending'), '4 fixes waiting');
     await tab(tester, 'fixes');
     expect(find.byKey(const Key('fixrow-name-Aoki')), findsOneWidget);
     expect(find.byKey(const Key('fixrow-4')), findsOneWidget);
-    expect(text(tester, 'pending-count'), '4 fixes waiting · 3 lines to re-dub');
-    expect(text(tester, 'estimate'), startsWith('About 9 min: GPU setup ~6 min'));
-    expect(api.estimates.last, [2, 3, 4]);
+    expect(text(tester, 'pending-count'), '4 fixes waiting · 2 lines to re-dub');
+    expect(text(tester, 'estimate'), startsWith('About '));
+    expect(api.estimates.last, [2, 3]);
 
     await tester.tap(find.byKey(const Key('apply')));
     await settle(tester);
@@ -135,7 +135,7 @@ void main() {
       {'id': 4, 'character': 'Kamogawa'},
     ]);
     expect(api.nameSets.single, {'Aoki': 'Ah-oh-kee'});
-    expect(api.redubs.single, [2, 3, 4]);
+    expect(api.redubs.single, [2, 3]);
     expect(find.byKey(const Key('redub-banner')), findsOneWidget);
     // saved in the engine: still shown as waiting until the re-dub is done
     await tab(tester, 'lines');

@@ -1285,6 +1285,36 @@ async def post_improve(request: web.Request) -> web.Response:
     return web.json_response(job_out(eng, j.id), status=202)
 
 
+def _revoice_offer(st: Store, j, history: list[dict]) -> dict:
+    ids = service.revoice_lines(j)
+    return {"count": len(ids), "line_ids": ids,
+            "estimate": review.redub_estimate(j, ids, history, st) if ids else None}
+
+
+@routes.get(f"/{API}/jobs/{{id}}/revoice")
+async def get_revoice(request: web.Request) -> web.Response:
+    """v1.0.5 "Re-voice with original voices": the lines of an older dub whose voice was chosen by a character name,
+    and the re-dub estimate (`count: 0` when there is nothing)."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    return web.json_response(await in_thread(_with_store, _revoice_offer, j, eng.store.history(j.id)))
+
+
+@routes.post(f"/{API}/jobs/{{id}}/revoice")
+async def post_revoice(request: web.Request) -> web.Response:
+    """Re-dub those lines with the name-free voice references; the GPU regenerates only lines whose reference
+    changes (the others are cached). 202 + the job."""
+    eng: Engine = request.app[ENGINE]
+    j = eng.store.get(request.match_info["id"])
+    if not _redub_ok(eng, j):
+        return err(409, "job_busy", f"The job is {j.state.value}.", "Re-voice a job that is done, partial or failed.")
+    o = await in_thread(_with_store, _revoice_offer, j, eng.store.history(j.id))
+    if not o["count"]:
+        return err(409, "nothing_to_revoice", "Every line already uses its own original voice.", "Nothing to do.")
+    await start_redub(eng, j, o["line_ids"], {"revoice": True})
+    return web.json_response(job_out(eng, j.id), status=202)
+
+
 @routes.post(f"/{API}/jobs/{{id}}/ask")
 async def ask_kodama(request: web.Request) -> web.Response:
     """M7e part 2 "Ask Kodama": a proposal of concrete changes (fixed actions only); nothing is saved or run."""

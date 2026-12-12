@@ -6,6 +6,7 @@ import 'package:macos_ui/macos_ui.dart';
 
 import '../../../core/api/models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/prefs/app_prefs.dart';
 import '../../../core/ui/app_button.dart';
 import '../../../core/ui/brand.dart';
 import '../../../core/ui/tick_box.dart';
@@ -130,13 +131,13 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
               'marked' => marks.contains(l.id),
               'fixed' => l.fixed,
               'ai' => s.isFlagged(l),
-              final f when f.startsWith('char:') => (s.view(l).character ?? 'Unknown') == f.substring(5),
+              final f when f.startsWith('char:') => s.view(l).who == f.substring(5),
               _ => true,
             } &&
             (q.isEmpty ||
                 s.view(l).dubText.toLowerCase().contains(q) ||
                 l.subText.toLowerCase().contains(q) ||
-                (s.view(l).character ?? '').toLowerCase().contains(q)))
+                s.view(l).who.toLowerCase().contains(q)))
           l,
     ];
   }
@@ -243,13 +244,16 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
     final t = MacosTheme.of(context).typography;
     final marks = ref.watch(marksProvider(widget.jobId));
     final shown = _shown(s, marks);
-    final chars = {for (final l in s.lines.lines) s.view(l).character ?? 'Unknown'}.toList();
+    final names = ref.watch(prefsProvider.select((p) => p.showNames));
+    final chars = {for (final l in s.lines.lines) s.view(l).who}.toList();
     final filters = <String, String>{
       'all': 'All lines (${s.lines.lines.length})',
       'marked': 'Marked (${marks.length})',
       'fixed': 'Fixed (${s.lines.lines.where((l) => l.fixed).length})',
       if (s.flaggedCount > 0 || _filter == 'ai') 'ai': 'AI suggests checking (${s.flaggedCount})',
-      for (final ch in chars) 'char:$ch': ch,
+      if (names)
+        for (final ch in chars) 'char:$ch': ch,
+      'names': names ? 'Hide character names' : 'Show character names', // v1.0.5: for every video
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ConstrainedBox(
@@ -259,6 +263,11 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
             if (s.clarity case final cl? when cl.proposals.isNotEmpty) ShortenedNotice(count: cl.proposals.length, controller: c),
             SpeakerNotice(info: s.lines, onOpenFixes: () => setState(() => _tab = PanelTab.fixes)),
             if (s.lines.voicesNote case final n?) VoicesNoteLine(note: n, seriesId: s.lines.seriesId, jobId: widget.jobId, state: s),
+            if (s.lines.lines.any((l) => l.revoice))
+              RevoiceNotice(
+                jobId: widget.jobId,
+                onRevoice: () => ref.read(reviewProvider(widget.jobId).notifier).revoice(),
+              ),
             if (s.lines.improve != null)
               ImproveNotice(
                 jobId: widget.jobId,
@@ -290,6 +299,11 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
           value: _filter,
           label: _filter == 'all' ? 'All' : filters[_filter] ?? 'All',
           onChanged: (f) => setState(() {
+            if (f == 'names') {
+              ref.read(prefsProvider.notifier).setShowNames(!names);
+              if (names && _filter.startsWith('char:')) _filter = 'all';
+              return;
+            }
             _filter = f;
             _toTop();
             if (f == 'ai') c.setOnlyFlagged(true);
@@ -358,6 +372,7 @@ class _ReviewPanelState extends ConsumerState<ReviewPanel> {
                       onVersions: () =>
                           setState(() => _versions.contains(l.id) ? _versions.remove(l.id) : _versions.add(l.id)),
                       jobId: widget.jobId,
+                      showNames: names,
                     );
                   },
                 ),
@@ -469,7 +484,10 @@ class _LineRow extends StatelessWidget {
     required this.versionsOpen,
     required this.onVersions,
     required this.jobId,
+    this.showNames = true,
   });
+
+  final bool showNames;
 
   final Key? boxKey;
   final ReviewLine line, original;
@@ -505,15 +523,17 @@ class _LineRow extends StatelessWidget {
               child: Text(clock(l.start),
                   style: t.caption1.copyWith(color: dim, fontFeatures: const [FontFeature.tabularFigures()])),
             ),
-            SizedBox(
-              width: 78,
-              child: Text(l.character ?? 'Unknown',
-                  key: Key('char-${l.id}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
-            ),
-            const SizedBox(width: 6),
+            if (showNames) ...[
+              SizedBox(
+                width: 78,
+                child: Text(l.who,
+                    key: Key('char-${l.id}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.caption1.copyWith(fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 6),
+            ],
             Expanded(
               child: expanded
                   ? const SizedBox.shrink()
@@ -910,12 +930,12 @@ class FixesTab extends StatelessWidget {
                     what: 'Say "${e.key}" as "${e.value ?? e.key}" (whole series)',
                     onTap: null,
                   ),
-                for (final id in ids)
+                for (final id in ({...ids, ...s.fixes.keys}.toList()..sort())) // + new names (labels, no re-dub)
                   if (byId[id] case final l?)
                     _FixRow(
                       key: Key('fixrow-$id'),
                       time: clock(l.start),
-                      who: s.view(l).character,
+                      who: s.view(l).who,
                       what: _what(l, s.view(l), s),
                       onTap: () => onJump(l),
                       actions: [
@@ -1467,6 +1487,72 @@ class ShortenedNotice extends StatelessWidget {
           TextBtn(key: const Key('shortened-dismiss'), label: 'Dismiss', onPressed: controller.dismissClarity),
         ]),
       ]),
+    );
+  }
+}
+
+final revoiceOfferProvider = FutureProvider.autoDispose.family<RevoiceOffer?, String>((ref, jobId) async {
+  final api = ref.watch(engineApiProvider);
+  try {
+    return await api?.revoiceOffer(jobId);
+  } on ApiError {
+    return null;
+  }
+});
+
+/// v1.0.5: an older dub whose voices were chosen by speaker names: "Re-voice with original voices", the GPU estimate
+/// shown first; only lines whose voice reference changes are made again.
+class RevoiceNotice extends ConsumerStatefulWidget {
+  const RevoiceNotice({super.key, required this.jobId, required this.onRevoice});
+
+  final String jobId;
+  final Future<bool> Function() onRevoice;
+
+  @override
+  ConsumerState<RevoiceNotice> createState() => _RevoiceNoticeState();
+}
+
+class _RevoiceNoticeState extends ConsumerState<RevoiceNotice> {
+  bool _hidden = false, _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final o = ref.watch(revoiceOfferProvider(widget.jobId)).value;
+    if (_hidden || o == null || o.count == 0) return const SizedBox.shrink();
+    final t = MacosTheme.of(context).typography;
+    final n = '${o.count} line${o.count == 1 ? '' : 's'}';
+    final est = o.estimate?.summary ?? '';
+    return Padding(
+      key: const Key('revoice-offer'),
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '$n got ${o.count == 1 ? 'its' : 'their'} voice from a speaker name, which can be wrong. '
+            'Re-voice with original voices${est.isEmpty ? '' : ': ${est[0].toUpperCase()}${est.substring(1)} of GPU time'}'
+            '. Only lines whose voice changes are made again.',
+            key: const Key('revoice-text'),
+            style: t.caption1,
+          ),
+          AppButton(
+            key: const Key('revoice-go'),
+            controlSize: ControlSize.small,
+            onPressed: _busy
+                ? null
+                : () async {
+                    setState(() => _busy = true);
+                    final ok = await widget.onRevoice();
+                    if (mounted) setState(() => _busy = false);
+                    if (ok && mounted) setState(() => _hidden = true);
+                  },
+            child: const Text('Re-voice with original voices'),
+          ),
+          TextBtn(key: const Key('revoice-later'), label: 'Not now', onPressed: () => setState(() => _hidden = true)),
+        ],
+      ),
     );
   }
 }

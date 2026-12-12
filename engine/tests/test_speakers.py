@@ -141,7 +141,8 @@ def test_lines_show_speakers_voices_and_newly_prepared_speakers(api):  # noqa: F
             rp.write_text(json.dumps(rep))
             got = await (await c.get(f"/v1/jobs/{jid}/lines", headers=H)).json()
             row = next(x for x in got["lines"] if x["id"] == first["id"])
-            assert row["character"] == "Itagaki" and row["pending"]
+            # v1.0.5: a name is a label (the voice comes from the line's own audio): nothing to re-dub
+            assert row["character"] == row["label"] == "Itagaki" and "pending" not in row
             assert got["characters"][0] == "Itagaki"
             assert got["speakers"] == {"source": "subtitles", "model": None, "unknown": 0, "from_subtitles": 1, "warning": None,
                                        "named_again": None}

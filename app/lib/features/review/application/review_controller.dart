@@ -36,6 +36,9 @@ class LineFix {
   bool get isEmpty =>
       dubText == null && character == null && skip == null && emotion == null && !hasTake;
 
+  /// v1.0.5: only a new name: a label, saved without a re-dub (the voice comes from the line's own audio).
+  bool get labelOnly => character != null && dubText == null && skip == null && emotion == null && !hasTake;
+
   bool get hasTake =>
       newTake != null ||
       strongerEmotion != null ||
@@ -210,7 +213,8 @@ class ReviewState {
   /// Lines the next re-dub regenerates: fixed here, saved earlier but not re-dubbed, or using a renamed name.
   List<int> get redubIds {
     final ids = <int>{
-      ...fixes.keys,
+      for (final e in fixes.entries)
+        if (!e.value.labelOnly) e.key,
       ...lines.lines.where((l) => l.pending && !runIds.contains(l.id)).map((l) => l.id),
       for (final n in names.where((n) => nameFixes.containsKey(n.name))) ...n.lines,
       if (styleFix != null) ...styleLines,
@@ -247,6 +251,9 @@ class ReviewState {
       checks: l.checks,
       suggestedFix: l.suggestedFix,
       retakes: l.retakes,
+      label: f.character ?? l.label,
+      voiceRef: l.voiceRef,
+      revoice: l.revoice,
     );
   }
 
@@ -629,6 +636,21 @@ class Review extends _$Review {
   }
 
   /// M7e "Improve n lines": re-dub only the lines a lower-grade model wrote, with the best model that answers now.
+  /// v1.0.5 "Re-voice with original voices": re-dub the lines whose voice came from a name.
+  Future<bool> revoice() async {
+    final s = _s, api = ref.read(engineApiProvider);
+    if (s == null || api == null) return false;
+    try {
+      final job = await api.revoice(jobId);
+      ref.read(queueProvider.notifier).put(job);
+      state = AsyncData(s.copyWith(lines: await api.lines(jobId)));
+      return true;
+    } on ApiError catch (e) {
+      state = AsyncData((_s ?? s).copyWith(error: e));
+      return false;
+    }
+  }
+
   Future<bool> improve() async {
     final s = _s, api = ref.read(engineApiProvider);
     if (s == null || api == null) return false;
@@ -674,6 +696,19 @@ class Review extends _$Review {
         return true;
       } on ApiError catch (e) {
         state = AsyncData((_s ?? s).copyWith(applying: false, error: e));
+        return false;
+      }
+    }
+    if (s.redubIds.isEmpty && s.fixes.isNotEmpty && s.styleFix == null && s.nameFixes.isEmpty) {
+      // v1.0.5: only new names (labels): saved, nothing to re-dub
+      try {
+        final ids = s.fixes.keys.toList()..sort();
+        final lines = await api.patchLines(jobId, [for (final id in ids) s.fixes[id]!.toJson(id)]);
+        state = AsyncData(s.copyWith(lines: lines, fixes: const {}, undo: const [], clearEstimate: true, drafts: const {}));
+        _save({'drafts': const <String, Object?>{}});
+        return true;
+      } on ApiError catch (e) {
+        state = AsyncData(s.copyWith(error: e));
         return false;
       }
     }

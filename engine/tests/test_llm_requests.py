@@ -163,7 +163,9 @@ def test_engine_names_speakers_again_after_the_reset(tmp_path, monkeypatch):
         assert calls == [("prepare", "--redo-weak", State.DONE)]
         assert eng.auto_name_speakers() == []  # once per job
         got = service.lines(store.get(j.id))
-        assert got["speakers"]["named_again"]["changed"] == [1, 2]
-        assert [r["id"] for r in got["lines"] if r.get("pending")] == [1, 2]
+        # v1.0.5: names are labels (voices come from each line's own audio): the new names show, nothing is re-dubbed
+        assert [r["character"] for r in got["lines"]] == ["Ippo", "Ippo", "unknown"]
+        assert got["speakers"]["named_again"]["changed"] == []
+        assert [r["id"] for r in got["lines"] if r.get("pending")] == []
     finally:
         eng.shutdown(5)

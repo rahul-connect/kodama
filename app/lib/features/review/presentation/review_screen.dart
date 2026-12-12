@@ -221,6 +221,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
     _fsEntry = OverlayEntry(builder: (context) {
       final cur = ref.read(reviewProvider(widget.jobId)).value ?? s;
       return FullScreenPlayer(
+        showNames: ref.watch(prefsProvider.select((p) => p.showNames)),
         player: _player,
         media: cur.media ?? media,
         lines: [for (final l in cur.lines.lines) cur.view(l)],
@@ -356,6 +357,7 @@ class _ReviewViewState extends ConsumerState<ReviewView> {
               _player.setSubtitles(i);
             },
             aiHints: ref.watch(prefsProvider.select((p) => p.showAiHints)),
+            showNames: ref.watch(prefsProvider.select((p) => p.showNames)),
             marks: {
               for (final l in s.lines.lines)
                 if (ref.watch(marksProvider(widget.jobId)).contains(l.id)) l.id,

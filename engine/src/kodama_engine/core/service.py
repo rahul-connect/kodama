@@ -211,9 +211,13 @@ def lines(j: Job) -> dict:
         row["checks"] = line_checks(ln, row) if report else []
         row["take"] = _take(ln)
         if (r := pend.get(ln["id"])) and (any(row[k] != v for k, v in _fields(r).items()) or _take(r) != row["take"]):
+            changed = {k for k, v in _fields(r).items() if row[k] != v}
             row.update(_fields(r))
             row["take"] = _take(r)
-            row["pending"] = True
+            if changed - {"character"} or _take(r) != _take(ln):  # a new name alone is a label: nothing to re-dub
+                row["pending"] = True
+            if "character" in changed:
+                row["named_by_user"] = True
         row["versions"] = versions_count.get(ln["id"], 0)
         if (p := prepared.get(ln["id"])) and p.get("script_by"):  # M7e: which grade of model wrote the script
             row["script_grade"] = lp.grade_of_label(p["script_by"])
@@ -222,11 +226,19 @@ def lines(j: Job) -> dict:
         # prepared again since the GPU run (e.g. speakers identified anew): the next re-dub uses the new speaker
         if report and "pending" not in row and (p := prepared.get(ln["id"])) and p.get("sub_text") == ln["sub_text"] \
                 and (p.get("character") or None) != (ln.get("character") or None):
-            row["character"], row["pending"] = p.get("character"), True
+            row["character"] = p.get("character")  # a label: the voice comes from the line's own audio
+        row["voice_ref"] = ln.get("voice_ref") or ({"bank": "character", "own clip": "own"}.get(ln.get("spk_ref"))
+                                                   if report else None)
+        row["_conf"] = (p or {}).get("character_confidence") if (p := prepared.get(ln["id"])) else None
+        row["_conf"] = row["_conf"] or ln.get("character_confidence")
+        row["_group"] = ln.get("speaker")
+        row["revoice"] = bool(report) and not row["skip"] and not row["failed"] and ln.get("spk_ref") == "bank" \
+            and not ln.get("voice_ref") and not ln.get("force_bank")
         out.append(row)
     rename = _series_names(j)
     for row in out:
         row["character"] = rename(row["character"])
+    voice_labels(out)
     both = overlapping(out) if report else set()
     for row in out:
         row["suggested_fix"] = None if row.get("pending") else suggest_fix(row["checks"], row, row["id"] in both)
@@ -248,6 +260,36 @@ def lines(j: Job) -> dict:
             "improve": improve.offer(j, out) if report else None,
             "characters": chars, "speakers": speakers_info(job, out, j), "voices": vs, "voices_note": voices_note(vs),
             "lines": out}
+
+
+SURE = ("subtitles", "manual", "high", "medium", "voice library")
+
+
+def voice_labels(rows: list[dict]) -> None:
+    """`label`: the name to show for each line. A speaker identified with low confidence is "Voice N" (N per voice
+    group of the GPU run, in order of first appearance), never a guessed name; names are labels, never the voice."""
+    groups: dict[str, int] = {}
+    for row in rows:
+        conf, ch, grp = row.pop("_conf", None), row.get("character"), row.pop("_group", None)
+        sure = row.pop("named_by_user", False) or conf in SURE or str(conf or "").startswith("auto")
+        if ch and ch != "unknown" and sure:
+            row["label"] = ch
+        elif row["skip"] and not row.get("failed"):
+            row["label"] = ch if ch and ch != "unknown" else None
+        else:
+            key = grp or f"line {row['id']}"
+            groups.setdefault(key, len(groups) + 1)
+            row["label"] = f"Voice {groups[key]}"
+
+
+def revoice_lines(j) -> list[int]:
+    """Lines of an existing dub whose voice came from a character's saved voice chosen by name (dubs made before
+    v1.0.5): "Re-voice with original voices" re-dubs them; the GPU then keeps every line whose reference stays."""
+    try:
+        rows = lines(j)["lines"]
+    except BadRequest:
+        return []
+    return [r["id"] for r in rows if r.get("revoice")]
 
 
 def _series_names(j):
@@ -294,7 +336,7 @@ def line_checks(ln: dict, row: dict) -> list[str]:
 
 
 FIXES = {"redub_more_time": "Re-dub with more time", "redub_new_text": "Re-dub with new text",
-         "redub_voice": "Re-dub in {name}'s voice", "redub_emotion": "Re-dub with stronger emotion",
+         "redub_voice": "Re-dub in {name}'s voice", "redub_take": "Re-dub with a new take", "redub_emotion": "Re-dub with stronger emotion",
          "lower_original": "Lower the original voice", "keep_original": "Keep the original"}
 REASONS = {"overlap": "Several people speak at once, which can't be copied well.",
            "retakes": "Automatic retakes already tried and couldn't fix this line."}
@@ -327,6 +369,8 @@ def suggest_fix(checks: list[str], row: dict, overlap: bool = False) -> dict | N
         kind, fields, reason = "keep_original", {"skip": True}, REASONS["retakes"]
     elif any(c in checks for c in TIME_CHECKS):
         kind, fields = "redub_more_time", {"new_take": True, "more_room": True}
+    elif any(c in checks for c in VOICE_CHECKS) and str(row.get("label") or "").startswith("Voice "):
+        kind, fields = "redub_take", {"new_take": True}  # no sure name: never a voice chosen by a guessed name
     elif any(c in checks for c in VOICE_CHECKS):
         kind, fields = "redub_voice", {"new_take": True, "voice_bank": True}
     elif "japanese_left" in checks:

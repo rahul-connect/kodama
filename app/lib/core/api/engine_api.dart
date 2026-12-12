@@ -189,6 +189,10 @@ abstract class EngineApi {
   Future<ImproveOffer> improveOffer(String id);
   Future<Job> improve(String id);
 
+  /// v1.0.5: lines of an older dub whose voice was chosen by a name (`GET …/revoice`); `POST` re-voices them.
+  Future<RevoiceOffer> revoiceOffer(String id);
+  Future<Job> revoice(String id);
+
   /// M7e: a series' translation style; [name] for a series named on the add-video card but not saved yet.
   Future<StyleInfo> seriesStyle(String seriesId, {String? name});
 
@@ -575,6 +579,13 @@ class HttpEngineApi implements EngineApi {
 
   @override
   Future<Job> improve(String id) => _call(() => _dio.post('/jobs/$id/improve'), (d) => Job.fromJson(_map(d)));
+
+  @override
+  Future<RevoiceOffer> revoiceOffer(String id) =>
+      _call(() => _dio.get('/jobs/$id/revoice'), (d) => RevoiceOffer.fromJson(_map(d)));
+
+  @override
+  Future<Job> revoice(String id) => _call(() => _dio.post('/jobs/$id/revoice'), (d) => Job.fromJson(_map(d)));
 
   @override
   Future<StyleInfo> seriesStyle(String seriesId, {String? name}) => _call(

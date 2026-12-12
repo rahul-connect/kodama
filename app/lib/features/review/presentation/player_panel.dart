@@ -24,6 +24,7 @@ class PlayerPanel extends StatefulWidget {
     required this.onSubtitles,
     this.selection,
     this.aiHints = false,
+    this.showNames = true,
     this.marks = const {},
     this.onPrev,
     this.onNext,
@@ -41,6 +42,9 @@ class PlayerPanel extends StatefulWidget {
 
   /// Settings → "Show AI quality hints in the list": small grey marks where the AI suggests checking.
   final bool aiHints;
+
+  /// v1.0.5 "Show character names" (off: the seek bar's hover label has no name).
+  final bool showNames;
   final List<ReviewLine> lines;
 
   /// Lines the user marked (M).
@@ -90,6 +94,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           marks: widget.marks,
           selection: widget.selection,
           aiHints: widget.aiHints,
+          showNames: widget.showNames,
           onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
         ),
       ),
@@ -271,9 +276,11 @@ class SeekBar extends StatefulWidget {
     this.marks = const {},
     this.selection,
     this.aiHints = false,
+    this.showNames = true,
   });
 
   final bool aiHints;
+  final bool showNames;
   final double duration, position;
   final MediaInfo media;
   final List<ReviewLine> lines;
@@ -302,7 +309,8 @@ class _SeekBarState extends State<SeekBar> {
       final d = (_x(l.start + off, w) - x).abs();
       if (d < best) {
         best = d;
-        label = '${clock(l.start + off)}  ${l.character ?? 'Unknown'}: ${l.skip ? '(original voice)' : l.dubText}';
+        label = '${clock(l.start + off)}  ${widget.showNames ? '${l.who}: ' : ''}'
+            '${l.skip ? '(original voice)' : l.dubText}';
       }
     }
     for (final ch in widget.media.chapters.skip(1)) {
@@ -539,11 +547,13 @@ class FullScreenPlayer extends StatefulWidget {
     required this.onAudio,
     required this.onExit,
     required this.onKey,
+    this.showNames = true,
   });
 
   final DubPlayer player;
   final MediaInfo media;
   final List<ReviewLine> lines;
+  final bool showNames;
   final int? audio;
   final ValueChanged<int> onAudio;
   final VoidCallback onExit;
@@ -644,6 +654,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                             position: (snap.data ?? player.positionNow).inMilliseconds / 1000,
                             media: media,
                             lines: lines,
+                            showNames: widget.showNames,
                             onSeek: (s) => player.seek(Duration(milliseconds: (s * 1000).round())),
                           ),
                         ),

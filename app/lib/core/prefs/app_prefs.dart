@@ -27,6 +27,7 @@ class AppPrefs {
     this.engineDir,
     this.uvPath,
     this.showAiHints = false,
+    this.showNames = true,
     this.kaggleParallel = true,
     this.appearance = 'system',
   });
@@ -40,6 +41,9 @@ class AppPrefs {
   /// Settings → "Show AI quality hints in the list": a small neutral marker on lines the AI suggests checking
   /// (and on the timeline). Off: what the AI noticed is shown only in a line's Fix menu.
   final bool showAiHints;
+
+  /// v1.0.5: the name column in Watch & review (every video; off hides names, Fix and Ask Kodama still work).
+  final bool showNames;
 
   final String outputDir;
 
@@ -81,6 +85,7 @@ class Prefs extends _$Prefs {
       engineDir: sp.getString(_dir),
       uvPath: sp.getString(_uv),
       showAiHints: sp.getBool(_hints) ?? false,
+      showNames: sp.getBool('show_names') ?? true,
       kaggleParallel: sp.getBool(_par) ?? true,
       appearance: switch (sp.getString(_look)) { final a? when appearances.contains(a) => a, _ => 'system' },
     );
@@ -103,6 +108,11 @@ class Prefs extends _$Prefs {
 
   Future<void> setQuality(String q) async {
     await _sp.setString(_q, q);
+    ref.invalidateSelf();
+  }
+
+  Future<void> setShowNames(bool v) async {
+    await _sp.setBool('show_names', v);
     ref.invalidateSelf();
   }
 

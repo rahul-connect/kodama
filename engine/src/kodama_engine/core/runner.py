@@ -114,7 +114,8 @@ def prepare_args(job: Job) -> list[str]:
         a += ["--dub-anyway"]
     if (getattr(job, "progress", None) or {}).get("improve"):  # M7e "Improve n lines": lines written by a lower-grade model are written again
         a += ["--redo-weak"]
-    elif (getattr(job, "progress", None) or {}).get("fixes"):  # applying fixes: no other line's script is written again
+    elif (getattr(job, "progress", None) or {}).get("fixes") or (getattr(job, "progress", None) or {}).get("revoice"):
+        # applying fixes / re-voicing: no line's script is written again
         a += ["--keep-script"]
     if o.get("mode") == "subtitles":
         a += ["--subtitles-only"]
@@ -992,7 +993,8 @@ class Runner:
         done, total = len(report["chunks"]), report.get("chunks_total") or len(report["chunks"])
         prog = {"stage": "dubbing", "chunk": done, "chunks": total, "results_zip": str(zip_path.resolve()),
                 "dub_end": report.get("dub_end"), "gpu_hours_added": round(hours, 2)}
-        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source", "improve", "fixes", "previous_output"):
+        for k in ("remote", "plan", "redub_lines", "gpu_tried", "notice", "source", "improve", "fixes", "previous_output",
+                  "revoice"):
             if j.progress.get(k):
                 prog[k] = j.progress[k]
         if j.state != S.DUBBING:

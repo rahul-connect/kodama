@@ -657,13 +657,15 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     ident = hashlib.sha1(json.dumps([CACHE_VERSION, cb.VERSION, threshold, trust, *[[l["id"], l["place"], l["place_end"], l["skip"],
                          l.get("character"), l.get("speaker_like"), l.get("character_override")] for l in lines],
                          *([lib["digest"]] if lib.get("digest") else []),
-                         "borrow1", [p.name for p in builtin_voices()]]).encode()).hexdigest()
+                         "borrow1", "own1", [p.name for p in builtin_voices()]]).encode()).hexdigest()
     if cache_p.exists() and (c := json.loads(cache_p.read_text()))["ident"] == ident + sep_key:
         for ln in lines:
             ln.update(c["lines"].get(str(ln["id"]), {}))
             if ln.get("spk_bank"):
                 ln["spk_ref"] = str(res / ln["spk_bank"])
         DISAGREEMENTS.extend(c["disagreements"])
+        LINE_EMBS.clear()
+        LINE_EMBS.update({int(k): np.array(v) for k, v in (c.get("embs") or {}).items()})
         log("spk", f"cached voice bank: {len(c['info'])} speakers")
         return c["info"]
     import speaker_embed as se  # noqa: PLC0415  (clustering is numpy-only; embedding runs in a subprocess)
@@ -688,6 +690,8 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     data = json.loads((tmp / "embs.json").read_text())
     DEVICES["speaker_embeddings"] = data["device"]
     embs = {int(k): (None if v is None else np.array(v)) for k, v in data["embs"].items()}
+    LINE_EMBS.clear()
+    LINE_EMBS.update({i: e for i, e in embs.items() if i >= 0 and e is not None})
     BUILTIN_EMBS.clear()
     for k, p in enumerate(builtins):
         if (e := embs.pop(-k - 1, None)) is not None:
@@ -888,6 +892,7 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
     info = named + info
     dubbed = everyone
     write_json(cache_p, {"ident": ident + sep_key, "info": info, "disagreements": DISAGREEMENTS,
+                         "embs": {i: [round(float(x), 5) for x in e] for i, e in LINE_EMBS.items()},
                          "lines": {ln["id"]: {k: ln[k] for k in ("speaker", "spk_ref_hash", "spk_bank") if k in ln}
                                    | ({"character": ln["character"], "character_confidence": "voice library"}
                                       if ln.get("character_confidence") == "voice library" else {})
@@ -901,6 +906,138 @@ def speaker_bank(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Pat
                    + (f" | bank {b['seconds']}s from {b['lines']} (SNR {b['snr_db']} dB)" if b else f" | {spk.get('note')}")
                    + (f" | merged {spk['merged']}" if spk["merged"] else ""))
     return info
+
+
+LINE_EMBS: dict[int, np.ndarray] = {}  # WeSpeaker embedding of every dubbed line's own original voice
+OWN_REF_S = 1.5  # a line with this much clean speech is its own speaker reference
+SAME_VOICE_SIM = 0.6  # strict: another line or a saved voice is used only when it sounds this close to the line
+NEAR_S = 60.0  # nearby lines (the same scene) for a short or noisy line's reference
+NEAR_MAX_S = 6.0  # the nearby-lines reference stops growing here
+NEAR_MIN_LINE_S = 1.0  # a nearby line must hold at least this much clean speech
+VOICE_MIN_SIM = 0.3  # the dub vs the line's own original below this: retake with the own clip, then "Possible problem"
+
+
+def unit(v) -> np.ndarray:
+    v = np.asarray(v, dtype=np.float64)
+    return v / (np.linalg.norm(v) + 1e-9)
+
+
+def embed_files(items: list[dict], job: Path, sep_cli: str, tag: str) -> dict[str, np.ndarray]:
+    """WeSpeaker embeddings of audio files ({"id", "path"}) in one subprocess; {} when it fails."""
+    if not items:
+        return {}
+    tmp = TMP / f"emb_{tag}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / "items.json").write_text(json.dumps(items))
+    r = subprocess.run([sep_python(sep_cli), str(job / "speaker_embed.py"), "--embed", str(tmp / "items.json"),
+                        "--out", str(tmp / "embs.json"), "--device", EMB_DEVICE], capture_output=True, text=True)
+    if r.returncode:
+        log("spk", f"speaker embedding ({tag}) failed: {r.stderr.strip()[-200:]}")
+        return {}
+    return {str(k): np.array(v) for k, v in json.loads((tmp / "embs.json").read_text())["embs"].items() if v is not None}
+
+
+def clean_s(ln: dict, vocals: np.ndarray, bg: np.ndarray) -> float:
+    """Seconds of the line's own voice that are clean enough to copy (0 when music / noise covers it)."""
+    a, b = int(ln["place"] * SR), int(ln["place_end"] * SR)
+    if b <= a:
+        return 0.0
+    snr = 20 * np.log10(rms(vocals[a:b]) + 1e-9) - 20 * np.log10(rms(bg[a:b]) + 1e-9)
+    return (b - a) / SR if snr >= MIN_SNR_DB else 0.0
+
+
+def voice_refs(lines: list[dict], vocals: np.ndarray, bg: np.ndarray, res: Path, job: Path, sep_cli: str) -> dict:
+    """Each line's speaker reference, never chosen by a name (names are labels):
+    1. its own separated original voice when it holds >= OWN_REF_S of clean speech (as the emotion reference);
+    2. a short or noisy line: its own clip + the nearest clean lines (+-NEAR_S) whose voice matches it >= SAME_VOICE_SIM;
+    3. else the saved / locked voice of this clip that sounds most like it, only when it matches >= SAME_VOICE_SIM;
+    4. else its own clip. A voice the user picked for the line (force_bank) is always kept.
+    A line whose dub did not sound like its original with a reference keeps its own clip next time (voice_fallback.json).
+    Sets ln["voice_ref"] (own / nearby / character / chosen) and spk_ref / spk_ref_hash / spk_bank. Returns counts."""
+    fb_p = res / "voice_fallback.json"
+    fallback = json.loads(fb_p.read_text()) if fb_p.exists() else {}
+    dubbed = [l for l in lines if not l["skip"]]
+    banks = sorted({l["spk_bank"] for l in dubbed if l.get("spk_bank") and (res / l["spk_bank"]).exists()
+                    and not l["spk_bank"].startswith("voices/nearby/")})
+    be_p = res / "voices" / "bank_embs.json"
+    known = json.loads(be_p.read_text()) if be_p.exists() else {}
+    want = [b for b in banks if known.get(b, {}).get("hash") != file_hash(res / b)]
+    got = embed_files([{"id": b, "path": str(res / b)} for b in want], job, sep_cli, "banks")
+    for b in want:
+        if b in got:
+            known[b] = {"hash": file_hash(res / b), "emb": [round(float(x), 5) for x in got[b]]}
+    if banks:
+        write_json(be_p, {b: known[b] for b in banks if b in known})
+    bank_emb = {b: unit(known[b]["emb"]) for b in banks if b in known}
+    near_dir = res / "voices" / "nearby"
+    near_dir.mkdir(parents=True, exist_ok=True)
+    clean = {l["id"]: clean_s(l, vocals, bg) for l in dubbed}
+    counts = {"own": 0, "nearby": 0, "character": 0, "chosen": 0}
+
+    def own(ln: dict) -> None:
+        for k in ("spk_ref", "spk_ref_hash", "spk_bank"):
+            ln.pop(k, None)
+        ln["voice_ref"] = "own"
+
+    for ln in dubbed:
+        if ln.get("force_bank") and ln.get("spk_ref"):
+            ln["voice_ref"] = "chosen"
+        elif clean[ln["id"]] >= OWN_REF_S or (e := LINE_EMBS.get(ln["id"])) is None:
+            own(ln)
+        else:
+            u = unit(e)
+            near = sorted((m for m in dubbed if m is not ln and abs(m["place"] - ln["place"]) <= NEAR_S
+                           and clean[m["id"]] >= NEAR_MIN_LINE_S and m["id"] in LINE_EMBS
+                           and float(u @ unit(LINE_EMBS[m["id"]])) >= SAME_VOICE_SIM),
+                          key=lambda m: abs(m["place"] - ln["place"]))
+            pick, total = [], ln["place_end"] - ln["place"]
+            for m in near:
+                if total >= NEAR_MAX_S:
+                    break
+                pick.append(m)
+                total += m["place_end"] - m["place"] + BANK_GAP_S
+            # the saved voice that sounds most like this line (its name plays no part)
+            bank = max(bank_emb, key=lambda b: float(u @ bank_emb[b]), default=None)
+            if pick:
+                import character_bank as cb  # noqa: PLC0415
+
+                f = near_dir / f"{ln['id']}.wav"
+                pieces = [vocals[int(x["place"] * SR) : int(x["place_end"] * SR)]
+                          for x in sorted([ln, *pick], key=lambda x: x["place"])]
+                save(f, cb.assemble_bank(pieces, SR))
+                ln["spk_ref"], ln["spk_ref_hash"] = str(f), file_hash(f)
+                ln["spk_bank"], ln["voice_ref"] = f"voices/nearby/{f.name}", "nearby"
+                ln["voice_from"] = [m["id"] for m in pick]
+            elif bank and float(u @ bank_emb[bank]) >= SAME_VOICE_SIM:
+                f = res / bank
+                ln["spk_ref"], ln["spk_ref_hash"], ln["spk_bank"], ln["voice_ref"] = str(f), file_hash(f), bank, "character"
+            else:
+                own(ln)
+        if fallback.get(str(ln["id"])) and fallback[str(ln["id"])] == ln.get("spk_ref_hash") and ln["voice_ref"] != "chosen":
+            own(ln)  # this reference already gave a dub that did not sound like the line
+        counts[ln["voice_ref"]] += 1
+    log("spk", "voice references: " + ", ".join(f"{v} {k}" for k, v in counts.items() if v))
+    return counts
+
+
+def own_voice_sims(ms: list[dict], metas: dict[int, dict], vocals: np.ndarray, res: Path, job: Path,
+                   sep_cli: str, tag: str) -> None:
+    """metas[id]["own_sim"]: how alike the dub and the line's own original voice sound (new takes only)."""
+    tmp = TMP / f"own_{tag}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    items = []
+    for ln in ms:
+        w, m = res / "lines" / f"{ln['id']}.wav", metas.get(ln["id"]) or {}
+        if ln["skip"] or not w.exists() or m.get("cached") or m.get("failed"):
+            continue
+        o = tmp / f"o{ln['id']}.wav"
+        save(o, vocals[int(ln["place"] * SR) : int(ln["place_end"] * SR)])
+        items += [{"id": f"o{ln['id']}", "path": str(o)}, {"id": f"d{ln['id']}", "path": str(w)}]
+    E = embed_files(items, job, sep_cli, f"own_{tag}")
+    for ln in ms:
+        o, d = E.get(f"o{ln['id']}"), E.get(f"d{ln['id']}")
+        if o is not None and d is not None and ln["id"] in metas:
+            metas[ln["id"]]["own_sim"] = round(float(unit(o) @ unit(d)), 3)
 
 
 # ---------------------------------------------------------------- TTS
@@ -1198,6 +1335,7 @@ def _process_line(tts_factory, ln: dict, vocals: np.ndarray, res: Path, sep_key:
         warnings.append(f"ends {end_err * 1000:+.0f} ms from the Japanese end")
 
     meta = {"id": lid, "key": key, "speaker": ln.get("speaker"), "spk_ref": "bank" if spk != emo else "own clip",
+            "voice_ref": ln.get("voice_ref") or ("own" if spk == emo else "character"),
             "ref_len": round(ref_len, 3), "gen_len": round(gen_len, 3), "target_len": round(target, 3),
             "runon_allowed_ms": round(ln.get("runon", 0.0) * 1000), "stretch": round(tempo, 3),
             "final_len": round(final_len, 3), "end_error_ms": round(end_err * 1000), "needs_rewrite": needs_rewrite,
@@ -1234,10 +1372,13 @@ def _window(meta: dict) -> tuple[float, float]:
 
 
 def take_problems(meta: dict, heard: str | None, text: str) -> list[str]:
-    """The per-line checks a take clearly fails: no_voice, wrong_words (Whisper), length (far off its window)."""
+    """The per-line checks a take clearly fails: no_voice, wrong_words (Whisper), length (far off its window),
+    weak_voice_match (the dub does not sound like the line's own original voice)."""
     if meta.get("failed") or (meta.get("skipped") and not meta.get("final_len")):
         return ["no_voice"]
     out = []
+    if isinstance(meta.get("own_sim"), (int, float)) and meta["own_sim"] < VOICE_MIN_SIM:
+        out.append("weak_voice_match")
     if heard is not None and len(_norm_words(text)) >= 3 and word_match(text, heard) < WRONG_WORDS:
         out.append("wrong_words")
     g = meta.get("final_len")
@@ -1254,7 +1395,8 @@ def take_score(meta: dict, heard: str | None, text: str) -> float:
     miss = 0.0 if heard is None else 1.0 - word_match(text, heard)
     g, (lo, hi) = float(meta.get("final_len") or 0), _window(meta)
     off = max(0.0, g / hi - 1, lo / g - 1) if g > 0 and hi > 0 else 1.0
-    return 2 * miss + off
+    voice = 1.0 if "weak_voice_match" in take_problems(meta, heard, text) else 0.0
+    return 2 * miss + off + voice
 
 
 def retake_lines(ms: list[dict], metas: dict[int, dict], res: Path, job: Path, sep_cli: str, vocals: np.ndarray,
@@ -1265,6 +1407,7 @@ def retake_lines(ms: list[dict], metas: dict[int, dict], res: Path, job: Path, s
     cand = [l for l in ms if not l["skip"] and (m := metas.get(l["id"])) and not m.get("cached")]
     if not cand:
         return []
+    optional("voice check", own_voice_sims, None, cand, metas, vocals, res, job, sep_cli, "first")
     path = lambda l: res / "lines" / f"{l['id']}.wav"  # noqa: E731
     asr_ok = not ASR.failed
     heard = asr([{"id": str(l["id"]), "path": str(path(l))} for l in cand if not metas[l["id"]].get("failed")],
@@ -1282,6 +1425,14 @@ def retake_lines(ms: list[dict], metas: dict[int, dict], res: Path, job: Path, s
         keep_w, keep_j = TMP / f"{i}_best.wav", TMP / f"{i}_best.json"
         TMP.mkdir(exist_ok=True)
         old = l.get("runon", 0.0)
+        if "weak_voice_match" in bad[i] and l.get("voice_ref") not in ("own", "chosen"):
+            fb_p = res / "voice_fallback.json"  # this reference did not sound like the line: its own clip from now on
+            fb = json.loads(fb_p.read_text()) if fb_p.exists() else {}
+            write_json(fb_p, {**fb, str(i): l.get("spk_ref_hash")})
+            for k in ("spk_ref", "spk_ref_hash", "spk_bank"):
+                l.pop(k, None)
+            l["voice_ref"] = "own"
+            log(f"{i:>3}", "  the dub didn't sound like the line: retake with its own clip as the voice")
         key = line_key(l, ref_window(l, len(vocals)), sep_key)
         tries = 0
         for seed in RETAKE_SEEDS:
@@ -1303,6 +1454,9 @@ def retake_lines(ms: list[dict], metas: dict[int, dict], res: Path, job: Path, s
             h = None
             if m is not None and not bad_audio(wav):
                 h = hear(l, asr([{"id": str(i), "path": str(wav)}], res, job, sep_cli, "retake")) if asr_ok else None
+                if "weak_voice_match" in bad[i]:
+                    one = {i: m}
+                    optional("voice check", own_voice_sims, None, [l], one, vocals, res, job, sep_cli, f"r{i}_{tries}")
                 sc = take_score(m, h, text)
             else:
                 sc = math.inf
@@ -2086,6 +2240,7 @@ def main() -> None:
                             meta.get("character_trust", True))
     if n := force_banks(lines, speakers, res):
         log("spk", f"{n} line(s) re-dubbed in their character's voice")
+    voice_refs(lines, vocals, bg, res, job, sep_cli)
     bleed = set(optional("bleed check", find_bleed, [], lines, bg, res, job, sep_cli))
     for l in lines:
         if l["id"] in bleed:
