@@ -147,10 +147,10 @@ void main() {
   });
 
   testWidgets('clean titles with the file name on hover', (tester) async {
-    const file = '/v/[SubsPlease] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv';
+    const file = '/v/[Moonrise] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv';
     await add(tester, {file: sourceJson()});
     expect(text(tester, 'staged-title-0'), 'Tomb Raider King · S01E12');
-    expect(tip(tester, find.byKey(const Key('staged-title-0'))), '[SubsPlease] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv');
+    expect(tip(tester, find.byKey(const Key('staged-title-0'))), '[Moonrise] Tomb Raider King - S01E12 (1080p) [A1B2C3D4].mkv');
   });
 
   group('the list is kept in the engine (drafts)', () {

@@ -14,7 +14,7 @@ from kodama_engine.core import runner as runner_mod
 from kodama_engine.core import service
 from kodama_engine.core.states import State
 
-ODD = "[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] 'quoted' \"q\" 日本語"
+ODD = "[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] 'quoted' \"q\" 日本語"
 
 
 def test_wrote_reads_paths_with_any_character():
@@ -113,10 +113,10 @@ def test_never_globs_a_user_file_name(tmp_path, monkeypatch):
     from kodama_engine import prepare  # noqa: PLC0415
 
     clips = tmp_path / "clips"
-    (clips / "[Trix] Show [AB]_0100" / "job").mkdir(parents=True)
-    other = clips / "T Show A_0100"  # a glob of "[Trix] Show [AB]_*" matches this one
+    (clips / "[Kitefox] Show [AB]_0100" / "job").mkdir(parents=True)
+    other = clips / "T Show A_0100"  # a glob of "[Kitefox] Show [AB]_*" matches this one
     (other / "job").mkdir(parents=True)
     (other / "job" / "lines.json").write_text("not json")
     (other / "overrides.json").write_text("{}")
     monkeypatch.setattr(prepare, "WORK", tmp_path)
-    prepare.use_clip_overrides([], "[Trix] Show [AB]", "other")  # would fail reading the other clip
+    prepare.use_clip_overrides([], "[Kitefox] Show [AB]", "other")  # would fail reading the other clip

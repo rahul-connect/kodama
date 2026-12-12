@@ -388,12 +388,12 @@ void main() {
         ..estimateNote = 'Language models: about 30 requests are needed and 12 are left today; some scripts wait '
             'until 09:00.';
       api.sources
-        ..['/Users/me/Videos/Tomb.Raider.King.S01E12.Tomb.Raider.King.1080p.CR.WEB-DL.KOR.MSubs-ToonsHub.mkv'] = sourceJson()
-        ..['/Users/me/Videos/Movie.2019.2160p.WEB-DL.mkv'] = sourceJson()
+        ..['/Users/me/Videos/Tomb.Raider.King.S01E12.Tomb.Raider.King.1080p.KOR.MSubs-Pinecone.mkv'] = sourceJson()
+        ..['/Users/me/Videos/Movie.2019.2160p.mkv'] = sourceJson()
         ..['/Users/me/Videos/Black.Clover.S01E05.1080p.Dual-Audio.mkv'] = both
         ..['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = unsure;
       api.videoSeconds['/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv'] = 1380;
-      api.videoSeconds['/Users/me/Videos/Movie.2019.2160p.WEB-DL.mkv'] = 14 * 3600; // a large batch
+      api.videoSeconds['/Users/me/Videos/Movie.2019.2160p.mkv'] = 14 * 3600; // a large batch
       api.missingFiles = {'/Users/me/Videos/Old_Episode_03.mkv'};
       api.draftsJson = [{'file': '/Users/me/Videos/Old_Episode_03.mkv', 'choices': {'ticked': true}}];
       await pumpApp(tester, AppWindow.minSize, dark: dark, api: api, picked: api.sources.keys.toList());
@@ -634,8 +634,8 @@ void main() {
     testWidgets('screens: a finished job whose file is missing ($label)', (tester) async {
       final api = FakeEngineApi([
         jobJson('j_gone', 'done',
-            file: '/Users/me/Downloads/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv',
-            output: '/Users/me/Movies/Kodama/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] [EN dub].mkv',
+            file: '/Users/me/Downloads/[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv',
+            output: '/Users/me/Movies/Kodama/[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6] [EN dub].mkv',
             options: {'full': false, 'start': '3:01', 'duration': 83.0})
           ..['output_exists'] = false,
         jobJson('j_ok', 'done', file: '/Users/me/Videos/Hajime_no_Ippo_S03E02.mkv', output: '/Users/me/Movies/Kodama/x.mkv')

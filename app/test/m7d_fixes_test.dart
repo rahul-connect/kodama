@@ -17,14 +17,14 @@ import 'queue_screen_test.dart' show fakeScope, settle, text;
 
 void main() {
   test('clean titles from release file names', () {
-    expect(cleanTitle('[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6]'), 'Grand Blue · S01E01');
-    expect(cleanTitle('[SubsPlease] Frieren - 05 (1080p) [A1B2C3D4]'), 'Frieren · Episode 5');
+    expect(cleanTitle('[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6]'), 'Grand Blue · S01E01');
+    expect(cleanTitle('[Moonrise] Frieren - 05 (1080p) [A1B2C3D4]'), 'Frieren · Episode 5');
     expect(cleanTitle('Show.Name.S02E10.1080p.WEB-DL.x264-GRP'), 'Show Name · S02E10'); // the group goes too
-    expect(cleanTitle('Tomb Raider King S01E12 Tomb Raider King 1080p CR WEB-DL KOR MSubs-ToonsHub'),
+    expect(cleanTitle('Tomb Raider King S01E12 Tomb Raider King 1080p CR WEB-DL KOR MSubs-Pinecone'),
         'Tomb Raider King · S01E12');
-    expect(cleanTitle('Tomb.Raider.King.S01E12.1080p.CR.WEB-DL.AAC2.0.H.264.KOR.MSubs-ToonsHub'),
+    expect(cleanTitle('Tomb.Raider.King.S01E12.1080p.CR.WEB-DL.AAC2.0.H.264.KOR.MSubs-Pinecone'),
         'Tomb Raider King · S01E12');
-    expect(cleanTitle('Solo.Leveling.S02E03.REPACK.1080p.AMZN.WEB-DL.DDP2.0.H.264-VARYG'), 'Solo Leveling · S02E03');
+    expect(cleanTitle('Solo.Leveling.S02E03.REPACK.1080p.AMZN.WEB-DL.DDP2.0.H.264-Larkspur'), 'Solo Leveling · S02E03');
     expect(cleanTitle('Black Clover S01E05 The Boy Who Was Cursed 1080p'), 'Black Clover · S01E05 · The Boy Who Was Cursed');
     expect(cleanTitle('Spider-Man'), 'Spider-Man'); // no release tags: a dash stays
     expect(cleanTitle('Hajime_no_Ippo_S03E02'), 'Hajime no Ippo · S03E02');
@@ -33,10 +33,10 @@ void main() {
     expect(cleanTitle('進撃の巨人 第1話 [1080p]'), '進撃の巨人 第1話');
     expect(cleanTitle('[Group] [ABCDEF12]'), isNotEmpty);
     final j = Job.fromJson(jobJson('j1', 'done',
-        file: '/Users/me/Downloads/[Trix] Grand Blue Dreaming S01/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv',
+        file: '/Users/me/Downloads/[Kitefox] Grand Blue Dreaming S01/[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv',
         options: {'full': false, 'start': '3:01', 'duration': 83.0}));
     expect(j.title, 'Grand Blue · S01E01 · 3:01–4:24');
-    expect(j.fileName, '[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv');
+    expect(j.fileName, '[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv');
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
   });
 
@@ -45,7 +45,7 @@ void main() {
   ) async {
     const out = '/Users/me/Movies/Kodama/Ep 1 [EN dub].mkv';
     final api = FakeEngineApi([
-      jobJson('j_gone', 'done', output: out, file: '/v/[Trix] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv')
+      jobJson('j_gone', 'done', output: out, file: '/v/[Kitefox] Grand Blue S01E01 (BD 1080p AV1) [BE5A9AD6].mkv')
         ..['output_exists'] = false,
       jobJson('j_none', 'done', file: '/v/Ep 2.mkv'), // "Done" without a file (the old bug)
       jobJson('j_ok', 'done', output: out, file: '/v/Ep 3.mkv')..['output_exists'] = true,
