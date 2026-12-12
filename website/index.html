@@ -42,7 +42,10 @@
 
     <!-- hidden until media/demo.mp4 is published (the script below shows it then) -->
     <section class="demo" aria-label="Demo video" id="demo-section" hidden>
-      <div class="frame" id="demo"></div>
+      <div class="window">
+        <div class="bar" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div id="demo"></div>
+      </div>
     </section>
 
     <section id="how">
@@ -199,8 +202,11 @@
     // The demo video appears once media/demo.mp4 is published (the Pages workflow copies docs/media/demo.mp4).
     fetch('media/demo.mp4', {method: 'HEAD'}).then(function (r) {
       if (!r.ok) return;
+      // a silent walkthrough: plays by itself, muted, in a loop
       var v = document.createElement('video');
-      v.src = 'media/demo.mp4'; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+      v.src = 'media/demo.mp4'; v.muted = true; v.autoplay = true; v.loop = true; v.playsInline = true;
+      v.width = 1280; v.height = 800; v.preload = 'auto';
+      v.setAttribute('aria-label', 'Kodama in 20 seconds: add a video, Dub, watch the progress, then Watch & review: the lines follow playback, one line is fixed and the fix applied');
       document.getElementById('demo').appendChild(v);
       document.getElementById('demo-section').hidden = false;
     }).catch(function () {});

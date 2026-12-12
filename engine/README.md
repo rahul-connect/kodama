@@ -100,7 +100,7 @@ This does the following:
   Lines with an override are marked `(override)` in the printed table. Prepare
   also warns about rules that matched nothing in the window.
 - **Writes `output/<clip>_job.zip`** (about 10 MB for 80 s). The clip ID is
-  `<video>_<start>`, for example `Hajime_no_Ippo_sample_1330`. Every clip gets its own
+  `<video>_<start>`, for example `Lantern_Keeper_03_1330`. Every clip gets its own
   folder, `work/clips/<clip>/`, and its own output files
   (`<clip>_job.zip`, `<clip>_results.zip`, `<clip>_dubbed.mkv`), so clips never
   overwrite each other. If Google Drive for desktop is
@@ -281,7 +281,7 @@ A zero-latency soft limiter then prevents clipping.
 ## 4. Evaluate and compare versions (Mac)
 
 ```bash
-uv run evaluate output/v1_dubbed.mkv output/Hajime_no_Ippo_sample_dubbed.mkv
+uv run evaluate output/v1_dubbed.mkv output/Lantern_Keeper_03_dubbed.mkv
 ```
 
 This writes `output/eval/report.html`, `summary.txt` and `metrics.json`, and prints a
@@ -385,7 +385,7 @@ start makes it early.
 ## Character voices (voice bank)
 
 - **Who speaks.** When the subtitle file names the speaker of a line (the ASS "Name"/actor
-  field, e.g. `Takamura`, `ANN` → Announcer), that name is used as is and the LLM is not asked
+  field, e.g. `Jun`, `ANN` → Announcer), that name is used as is and the LLM is not asked
   (a file that names every line needs no request at all); otherwise Gemini (or the fallback)
   guesses from the dialogue. `prepare` records where the names came from in `lines.json`
   (`speakers`) and prints a WARNING when they could not really be identified (a quarter or more
@@ -445,8 +445,8 @@ start makes it early.
 - **Finding names.** prepare asks Gemini, once per subtitle file, for the Japanese
   names spoken in the episode. They go into `glossary/<series>.json`; the series is one show
   across its seasons: the file name is matched to a known series name or alias, or to the
-  known series its name starts with ("Hajime no Ippo New Challenger 24", "… Rising 02" and
-  "… S03E02" are all `glossary/hajime-no-ippo.json`). When adding a video the app asks the
+  known series its name starts with ("The Lantern Keeper Harbor Nights 02", "… S2 05" and
+  "… S03E02" are all `glossary/the-lantern-keeper.json`). When adding a video the app asks the
   engine (`POST /v1/series/guess`, which also asks the LLM) and the user can confirm or change
   it (`prepare --series`); a confirmed name is remembered as an alias.
 - **Checking them.** On Colab, Whisper transcribes each generated line that contains
@@ -559,7 +559,7 @@ uv run prepare --full
 - **Any Colab GPU** works: bf16 on L4/A100, fp16 on T4.
 
 ```bash
-uv run evaluate clip=output/Hajime_no_Ippo_sample_1330_dubbed.mkv full=output/Hajime_no_Ippo_sample_full_dubbed.mkv --window 13:30-14:50
+uv run evaluate clip=output/Lantern_Keeper_03_1330_dubbed.mkv full=output/Lantern_Keeper_03_full_dubbed.mkv --window 13:30-14:50
 ```
 
 Without `--window`, a full episode gets a per-2-minute breakdown. The AI judge only runs
@@ -589,7 +589,7 @@ work/clips/<clip>/         # job/, results/, overrides.json for that clip
 
 ## Speed
 
-On the first 1330 run, separating 80 s took 135 s of inference plus 4 s of model load.
+On the first 80 s test run, separating 80 s took 135 s of inference plus 4 s of model load.
 With **BENCHMARK** on, the worker compares fp32, autocast, native fp16, fp16 with less
 window overlap, and htdemucs on the same clip, and uses the fastest one whose bleed is
 similar. There are no true stems to compare with, so bleed is estimated: speech that

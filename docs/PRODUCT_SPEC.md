@@ -166,18 +166,18 @@ Status rule: one short status line per milestone here, the details in `HISTORY.m
 
 The plan after v1 is in [`ROADMAP.md`](ROADMAP.md); this list is known issues and small backlog items.
 
-- Name pronunciation sometimes inconsistent (e.g. Aoki, Makunouchi); respellings can be worse than plain names → per-series pronunciation editor + stricter rule (keep plain spelling unless a respelling is clearly better).
+- Name pronunciation sometimes inconsistent (e.g. some Japanese surnames); respellings can be worse than plain names → per-series pronunciation editor + stricter rule (keep plain spelling unless a respelling is clearly better).
 - Timing in noisy scenes (crowd/arena): VAD misses Japanese onset → better VAD on separated vocals, IndexTTS-2.5 duration control.
 - LLM free-tier overloads → provider fallback (done: Groq); self-hosted later.
 - v2: Kodama's own Google sign-in (own OAuth client, `drive.file` only) instead of borrowing the Colab CLI's sign-in, before wider public use. It would also enable the Colab half of "Speed up GPU setup" (M7c): checked in M7c, Colab's Drive mount (`colab drivemount`) asks for a browser OK on every new runtime, and the Colab CLI's sign-in cannot use the Drive API (its Google project has the Drive API switched off: 403 accessNotConfigured), so a copy on Drive cannot be used unattended today. `env_cache.py` already works with any folder.
 - "Speed up GPU setup" on Kaggle has not run on a real Kaggle GPU yet and is not measured (normal vs first and second run from the stored copy): the M7c measurement stopped after 30 min in Kaggle's GPU queue; the estimates use a 190 s placeholder saving. Later maybe one public archive for all users.
-- Ippo's voice match fails on shouted lines (0.36 vs 0.6 needed).
+- One main character's voice match fails on shouted lines (0.36 vs 0.6 needed).
 - Add the new names found in a clip to the series glossary.
 - Kaggle in parallel is not yet tested on a real run.
 - Everything planned after v1 (v2, Studio mode, later ideas, known weak spots, what was dropped): `docs/ROADMAP.md`.
 - About's links point at github.com/rahul-connect/kodama (not pushed yet).
 - "This computer" (M7d) has not run on a real NVIDIA PC or a 16 GB Apple silicon Mac yet: the install commands (uv venv, PyTorch cu128 / MPS, IndexTTS2 from GitHub main, audio-separator, faster-whisper, the weights) and MPS in IndexTTS2 need a check on real hardware; Windows needs no bash (the run is Python).
-- Keychain signing: the stable certificate is made on this Mac ("Kodama Local Signing"; local builds use it). The GitHub release builds are ad hoc (no secrets in CI), so the Keychain asks once after each update.
+- Keychain signing: the stable certificate is made once per Mac ("Kodama Local Signing"; local builds use it). The GitHub release builds are ad hoc (no secrets in CI), so the Keychain asks once after each update.
 - Notifications on Windows (M7 polish); tokens used today are estimated from requests (providers do not all report them).
 - media_kit's plugins don't support Swift Package Manager yet (Flutter prints a warning on every macOS build): recheck when upgrading Flutter, before CocoaPods support is dropped.
 

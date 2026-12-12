@@ -86,8 +86,8 @@ The allowed moves are in `engine/src/kodama_engine/core/states.py`. In short:
 ### `GET /v1/system`
 Hardware scan, installed components and provider status.
 ```json
-{"os": "macOS 15.6.1", "chip": "Apple M1", "ram_gb": 8, "disk_free_gb": 13,
- "gpu": {"kind": "apple", "name": "Apple M1", "vram_gb": null},
+{"os": "macOS 15.6.1", "chip": "Apple M2", "ram_gb": 16, "disk_free_gb": 120,
+ "gpu": {"kind": "apple", "name": "Apple M2", "vram_gb": null},
  "components": {"ffmpeg": "7.0", "engine": "1.0.0", "local_tts": false, "python": "3.12.13"},
  "providers": {
    "gpu": [{"id": "colab", "status": "ready", "label": "Colab (automatic, your Colab account)",
@@ -189,7 +189,7 @@ Create one job per file. `options` are all optional:
 
 `"start": true` at the top level starts the jobs at once.
 ```json
-{"files": ["/Users/me/anime-dub-poc/input/Hajime_no_Ippo_sample.mkv"],
+{"files": ["/Users/me/Videos/Lantern_Keeper_03.mkv"],
  "output_dir": "/Users/me/Videos/Dubbed",
  "options": {"start": "13:30", "duration": 80, "gpu": "colab"}}
 ```
@@ -198,8 +198,8 @@ Create one job per file. `options` are all optional:
 ### `GET /v1/jobs` · `GET /v1/jobs/{id}`
 → `{"jobs": [<job>, …]}` · `<job>`:
 ```json
-{"id": "j_6ada80", "state": "dubbing", "file": "/Users/me/…/Hajime_no_Ippo_sample.mkv",
- "clip_id": "Hajime_no_Ippo_sample_1330", "gpu_provider": "colab", "running": true,
+{"id": "j_6ada80", "state": "dubbing", "file": "/Users/me/…/Lantern_Keeper_03.mkv",
+ "clip_id": "Lantern_Keeper_03_1330", "gpu_provider": "colab", "running": true,
  "options": {"full": false, "start": "13:30", "duration": 80.0, "gpu_type": "Tesla T4", "evaluate": true,
              "keep_original": [], "tts_quality": "fast"},
  "progress": {"remote": {"provider": "colab", "session": "kodama-j-6ada80", "remote_state": "dubbing",
@@ -405,7 +405,7 @@ M7d: the language models' limits (requests **and** tokens, per day and per minut
 ### `GET /v1/jobs/{id}/media`
 What the player needs for a finished (`done`) or `partial` job's video (M5). The app plays `file` itself.
 ```json
-{"job": "j_6ada80", "file": "/Users/me/Movies/Kodama/Hajime_no_Ippo_sample [EN dub].mkv",
+{"job": "j_6ada80", "file": "/Users/me/Movies/Kodama/Lantern_Keeper_03 [EN dub].mkv",
  "duration_s": 81.19, "line_offset_s": 1.192, "partial": false, "dub_end_s": null,
  "chapters": [{"title": "Part 02", "start_s": 0.0, "end_s": 81.192}],
  "audio": [{"index": 0, "language": "eng", "title": "English (AI dub)", "default": true, "dub": true},
@@ -452,17 +452,17 @@ character and not another one), or `null` with a `warning` (its lines then use t
 `[]` before the first GPU run.
 ```json
 {"job": "j_6ada80", "dubbed": true, "evaluated": true,
- "series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
- "characters": ["Kamogawa", "Ippo", "Yagi"],
+ "series": {"id": "s_the-lantern-keeper", "name": "The Lantern Keeper"},
+ "characters": ["Reyes", "Tobin", "Mira"],
  "speakers": {"source": "language model", "model": "gemini-2.5-flash", "unknown": 0, "from_subtitles": 0,
               "warning": null, "named_again": null},
- "voices": [{"character": "Kamogawa", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2, "source": "clip"},
+ "voices": [{"character": "Reyes", "lines": 9, "reference": {"lines": [3, 12], "seconds": 7.4, "snr_db": 19.2, "source": "clip"},
              "warning": null},
-            {"character": "Yagi", "lines": 2, "reference": null,
+            {"character": "Mira", "lines": 2, "reference": null,
              "warning": "no good voice reference: only 1.6 s of speech; its lines keep their own clip as the voice"}],
  "lines": [
   {"id": 22, "start": 74.654, "end": 75.759, "sub_text": "Ryuhei Sawamura?", "dub_text": "Sawamura…?",
-   "character": "Yagi", "emotion": "thoughtful", "skip": false, "flags": ["too_long"], "hints": ["weak_voice_match"],
+   "character": "Mira", "emotion": "thoughtful", "skip": false, "flags": ["too_long"], "hints": ["weak_voice_match"],
    "warnings": ["needs rewrite: too long (2.51s vs 0.90s even at 1.10x)"], "heard": "Sawamura?"}]}
 ```
 - PATCH body: only the changed fields. Changeable: `dub_text`, `character`, `emotion`, `skip`
@@ -488,18 +488,18 @@ the timeline selects every line it touches (the app does that from `/lines` and 
 
 - **voices** — which characters the line's original (Japanese) voice sounds like, best first, compared with each
   character's voice bank (speaker embeddings on this Mac, no GPU). `[]` before the first GPU run.
-  `{"line": 7, "matches": [{"character": "Ippo", "score": 0.71}, {"character": "Kamogawa", "score": 0.32}]}` (at most 3)
+  `{"line": 7, "matches": [{"character": "Tobin", "score": 0.71}, {"character": "Reyes", "score": 0.32}]}` (at most 3)
 - **adapt** — a new English line from the LLM (Gemini → Groq fallback), **not saved**: the app shows it in the
   editable text. Body `{"mode": "subtitle"}` (re-adapt from the subtitle) or `{"mode": "shorter"}` (a shorter line
   that fits the Japanese timing). → `{"line": 7, "dub_text": "Sounds tasty.", "target_s": 1.2, "words": "1-3 words",
   "provider": "gemini-2.5-flash"}`. Errors: `503 llm_unavailable` (no provider answered; message + what to do).
 - **describe** — the user's own words → proposed fixes, **never saved or applied**: the app lists them for
-  confirmation. Body `{"text": "Ippo sounds bored at 12:40, and Sendo's name is wrong", "at_s": 760.2}` (`at_s`:
+  confirmation. Body `{"text": "Tobin sounds bored at 12:40, and Okabe's name is wrong", "at_s": 760.2}` (`at_s`:
   the player position, optional; times in the text are video times). →
   ```json
   {"fixes": [{"line": 31, "kind": "wrong_emotion", "change": {"new_take": true, "stronger_emotion": true,
-              "emotion": "excited"}, "why": "Ippo at 12:40 should sound fired up, not bored."}],
-   "names": [{"name": "Sendo", "say": "Sen-doh", "lines": [33, 40], "why": "The name was read wrong."}],
+              "emotion": "excited"}, "why": "Tobin at 12:40 should sound fired up, not bored."}],
+   "names": [{"name": "Okabe", "say": "Oh-kah-beh", "lines": [33, 40], "why": "The name was read wrong."}],
    "note": "", "provider": "gemini-2.5-flash"}
   ```
   `kind` is one of `wrong_voice`, `wrong_words`, `too_fast`, `cut_off`, `wrong_emotion`, `keep_original`; `change`
@@ -511,7 +511,7 @@ the timeline selects every line it touches (the app does that from `/lines` and 
 Before a re-dub changes a line, the engine keeps the line as it was: its text, character, emotion, keep-original,
 take fixes, and its generated voice (`audio`). Oldest first; the current line is not in the list.
 ```json
-{"line": 7, "versions": [{"version": 1, "at": 1764850000.5, "dub_text": "S-Sounds tasty.", "character": "Ippo",
+{"line": 7, "versions": [{"version": 1, "at": 1764850000.5, "dub_text": "S-Sounds tasty.", "character": "Tobin",
   "emotion": "nervous", "skip": false, "take": null, "audio": true}]}
 ```
 - `…/audio`: that version's voice alone (`audio/wav`; `404` when it was not kept).
@@ -525,10 +525,10 @@ How the names in this job are pronounced: one spelling for the voice model per n
 (`glossary/<series>.json`). `say` is what the voice model reads; `set_by`: `auto` (checked by speech
 recognition on the GPU) or `you`.
 ```json
-{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
- "names": [{"name": "Aoki", "say": "Aohki", "set_by": "auto", "lines": [4, 7]}]}
+{"series": {"id": "s_the-lantern-keeper", "name": "The Lantern Keeper"},
+ "names": [{"name": "Saeki", "say": "Saehki", "set_by": "auto", "lines": [4, 7]}]}
 ```
-PATCH `{"names": [{"name": "Aoki", "say": "Ah-oh-kee"}]}`: the spelling is used from the next re-dub on, for every
+PATCH `{"names": [{"name": "Saeki", "say": "Sah-eh-kee"}]}`: the spelling is used from the next re-dub on, for every
 episode of the series, and automatic checks no longer change it. `"say": null` gives the name back to the
 automatic checks. → the same as GET. Errors: `400 bad_name` (not a name of this job, or `say` empty / over 60 chars).
 
@@ -656,19 +656,19 @@ The Google login of the Colab tool. The code and tokens are never logged or retu
   Colab jobs are not stopped; the next Colab job needs a new sign-in.
 
 ### Series (M6): `GET /v1/series` · `POST /v1/series/guess` · `PATCH|DELETE /v1/series/{id}`
-A series is one show across all its seasons ("Hajime no Ippo", "… New Challenger", "… Rising", "… S03E02" files are
-all `s_hajime-no-ippo`). It owns the name pronunciations (`glossary/<series>.json`, kept in git) and the **voice
+A series is one show across all its seasons ("The Lantern Keeper", "… Harbor Nights", "… S03E02" files are
+all `s_the-lantern-keeper`). It owns the name pronunciations (`glossary/<series>.json`, kept in git) and the **voice
 library** (below, on this Mac only). A file is matched to a series by its name: the series name the file name
 starts with, or a remembered alias (every confirmed file name is remembered); only `guess` also asks the LLM.
 ```json
-{"series": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo", "aliases": ["Hajime no Ippo New Challenger"],
+{"series": [{"id": "s_the-lantern-keeper", "name": "The Lantern Keeper", "aliases": ["The Lantern Keeper Harbor Nights"],
   "names": 37, "characters": 12, "size_bytes": 2400000, "last_used": "2026-12-04T15:16:07Z",
   "keep": false, "expires_at": "2027-01-15T15:16:07Z"}]}
 ```
 - **guess** — which series a video belongs to, for the confirm/change control when adding it. Body
-  `{"file": "/Users/me/Videos/Hajime_no_Ippo_Rising_02.mkv"}` →
-  `{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"}, "source": "known", "new": false,
-  "from_file": "Hajime no Ippo Rising", "known": [{"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"}]}`.
+  `{"file": "/Users/me/Videos/Lantern_Keeper_Harbor_Nights_02.mkv"}` →
+  `{"series": {"id": "s_the-lantern-keeper", "name": "The Lantern Keeper"}, "source": "known", "new": false,
+  "from_file": "The Lantern Keeper Harbor Nights", "known": [{"id": "s_the-lantern-keeper", "name": "The Lantern Keeper"}]}`.
   `source`: `known` (the file name matches a series or alias), `language model` (the LLM said it is a season of a
   known series, or named a new one), `file name` (a new series named after the file; also when no LLM answers).
 - Job option **`series`** (`POST /v1/jobs`): the series name the user confirmed or typed. A known name joins that
@@ -693,11 +693,11 @@ as that character and not another one; at most 40 s per character (the best are 
   the clip is short (under 4 s) gets the library reference, and a voice group no subtitle or LLM named is named
   after the library character it clearly sounds like. `/lines` `voices[].reference.source` says `clip` or `library`.
 ```json
-{"series": {"id": "s_hajime-no-ippo", "name": "Hajime no Ippo"},
- "characters": [{"name": "Takamura", "aliases": [], "clips": 9, "episodes": 2, "seconds": 18.4,
+{"series": {"id": "s_the-lantern-keeper", "name": "The Lantern Keeper"},
+ "characters": [{"name": "Jun", "aliases": [], "clips": 9, "episodes": 2, "seconds": 18.4,
    "reference": {"clips": ["c_3f2a91", "c_08b1c4"], "seconds": 6.2, "quality": "good", "auto": true},
    "warning": null,
-   "candidates": [{"id": "c_3f2a91", "seconds": 3.1, "text": "Who did it?", "episode": "Hajime_no_Ippo_sample_full",
+   "candidates": [{"id": "c_3f2a91", "seconds": 3.1, "text": "Who did it?", "episode": "Lantern_Keeper_03_full",
                    "score": 0.92, "in_reference": true, "full_rate": false}]}]}
 ```
   `quality`: `good` (≥ 6 s), `usable` (3–6 s), `none` (no reference: `warning` says why). `candidates`: the
@@ -707,8 +707,8 @@ as that character and not another one; at most 40 s per character (the best are 
   `{"rename": {"from": "Announcer", "to": "Commentator", "create": false}}` (the old name becomes an alias, so later
   dubs that say "Announcer" use the same voice, and `/lines` of every episode of the series shows the new name; nothing
   is re-dubbed. `create: true`: a character of the episode with no saved voice yet gets an entry holding the alias
-  instead of `404`; the app's Fix → Wrong voice → "Rename character" sends it), `{"merge": {"from": "Ippo (young)", "into": "Ippo"}}` (clips and aliases move),
-  `{"reference": {"character": "Takamura", "clips": ["c_3f2a91"]}}` (`"clips": null` = automatic again).
+  instead of `404`; the app's Fix → Wrong voice → "Rename character" sends it), `{"merge": {"from": "Tobin (young)", "into": "Tobin"}}` (clips and aliases move),
+  `{"reference": {"character": "Jun", "clips": ["c_3f2a91"]}}` (`"clips": null` = automatic again).
   Errors: `404 character_not_found`, `404 clip_not_found`, `400 bad_request`.
 - **sample**: the character's reference as heard by the voice model (`audio/wav`, up to 10 s; `404` without one).
   **clips/{clip}/audio**: one clip (`audio/wav`).
@@ -862,13 +862,13 @@ No language model, or it fails: `source: "plain"` with the job's own message and
 **`POST /v1/jobs/{id}/ask`** `{"text", "range": [from_s, to_s]?, "at_s"?, "allow_lower"?}` (video seconds) → a
 **proposal**, nothing saved or run:
 ```json
-{"reply": "I'll redo Takamura's lines in the fight with more fire.",
+{"reply": "I'll redo Jun's lines in the fight with more fire.",
  "proposal": [
    {"id": 0, "type": "lines", "lines": [41, 42], "change": {"new_take": true, "emotion": "fierce", "stronger_emotion": true},
-    "label": "Re-do 2 lines of Takamura (5:00-5:12), sounding fierce"},
-   {"id": 1, "type": "name", "name": "Sendo", "say": "Sen-doh", "lines": [3, 9], "label": "Say \"Sendo\" as \"Sen-doh\" (whole series)"},
-   {"id": 2, "type": "style", "style": {"honorifics": "keep", ...}, "series": "Hajime no Ippo", "lines": [3], "label": "…"},
-   {"id": 3, "type": "voice", "character": "Ippo", "lines": [1, 4], "label": "Choose another voice for Ippo (whole series; 2 lines here)"}],
+    "label": "Re-do 2 lines of Jun (5:00-5:12), sounding fierce"},
+   {"id": 1, "type": "name", "name": "Okabe", "say": "Oh-kah-beh", "lines": [3, 9], "label": "Say \"Okabe\" as \"Oh-kah-beh\" (whole series)"},
+   {"id": 2, "type": "style", "style": {"honorifics": "keep", ...}, "series": "The Lantern Keeper", "lines": [3], "label": "…"},
+   {"id": 3, "type": "voice", "character": "Tobin", "lines": [1, 4], "label": "Choose another voice for Tobin (whole series; 2 lines here)"}],
  "estimate": {…as GET …/redub, for every line the proposal re-dubs…} | null,
  "note": "" , "refused": {"message", "suggestion"} | null, "provider": "gemini-3.8-flash", "calls": 1,
  "best_unavailable": null | {…as job.llm_choice…}}
@@ -880,7 +880,7 @@ back to it), `edit_line`, `set_character`, `change_voice`, `keep_original`, `set
 one stops with a short `note`. `lines` changes use the PATCH line fields; the app adds the ticked items to its pending
 fixes (`style` = `PUT …/style` at Apply, then its lines re-dub; `voice` opens the voice choice below), and nothing runs
 until Apply fixes. Out of scope (scenes, music, downloads, chat): `refused` with the closest thing Kodama can do.
-A request that only says who speaks a line ("line 7 is Kamogawa, not Takamura", "#7 should be Kamogawa") becomes a
+A request that only says who speaks a line ("line 7 is Reyes, not Jun", "#7 should be Reyes") becomes a
 `set_character` proposal for that line without a model (`provider: null`, `calls: 0`). When every model fails: 503
 `llm_unavailable` naming each provider's real reason ("Kodama couldn't ask a language model: Google Gemini's free daily
 limit is used up; Groq isn't answering right now."), never "busy".
@@ -941,7 +941,7 @@ checks `wrong_voice?`, `weak_voice_match`, `voice_mismatch`, `inconsistent_voice
 |---|---|---|---|
 | `shortened`, `name_lost`, `question_lost` | `redub_new_text` | Re-dub with new text | `{"dub_text": "<subtitle>"}` |
 | `no_voice`, `wrong_words`, `length`, `too_long`, `too_short`, `timing` | `redub_more_time` | Re-dub with more time | `{"new_take": true, "more_room": true}` |
-| voice checks | `redub_voice` | Re-dub in Kamogawa's voice | `{"new_take": true, "voice_bank": true}` |
+| voice checks | `redub_voice` | Re-dub in Reyes's voice | `{"new_take": true, "voice_bank": true}` |
 | `japanese_left` | `lower_original` | Lower the original voice | `{"lower_original": true}` |
 | emotion / delivery only | `redub_emotion` | Re-dub with stronger emotion | `{"new_take": true, "stronger_emotion": true}` |
 
@@ -958,10 +958,10 @@ it enters only that line's cache key.
 the GPU gives it the closest voice of this series' voice library (another character, by voice embedding), else the
 closest built-in voice, and the series remembers it (new dubs and re-dubs use the same one). In `/lines` `voices`, such
 a character has `"reference": {..., "source": "borrowed"}`, no `warning`, and
-`"borrowed": {"from": "library" | "builtin", "name": "Aoki" | null, "label": "Aoki's voice from this series"}`.
+`"borrowed": {"from": "library" | "builtin", "name": "Saeki" | null, "label": "Saeki's voice from this series"}`.
 `/lines` has `voices_note`: `null`, or `{"message": "3 minor characters had too little speech to copy, so Kodama gave
-them matching voices.", "characters": ["Yagi", "Referee", "Announcer"]}`, one grey line in place of the warnings.
-`GET /v1/series/{id}/voices` characters have `given` (`"library:Aoki"`, `"builtin:voice_03.wav"` or `null`); for such a
+them matching voices.", "characters": ["Mira", "Referee", "Announcer"]}`, one grey line in place of the warnings.
+`GET /v1/series/{id}/voices` characters have `given` (`"library:Saeki"`, `"builtin:voice_03.wav"` or `null`); for such a
 character `…/alternatives` lists other characters' voices of the series, and `PATCH` `reference` with those clips
 keeps that voice for it ("I don't like this voice"); `locked: false` returns to the automatic choice.
 
@@ -969,7 +969,7 @@ keeps that voice for it ("I don't like this voice"); `locked: false` returns to 
 changes, so nothing is lost on going back to the Library, closing the window, quitting, a crash or an engine restart.
 ```json
 {"fixes": {"12": {"...": "the app's fix for line 12: chosen fix, edited text"}},
- "names": {"Kamogawa": "Kamogawa-san"},
+ "names": {"Reyes": "Reyes-san"},
  "marks": [3, 17], "drafts": {"21": "half-typed text"}, "clarity_dismissed": true,
  "running": {"fixes": {"7": {"...": "as fixes"}}, "names": {}, "line_ids": [7, 9]},
  "queued": {"line_ids": [12], "at": "2026-12-11T10:20:00+00:00"},
@@ -996,7 +996,7 @@ object per event, for every job the engine runs:
 {"type": "progress", "job": "j_6ada80", "ts": …, "stage": "dubbing", "chunk": 0, "chunks": 1, "eta_s": null, "message": "Colab (automatic, your Colab account): dubbing"}
 {"type": "warning", "job": "j_6ada80", "ts": …, "code": "gpu_fallback", "message": "Colab could not run this job, so it runs on Kaggle.", "details": "Colab says your compute units / usage limit are used up. …"}
 {"type": "error", "job": "j_88abe4", "ts": 1796310780.578, "error": {"code": "cancelled", "message": "You cancelled this job.", "action": "…"}}
-{"type": "finished", "job": "j_6ada80", "ts": …, "output": "/Users/me/…/Hajime_no_Ippo_sample_1330_dubbed.mkv", "partial": false}
+{"type": "finished", "job": "j_6ada80", "ts": …, "output": "/Users/me/…/Lantern_Keeper_03_1330_dubbed.mkv", "partial": false}
 {"type": "resumed", "job": "j_6ada80", "ts": …, "reason": "llm", "message": "Episode 2: continues now (the language model's daily limit has reset)."}
 {"type": "shutdown", "job": null, "ts": 1796310822.331}
 ```

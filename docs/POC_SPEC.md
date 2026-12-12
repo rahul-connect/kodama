@@ -1,16 +1,16 @@
 # Kodama — the original proof of concept (SPEC)
 
 ## Goal
-Take a downloaded Japanese anime episode (e.g. Hajime no Ippo S3) and produce a short test clip (3–5 min) with an **English dub track** where each line:
+Take a Japanese anime episode and produce a short test clip (3–5 min) with an **English dub track** where each line:
 - sounds like the **original Japanese voice actor** (zero-shot voice cloning),
 - carries the **same emotion** as the original line (shouting, crying, whispering…),
 - **fits the same time slot** as the original line,
 - sits on top of the **original music and sound effects**.
 
-This is only a proof of concept. Success = I play the output MKV in VLC/IINA, switch to the English track, and it feels like a real dub.
+This is only a proof of concept. Success = the user plays the output MKV in VLC/IINA, switch to the English track, and it feels like a real dub.
 
 ## Hardware & constraints (important)
-- Dev machine: **MacBook Air M1, 8 GB RAM**. Do NOT install PyTorch or any heavy ML model on the Mac. The Mac side must stay lightweight (ffmpeg, subtitle parsing, one LLM API call, zipping).
+- Target machine: **an 8 GB Apple silicon Mac**. Do NOT install PyTorch or any heavy ML model on the Mac. The Mac side must stay lightweight (ffmpeg, subtitle parsing, one LLM API call, zipping).
 - All GPU work runs on **free Google Colab (T4 GPU, 16 GB VRAM)** via a notebook. No paid services, no credit cards, no Modal.
 - LLM for translation/adaptation: **Google Gemini free tier** via the official `google-genai` SDK (not the legacy `google-generativeai`). API key comes from `.env` (`GEMINI_API_KEY`). Model name configurable via `GEMINI_MODEL`; default to the current free-tier Gemini Flash model (check which one is current).
 - Use modern Python: Python 3.11+, `uv` for env/deps, `pathlib`, type hints, `subprocess` for ffmpeg/ffprobe. No legacy patterns.
@@ -27,10 +27,10 @@ This is only a proof of concept. Success = I play the output MKV in VLC/IINA, sw
 ```
 anime-dub-poc/
   SPEC.md
-  README.md                 # create: exact run instructions for me
-  .env                      # GEMINI_API_KEY=... (I create this)
+  README.md                 # create: exact run instructions for the user
+  .env                      # GEMINI_API_KEY=... (the user creates this)
   pyproject.toml
-  input/                    # I put the episode here (+ .srt/.ass if subs are external)
+  input/                    # the episode goes here (+ .srt/.ass if subs are external)
   src/kodama_engine/
     prepare.py
     subtitles.py
@@ -45,7 +45,7 @@ anime-dub-poc/
 ## Step 1 — prepare.py (Mac)
 CLI: `uv run prepare --start 00:05:00 --duration 240 [--video input/x.mkv] [--sub-track N]`
 
-1. Check `ffmpeg`/`ffprobe` exist; if not, tell me to `brew install ffmpeg`.
+1. Check `ffmpeg`/`ffprobe` exist; if not, tell the user to `brew install ffmpeg`.
 2. Find the video in `input/` (if only one, use it).
 3. **Find English subtitles**, in this order:
    - external file next to the video with the same stem (`.srt`, `.ass`, `.ssa`, `.vtt`), or any single subtitle file in `input/`;
@@ -69,7 +69,7 @@ CLI: `uv run prepare --start 00:05:00 --duration 240 [--video input/x.mkv] [--su
 
 ## Step 2 — Colab (GPU)
 `dub_generate.ipynb` cells:
-1. Check GPU (`nvidia-smi`); stop with a clear message if no GPU (tell me: Runtime → Change runtime type → T4 GPU).
+1. Check GPU (`nvidia-smi`); stop with a clear message if no GPU (tell the user: Runtime → Change runtime type → T4 GPU).
 2. Upload `job.zip` (`google.colab.files.upload`), unzip.
 3. Install deps (idempotent): IndexTTS2 from `https://github.com/index-tts/index-tts` + weights `IndexTeam/IndexTTS-2` from Hugging Face, `audio-separator` (for vocal separation). Watch for conflicts with Colab's preinstalled torch; pin what's needed. Use fp16 on T4 (no bf16).
 4. `!python colab_worker.py --job /content/job`

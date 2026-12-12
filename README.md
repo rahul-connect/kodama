@@ -12,7 +12,10 @@
   <a href="https://rahul-connect.github.io/kodama/">Website</a>
 </p>
 
-<!-- Demo video: once docs/media/demo.mp4 exists, add it here (a GitHub-hosted video link or <video> tag). -->
+<p align="center">
+  <a href="docs/media/demo.mp4"><img src="docs/media/demo.gif" width="800"
+     alt="Kodama in 20 seconds: add a video, Dub, watch the progress, then Watch & review: the lines follow playback, one line is fixed and the fix applied"></a>
+</p>
 
 <p align="center">
   <picture>

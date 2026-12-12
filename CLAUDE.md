@@ -46,7 +46,7 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 ```
 
 - Engine changes must keep `uv run pytest` and the evaluator passing.
-- No PyTorch on the Mac (8 GB M1). It is blocked by the `override-dependencies` setting in the
+- No PyTorch on the Mac (Kodama must run on an 8 GB Mac). It is blocked by the `override-dependencies` setting in the
   root `pyproject.toml`. mlx-whisper, faster-whisper (CTranslate2) and ONNX are fine.
 - `.github/workflows/`: CI (engine tests + flutter analyze/test on macOS and Windows), the release on tags `v*`
   (ad-hoc `Kodama-macOS.dmg` + `Kodama-Windows.zip`, notes = that version's section of `CHANGELOG.md`; no secrets)
@@ -54,6 +54,8 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 - `README.md` screenshots (`docs/media/`, invented data only; thumbnails and the video frame are the drawn scenes of
   `docs/media/scenes/`, made by `make_scenes.py`): `cd app && KODAMA_SHOTS=../docs/media flutter test
   integration_test/readme_shots_test.dart -d macos`. The website uses copies in `website/img/shots/` (PNG + WebP).
+  The demo (`docs/media/demo.mp4` + `demo.gif`, silent, light theme, same fake data) is recorded from the app by
+  `app/tool/make_demo.sh` (`integration_test/walkthrough_test.dart`); Pages publishes the MP4 with the website.
 - Keys (`GEMINI_API_KEY`, `GROQ_API_KEY`; M7d also `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`,
   `CUSTOM_LLM_API_KEY`) live in `.env` locally (dev), the app's Keychain items and Colab Secrets. They
   never go into a job zip, a log or a commit.
@@ -65,16 +67,15 @@ uv run pytest                # regression test: prepare -> fake-TTS worker -> as
 
 ## Test clips
 
-`input/` holds 4 episodes of one series (Japanese audio + text English subtitles; none has an English dub).
-For real GPU runs use only these dialogue scenes (several characters, no OP/ED):
+`input/` holds a few episodes of one Japanese series with English text subtitles (no English dub). For real GPU
+runs use only these short dialogue scenes (several characters, no opening or ending song):
 
-| File | Clip | What |
+| Clip | Where | What |
 |---|---|---|
-| `Hajime_no_Ippo_sample.mkv` | `--start 00:13:30 --duration 80` | Kamogawa, Ippo, Yagi (the existing 1330 clip) |
-| `Hajime_no_Ippo_New_Challenger_24.mkv` | `--start 00:02:38 --duration 100` | Kimura, Ippo, Aoki, Itagaki talking at ringside |
-| `Hajime_no_Ippo_Rising_02.mkv` | `--start 00:10:40 --duration 90` | corner advice between rounds + commentators |
-| `Hajime_no_Ippo_S03E02.mkv` | `--start 00:04:20 --duration 100` | Ippo, Kamogawa, Shimabukuro, commentators |
+| The 80 s test clip | episode 1, `--start 00:13:30 --duration 80` | three characters talking (the default clip) |
+| A 100 s clip | a second episode, `--start 00:02:38 --duration 100` | four characters talking |
+| A 90 s clip | a third episode, `--start 00:10:40 --duration 90` | advice between rounds + commentators |
+| A 100 s clip | a fourth episode, `--start 00:04:20 --duration 100` | three characters + commentators |
 
-`Rising_02` and `S03E02` are the same episode in two releases (different subtitle translations); Rising_02's
-audio track has no language tag (the engine uses the first audio track).
-
+The third and fourth files are the same episode in two releases (different subtitle translations); one has an
+audio track without a language tag (the engine uses the first audio track).

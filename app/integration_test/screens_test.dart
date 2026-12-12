@@ -27,6 +27,9 @@ import '../test/queue_screen_test.dart' show conn, fakeScope;
 
 final _shot = GlobalKey();
 
+/// The window's content, for recorders that grab frames themselves (walkthrough_test.dart).
+GlobalKey get shotKey => _shot;
+
 bool _dark = false;
 
 /// macos_ui clears the window background for the native vibrancy, so the PNG gets the window colour painted
@@ -89,9 +92,11 @@ Future<GoRouter> pumpApp(
   EngineStatus status = const EngineStatus(EnginePhase.running, connection: conn),
   List<String>? picked,
   DubPlayer Function()? player,
+  FakeEvents? events,
 }) async {
   final scope = await fakeScope(
     status: status,
+    events: events,
     api: api ?? demoApi(),
     desktop: FakeDesktop(picked: picked ?? [
       '/Users/me/Videos/Hajime_no_Ippo_New_Challenger_24.mkv',
